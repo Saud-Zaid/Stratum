@@ -16,7 +16,15 @@ from pathlib import Path
 
 import yaml
 
-import export_release as E
+if os.environ.get("EXPORT_RELEASE_UNDER_TEST"):  # the red run of a new test against another copy of the exporter
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location("export_release", os.environ["EXPORT_RELEASE_UNDER_TEST"])
+    E = importlib.util.module_from_spec(_spec)
+    sys.modules["export_release"] = E
+    _spec.loader.exec_module(E)
+else:
+    import export_release as E
 from _vaultlib import scrub_git_env
 scrub_git_env()   # hook variables must not reach the temporary repositories below
 
@@ -209,7 +217,23 @@ try:
     with _zf.ZipFile(a1 / "base.zip") as z:
         base_names = z.namelist()
         stamps = {i.date_time for i in z.infolist()}
-    ok("E23-base-holds-the-core-and-full-holds-everything", "notes/mine.md" not in base_names and "AI-Agent/handoff.md" in base_names and "release_manifest.json" in base_names and stamps == {(1980, 1, 1, 0, 0, 0)}, base_names)
+    root23 = "stratum-1.2.3/"  # S6 D6: one root folder, so an unzip never spills the vault into the folder it runs in
+    with _zf.ZipFile(a1 / "full.zip") as z:
+        full_names = z.namelist()
+    rel23 = [n.removeprefix(root23) for n in base_names]
+    ok(
+        "E23-base-holds-the-core-and-full-holds-everything",
+        "notes/mine.md" not in rel23
+        and "AI-Agent/handoff.md" in rel23
+        and "release_manifest.json" in rel23
+        and stamps == {(1980, 1, 1, 0, 0, 0)},
+        base_names,
+    )
+    ok(
+        "E23b-every-member-of-both-zips-is-under-one-stratum-version-root",
+        all(n.startswith(root23) for n in base_names + full_names) and root23 + "notes/mine.md" in full_names,
+        (base_names[:3], full_names[:3]),
+    )
     c23 = cli(p20, "--package", "--dist", str(a1 / "again"))
     ok("E24-package-mode-packs-a-matching-tree", c23.returncode == 0 and (a1 / "again" / "base.zip").is_file(), c23.stderr[-200:])
     (p20 / "AI-Agent/handoff.md").write_text("# edited\n", encoding="utf-8")
@@ -228,6 +252,78 @@ try:
     ok("E24b-a-runners-venv-and-caches-are-not-part-of-the-release", E.build_manifest(v29) == m29 and ".venv/lib/x.py" not in E.tree_files(v29), E.tree_files(v29))
     ok("E25-package-mode-refuses-a-tree-that-drifted-from-its-manifest", cli(p20, "--package", "--dist", str(a1 / "drift")).returncode == 1)
     ok("E26-package-needs-dist-rc2", cli(p20, "--package").returncode == 2)
+
+    # ---- M13: a release that carries a note migration is format_version 3 (old engines fail closed), ledger seeded
+    def migration_tree(names: list[str]) -> tuple[dict, list[str], Path]:
+        """The manifest and the seeded upgrade state of a bare tree whose migrations folder holds `names`."""
+        t = Path(tempfile.mkdtemp(prefix="export-m13-"))
+        tmps.append(t)
+        (t / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+        for n in ["AI-Agent/handoff.md", *(f"AI-Agent/scripts/migrations/notes/{x}" for x in names)]:
+            (t / n).parent.mkdir(parents=True, exist_ok=True)
+            (t / n).write_text("x\n", encoding="utf-8")
+        man = E.build_manifest(t)
+        return man, E.seed_upgrade_state(t, man), t
+
+    m35, made35, t35 = migration_tree(["0001-add-key.py", ".gitkeep"])
+    led35 = (
+        json.loads((t35 / ".vault-release/note-migrations.json").read_text(encoding="utf-8"))
+        if (t35 / ".vault-release/note-migrations.json").is_file()
+        else {}
+    )
+    ok(
+        "E35-a-note-migration-makes-format-3-and-a-seeded-ledger-that-lists-it-as-applied",
+        m35["format_version"] == 3
+        and ".vault-release/note-migrations.json" in made35
+        and led35.get("format") == 1
+        and [e["id"] for e in led35.get("applied", [])] == ["0001-add-key"],
+        (m35["format_version"], made35, led35),
+    )
+    m36, made36, t36 = migration_tree([".gitkeep"])
+    ok(
+        "E36-no-note-migration-stays-format-2-with-no-ledger",
+        m36["format_version"] == 2 and not (t36 / ".vault-release/note-migrations.json").exists(),
+        (m36["format_version"], made36),
+    )
+
+    # ---- plugin settings and lock pins against the community list the release ships (S0-1)
+    def plugin_fixture(listed: list[str], folders: list[str], pins: list[str], removed: list[str]) -> list:
+        """Findings of a vault whose overlay holds settings for `folders` and a lock pinning `pins`."""
+        rules = [
+            {"id": "obs", "action": "drop", "prefix": ".obsidian/"},
+            {"id": "ov", "action": "drop", "prefix": E.OVERLAY + "/"},
+        ]
+        d = fixture(
+            rules,
+            [".obsidian/community-plugins.json"],
+            overlay=[f".obsidian/plugins/{n}/data.json" for n in folders] + [".obsidian/plugins.lock.json"],
+        )
+        (d / ".obsidian/community-plugins.json").write_text(json.dumps(listed), encoding="utf-8")
+        lock = {"plugins": {n: {} for n in pins}}
+        (d / E.OVERLAY / ".obsidian/plugins.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+        patch = d / "AI-Agent/config/release-patches/obsidian-community-plugins.patch.yaml"
+        patch.parent.mkdir(parents=True, exist_ok=True)
+        ops = [{"op": "remove_match", "path": "", "value": n} for n in removed]
+        patch.write_text(yaml.safe_dump({"ops": ops}), encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=d, check=True)
+        return E.build_plan(d)["findings"]
+
+    plug = f"{E.OVERLAY}/.obsidian/plugins"
+    f32 = plugin_fixture(["kept", "optin"], ["kept", "gone"], ["kept", "gone", "optin"], ["optin"])
+    lock32 = f"{E.OVERLAY}/.obsidian/plugins.lock.json"
+    ok(
+        "E32-settings-and-a-pin-of-a-plugin-the-release-does-not-enable-are-findings-opt-in-is-not",
+        [(k, p) for k, p, _ in f32] == [("OVERLAY-PLUGIN-UNLISTED", f"{plug}/gone/"), ("LOCK-PIN-UNLISTED", lock32)]
+        and "'gone'" in f32[-1][2],
+        f32,
+    )
+    f33 = plugin_fixture(["kept", "nopin"], ["kept", "nopin"], ["kept"], [])
+    ok(
+        "E33-settings-of-a-plugin-no-pin-installs-are-a-finding",
+        [(k, p) for k, p, _ in f33] == [("OVERLAY-PLUGIN-UNPINNED", f"{plug}/nopin/")],
+        f33,
+    )
+    ok("E34-listed-pinned-plugins-are-clean", plugin_fixture(["kept"], ["kept"], ["kept"], []) == [])
 
     # ---- the real manifest against the real vault
     if not (REAL / E.MANIFEST).is_file():
@@ -254,8 +350,16 @@ try:
     e2e = Path(tempfile.mkdtemp(prefix="export-e2e-"))
     tmps.append(e2e)
     shutil.rmtree(e2e)
-    res = E.write_release(REAL, e2e / "tree")
+    _cwd11 = os.getcwd()
+    os.chdir(e2e.parent)  # M14: the build goes to a relative out, as `--write --out rel/dir` passes it
+    try:
+        res = E.write_release(REAL, Path(e2e.name) / "tree")
+    except E.ExportError as exc:
+        res = {"findings": [("ExportError", "", str(exc)[-300:])]}
+    finally:
+        os.chdir(_cwd11)
     ok("R11-a-full-build-passes-every-tree-gate", res["findings"] == [], res["findings"][:3])
+    ok("R11b-a-relative-out-builds-the-whole-tree", (e2e / "tree/release_manifest.json").is_file(), res["findings"][:1])
     man = json.loads((e2e / "tree/release_manifest.json").read_text(encoding="utf-8"))
     ok("R12-the-manifest-hashes-match-the-built-files", all(hashlib.sha256((e2e / "tree" / r).read_bytes()).hexdigest() == m["sha256"] for r, m in man["files"].items()), len(man["files"]))
     ok("R13-the-tree-is-a-git-repo-with-the-hook-wired-and-nothing-committed", subprocess.run(["git", "config", "core.hooksPath"], cwd=e2e / "tree", capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip() == ".githooks"

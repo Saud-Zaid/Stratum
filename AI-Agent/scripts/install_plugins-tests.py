@@ -13,6 +13,9 @@ import tempfile
 from pathlib import Path
 
 import install_plugins as IP
+from _vaultlib import scrub_git_env
+
+scrub_git_env()  # hook variables must not reach the temporary repository of T22 (impact T53)
 
 R = []
 HERE = Path(__file__).resolve().parent
@@ -58,7 +61,13 @@ try:
     bad = dict(ASSETS)
     bad[URL + "main.js"] = MAIN + b"evil();"
     rows = IP.run(v2, lock, fetcher=lambda u: bad[u])
-    ok("T03-a-tampered-download-is-refused-and-nothing-is-written", rows[0][2].startswith("REFUSED hash mismatch") and not (v2 / ".obsidian/plugins/demo/main.js").exists() and rows[1][2] == "INSTALLED", rows)
+    ok(
+        "T03-a-tampered-download-is-refused-and-no-file-of-that-plugin-is-written",
+        rows[0][2].startswith("REFUSED hash mismatch")
+        and rows[1][2].startswith("REFUSED not written")
+        and not (v2 / ".obsidian/plugins/demo").exists(),
+        rows,
+    )
     ok("T04-no-temp-file-is-left-behind", not list((v2 / ".obsidian/plugins/demo").glob(".install-*")))
 
     v3 = vault()
@@ -80,6 +89,21 @@ try:
     sm = b"body();\n//# sourceMappingURL=data:application/json;base64,AAAA"
     ok("T09-an-inline-source-map-is-normalised-away", IP.normalize_main(sm) == b"body();" and IP.normalize_main(b"body();\n\n/* nosourcemap */") == b"body();")
     ok("T10-sourcemap-marker-inside-code-is-not-cut", IP.normalize_main(b"x='//# sourceMappingURL=';\ny();") == b"x='//# sourceMappingURL=';\ny();")
+    pub = b"body();\n//# sourceMappingURL=data:application/json;base64,AAAA\n/* nosourcemap */"
+    obs = (
+        b"body();\n\n/* nosourcemap */\n/* nosourcemap */"  # Obsidian empties the map line and appends one more comment
+    )
+    ok(
+        "T10b-published-map-then-comment-and-obsidians-copy-normalise-alike",
+        IP.normalize_main(pub) == IP.normalize_main(obs) == b"body();",
+        [IP.normalize_main(pub)[-40:], IP.normalize_main(obs)[-40:]],
+    )
+    cs = b"body();\n/* nosourcemap */\n//# sourceMappingURL=data:application/json;base64,AAAA"
+    ok(
+        "T10c-comment-then-map-line-is-normalised-away",
+        IP.normalize_main(cs) == b"body();",
+        IP.normalize_main(cs)[-40:],
+    )
 
     v6 = vault()
     rows = IP.run(v6, lock, dry_run=True, fetcher=fetcher)
@@ -136,10 +160,107 @@ try:
     ok("T17b-write-atomic-retries-permission-error",
        _tries[0] == 3 and (_rt / "f.bin").read_bytes() == b"abc" and not list(_rt.glob(".install-*")))
 
-    def cli(*a, root=None):
-        return subprocess.run([sys.executable, str(HERE / "install_plugins.py"), *a], capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, VAULT=str(root or v)), timeout=60)
+    # an unreachable proxy makes every download fail at once, on every system, with no network used
+    OFFLINE = {"https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
+
+    def cli(*a: str, root: Path | None = None, extra: dict | None = None) -> subprocess.CompletedProcess:
+        env = dict(os.environ, VAULT=str(root or v), **(extra or {}))
+        return subprocess.run(
+            [sys.executable, str(HERE / "install_plugins.py"), *a],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=60,
+            check=False,
+        )
+
     ok("T18-cli-check-exit-codes", cli("--check", "--lock", str(p), root=v5).returncode == 1 and cli("--check", "--lock", str(p), root=v).returncode == 0, cli("--check", "--lock", str(p), root=v).stdout[-120:])
     ok("T19-cli-help-rc0-unknown-flag-rc2-broken-lock-rc2", cli("--help").returncode == 0 and cli("--bogus").returncode == 2 and cli("--lock", str(v / "nope.json")).returncode == 2)
+
+    # S6 B2 (D5): a plugin is written whole or not at all, and each plugin left out gets a retry line
+    v7 = vault()
+    rows = IP.run(
+        v7, lock, fetcher=lambda u: ASSETS[u] if u.endswith("main.js") else (_ for _ in ()).throw(OSError("gone"))
+    )
+    ok(
+        "T20-a-failed-manifest-leaves-no-file-of-its-plugin",
+        [r[2].split(":")[0] for r in rows] == ["REFUSED not written", "REFUSED download failed"]
+        and not (v7 / ".obsidian/plugins/demo").exists(),
+        rows,
+    )
+    two = json.loads(json.dumps(lock))
+    two["plugins"]["dead"] = json.loads(json.dumps(lock["plugins"]["demo"]))
+    (v / "lock2.json").write_text(json.dumps(two), encoding="utf-8")
+    _r = cli("--lock", str(v / "lock2.json"), root=v, extra=OFFLINE)
+    ok(
+        "T21-one-unreachable-plugin-is-named-with-an-only-retry-line",
+        _r.returncode == 1
+        and "install_plugins.py --only dead" in _r.stdout
+        and "--only demo" not in _r.stdout
+        and ["OK", "demo/main.js"] in [ln.split()[:2] for ln in _r.stdout.splitlines()],
+        (_r.returncode, _r.stdout[-400:], _r.stderr[-200:]),
+    )
+
+    # S6 B2 (D5, D14): setup offline on a tree whose modes were dropped (a zipfile extract) finishes, lists the retry
+    # and leaves the hook, the wrapper and setup itself executable; uv and the venv's Python are stand-ins
+    if os.name != "nt" and shutil.which("sh") and shutil.which("git"):
+        st, stub = vault(), vault()
+        shutil.copy(HERE.parents[1] / "setup.sh", st / "setup.sh")
+        (st / "uv.lock").write_text("lock\n", encoding="utf-8")
+        for rel in (".githooks/pre-commit", "AI-Agent/vault-python"):
+            (st / rel).parent.mkdir(parents=True, exist_ok=True)
+            (st / rel).write_text("#!/bin/sh\n", encoding="utf-8")
+        for rel in (".githooks/pre-commit", "AI-Agent/vault-python", "setup.sh"):
+            os.chmod(st / rel, 0o644)
+        (st / "AI-Agent/scripts").mkdir()
+        shutil.copy(HERE / "install_plugins.py", st / "AI-Agent/scripts/install_plugins.py")
+        (st / ".obsidian").mkdir()
+        (st / ".obsidian/plugins.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+        (st / ".venv/bin").mkdir(parents=True)
+        (st / ".venv/bin/python").write_text(
+            f'#!/bin/sh\ncase "$*" in *stratum_cli*) exit 0 ;; esac\nexec "{sys.executable}" "$@"\n', encoding="utf-8"
+        )
+        (stub / "uv").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(st / ".venv/bin/python", 0o755)
+        os.chmod(stub / "uv", 0o755)
+        senv = {k: x for k, x in os.environ.items() if k != "VAULT"}
+        senv.update(OFFLINE, PATH=f"{stub}{os.pathsep}{os.environ.get('PATH', '')}")
+        subprocess.run(["git", "init", "-q"], cwd=st, env=senv, check=True, timeout=60)
+        _s = subprocess.run(
+            ["sh", "setup.sh"],
+            cwd=st,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=senv,
+            timeout=300,
+            check=False,
+        )
+        _x = {
+            rel: os.access(st / rel, os.X_OK) for rel in (".githooks/pre-commit", "AI-Agent/vault-python", "setup.sh")
+        }
+        _hp = subprocess.run(
+            ["git", "config", "core.hooksPath"],
+            cwd=st,
+            env=senv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        ).stdout.strip()
+        ok(
+            "T22-offline-setup-on-a-0644-tree-exits-0-lists-the-retry-and-makes-the-hook-executable",
+            _s.returncode == 0
+            and "install_plugins.py --only demo" in _s.stdout
+            and all(_x.values())
+            and _hp == ".githooks",
+            (_s.returncode, _x, _hp, _s.stdout[-400:], _s.stderr[-300:]),
+        )
 finally:
     for d in tmps:
         shutil.rmtree(d, ignore_errors=True)

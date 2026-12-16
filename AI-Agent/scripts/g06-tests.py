@@ -93,10 +93,13 @@ def run():
         ok(_flagged == want, f"s13: {nm} is {'flagged' if want else 'not flagged'}")
 
     # 5. Real vault: the gate currently reports zero bypasses (live truth).
+    # platform-releases/ holds frozen copies of past platform releases (records, not live code; S4 B7, D8)
     real = []
     for f in sorted((VAULT / "AI-Agent").rglob("*.py")):
-        if any(part in {"tests", "state", "scratch", "fixtures", "proposals", "__pycache__"}
-               for part in f.relative_to(VAULT / "AI-Agent").parts[:-1]):
+        if any(
+            part in {"tests", "state", "scratch", "fixtures", "proposals", "__pycache__", "platform-releases"}
+            for part in f.relative_to(VAULT / "AI-Agent").parts[:-1]
+        ):
             continue
         r = audit.s13_scan_file(f)
         if r:

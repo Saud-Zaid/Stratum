@@ -17,7 +17,7 @@ Single source for the weekly review. The scheduled task only loads this file; th
 
 ## Principles
 
-- Read by section, never whole notes over 4 KB. The guide is not read in full for this review.
+- Partial reading (RL-0014); the guide is never read in full for this review.
 - Scripts first: state, gate and due dates come from `state` and `audit`, not from opening notes.
 - The review note is an index, not a report: one line + link per finding. Details go to the owning note's own log (`## Progress Log` / `## Changelog`), as the handoff Progress Log rule says.
 - Unattended by default: anything that needs the vault owner's call (promotion, PARA move, delete, a new Project) is listed under decisions, not executed.

@@ -3,27 +3,27 @@
   "note": "Plugin code is fetched at install time over HTTPS from the URLs below and verified against these SHA-256 hashes (python AI-Agent/scripts/install_plugins.py). The hashes are of the release assets as published; Obsidian later appends a nosourcemap comment (and strips an inline source map) to the installed main.js.",
   "plugins": {
     "obsidian-git": {
-      "version": "2.39.0",
+      "version": "2.44.0",
       "repo": "vinzent03/obsidian-git",
-      "tag": "2.39.0",
-      "minAppVersion": null,
+      "tag": "2.44.0",
+      "minAppVersion": "1.13.0",
       "license": "MIT",
       "files": {
         "main.js": {
-          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.39.0/main.js",
-          "sha256": "d5a74036cf17c1a02957c1f33f59e47cf3af83525641c4374ca1fa09d95f3eb4",
-          "bytes": 727717,
-          "normalized_sha256": "faea223937d9ece5e87239ea908e62e3e9a79c632dd41864c0dff7f7cb926cc7"
+          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.44.0/main.js",
+          "sha256": "9551342c59faeae3b9b991227e5cbcf6c3e3bc8ddb8f6576fb54c9603af57d74",
+          "bytes": 853722,
+          "normalized_sha256": "07b3b322fc18d7af4888f8ddf42d6ba92170b99b7ec1408a454a9e7deacb664b"
         },
         "manifest.json": {
-          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.39.0/manifest.json",
-          "sha256": "270410edd6e64f51d974343c6e29ec8399502f6e057ae5d6264d259b104f625c",
-          "bytes": 325
+          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.44.0/manifest.json",
+          "sha256": "5e00a9693bb8d5b8d4f8f16f86192fdff82cb79f862db34615e59d1fe2bcb069",
+          "bytes": 356
         },
         "styles.css": {
-          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.39.0/styles.css",
-          "sha256": "f5ab93f4d5b4dd1bd1e577864c5c79087f7adfd448ac346e0489e5847ce6922d",
-          "bytes": 18303
+          "url": "https://github.com/vinzent03/obsidian-git/releases/download/2.44.0/styles.css",
+          "sha256": "0cfd2d250ce97b289bc57cd58debceef4aaa8dd69a71ac9a6d6bf9b05362e81d",
+          "bytes": 24346
         }
       }
     },
@@ -218,102 +218,77 @@
       }
     },
     "obsidian-tasks-plugin": {
-      "version": "8.4.0",
+      "version": "8.7.0",
       "repo": "obsidian-tasks-group/obsidian-tasks",
-      "tag": "8.4.0",
-      "minAppVersion": "1.8.7",
+      "tag": "8.7.0",
+      "minAppVersion": "1.13.1",
       "license": "MIT",
       "files": {
         "main.js": {
-          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.4.0/main.js",
-          "sha256": "c1e3333bce3fee7c1a06397ea2989cd27e1659cc30795c53ed5a60e7941e48fa",
-          "bytes": 935515,
-          "normalized_sha256": "5c52966e79888d3f8625f39bd42d0f9c75b2696fe4c198f3367f27bb31c21130"
+          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.7.0/main.js",
+          "sha256": "05e9873a1e9f5e15fb72c267acace78a842e85513a95b0fd7b66d468c58ecb7f",
+          "bytes": 1088363,
+          "normalized_sha256": "649f6c6c31618b4ebc72adad05abbba20171cb60588675e3c3769efe5fa4d845"
         },
         "manifest.json": {
-          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.4.0/manifest.json",
-          "sha256": "499cfa146ba9cbdd70ccfc9d16b6b6cbfb4243158d14335b2b336259e867c33f",
-          "bytes": 517
+          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.7.0/manifest.json",
+          "sha256": "cd6775f25e2493ed29f3bae87cd6aef6285fbc191b7e45402d841446c5565e95",
+          "bytes": 518
         },
         "styles.css": {
-          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.4.0/styles.css",
-          "sha256": "3b2ca53d3b74162b5899b251d18b695f532546181ebaed6354befbe72c29935d",
-          "bytes": 30408
+          "url": "https://github.com/obsidian-tasks-group/obsidian-tasks/releases/download/8.7.0/styles.css",
+          "sha256": "86e297402737a64d1d2f1cd03dd2a5c411472268cb44d5fc5332fecd1b7deaf3",
+          "bytes": 28810
         }
       }
     },
     "omnisearch": {
-      "version": "1.31.0",
+      "version": "1.32.0",
       "repo": "scambier/obsidian-omnisearch",
-      "tag": "1.31.0",
+      "tag": "1.32.0",
       "minAppVersion": "1.13.3",
       "license": "GPL-3.0",
       "files": {
         "main.js": {
-          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.31.0/main.js",
-          "sha256": "9f2456705d0840f3cccf62a8e99a6fdaf8901939936e44d4dd27fc6b2d522f31",
-          "bytes": 718803,
-          "normalized_sha256": "63561252922dbc89d85b660f7b54e895df3a8d68b2f3fa627e3346ba65ddd4a6"
+          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.32.0/main.js",
+          "sha256": "2734d64d4e483773f7921fd0710073519545f72c89f72caa9e96b3eaeb1e95ea",
+          "bytes": 726845,
+          "normalized_sha256": "80e8d94c2f40f56c97d46b8cfe38d02af13d0d0497ce2ccbd085b890a84b8f81"
         },
         "manifest.json": {
-          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.31.0/manifest.json",
-          "sha256": "26b1ffc250b1d90605f60c132f783e3148dd399e5baf5862040671d86294bc85",
+          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.32.0/manifest.json",
+          "sha256": "0e48f87a7bce226c398782760f52c0b892aaa396cd5a762f48a200c7e779021f",
           "bytes": 367
         },
         "styles.css": {
-          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.31.0/styles.css",
+          "url": "https://github.com/scambier/obsidian-omnisearch/releases/download/1.32.0/styles.css",
           "sha256": "c6a56b1a18ff867f12ebbb3a139060a249704281e1b449003ff487969621a2e6",
           "bytes": 2750
         }
       }
     },
-    "consistent-attachments-and-links": {
-      "version": "4.0.0",
-      "repo": "dy-sh/obsidian-consistent-attachments-and-links",
-      "tag": "4.0.0",
-      "minAppVersion": "1.13.7",
-      "license": "MIT",
-      "files": {
-        "main.js": {
-          "url": "https://github.com/dy-sh/obsidian-consistent-attachments-and-links/releases/download/4.0.0/main.js",
-          "sha256": "15fd13291456446014b3e4f5032fe46c964e68785ceb90c2c7705333e4e20c57",
-          "bytes": 503933,
-          "normalized_sha256": "ea990947ba5825e7cfe95a73657983ccf4b5113a28ff89402d3a0e0e42fb41af"
-        },
-        "manifest.json": {
-          "url": "https://github.com/dy-sh/obsidian-consistent-attachments-and-links/releases/download/4.0.0/manifest.json",
-          "sha256": "2980226cca9bfbe259adbf1d1d78f3884fc9e8ea9c2a3d5983e0f81ea9fb4904",
-          "bytes": 382
-        },
-        "styles.css": {
-          "url": "https://github.com/dy-sh/obsidian-consistent-attachments-and-links/releases/download/4.0.0/styles.css",
-          "sha256": "341dda96f0cf5ac18b5b60a5c0da7296985e6a6efe40b006921794499a681e10",
-          "bytes": 109
-        }
-      }
-    },
     "advanced-rename-and-delete-handler": {
-      "version": "1.3.0",
+      "version": "3.7.2",
       "repo": "mnaoumov/obsidian-advanced-rename-and-delete-handler",
-      "tag": "1.3.0",
-      "minAppVersion": "1.13.7",
+      "tag": "3.7.2",
+      "minAppVersion": "1.15.1",
       "license": "MIT",
       "files": {
         "main.js": {
-          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/1.3.0/main.js",
-          "sha256": "f6d5e63064cc79cd5d47cd2315c7141d8827f001b75e92aaa87358504d288db6",
-          "bytes": 507578,
-          "normalized_sha256": "2fa0bad955293a159fb9fc796281436c2db9bd23aee263b33fe00588085f3135"
+          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/3.7.2/main.js",
+          "sha256": "409875d58cd815238f46fb877ca48883ceb3ee27fd2e9332cd587001931598e5",
+          "bytes": 1187239,
+          "normalized_sha256": "58c5713b5eb99575235d3d1d1d0b7de39db3825dae7b5a00ba08dcca978583df"
         },
         "manifest.json": {
-          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/1.3.0/manifest.json",
-          "sha256": "adc7d04a83688f399a0bb3244eb08e4cab6b2021fe1b18b16c4e787ff98a0060",
+          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/3.7.2/manifest.json",
+          "sha256": "7a8eb9973a9c2a8bd8e4682a557bf97fd8aa5a35dfebbdbaf8fecb8bd2bb88d9",
           "bytes": 480
         },
         "styles.css": {
-          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/1.3.0/styles.css",
-          "sha256": "ed9c7980680f7d702db33f5a31bf65833f042fc0fe804eeba571f7114722ee64",
-          "bytes": 360
+          "url": "https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler/releases/download/3.7.2/styles.css",
+          "sha256": "abad34dfd329593855c3fa8a41b45563c7923fe3b862bfbb278c36f53079aefe",
+          "bytes": 485
         }
       }
     },

@@ -114,5 +114,24 @@ def main(argv: list, limits_path: Path = None, telemetry_path: Path = None) -> s
     return summary
 
 
+def _front_args(argv: list[str], flags: tuple = (), valued: tuple = ()) -> int | None:
+    """The command-line contract (S2 D9): -h/--help prints the usage on stdout (exit 0); an option this tool does not
+    know exits 2 with the message on stderr; None lets the tool run. `valued` options take the next argument."""
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    it = iter(argv)
+    for a in it:
+        if a in valued:
+            next(it, None)
+        elif a.startswith("-") and a not in flags:
+            print(f"session_analyzer: unknown option {a} (-h for help)", file=sys.stderr)
+            return 2
+    return None
+
+
 if __name__ == "__main__":
+    _rc = _front_args(sys.argv[1:], ("--verbose", "--raw"))
+    if _rc is not None:
+        sys.exit(_rc)
     main(sys.argv[1:])

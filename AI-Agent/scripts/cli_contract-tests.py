@@ -4,14 +4,18 @@
 """cli_contract-tests.py — the shared CLI contract of the vault tools (T-02e, U-47/U-48, first slice).
 
 For every tool in CLI_TOOLS: `-h`/`--help` exits 0, prints to stdout only and touches nothing; an unknown flag exits 2
-with the message on stderr and nothing on stdout. Also checks that each `stratum-*` console script in pyproject.toml
-points at a real function in src/stratum_cli/main.py and a real script, and that find_vault resolves a vault.
+with the message on stderr and nothing on stdout; `stratum --envelope <tool> --help` prints one JSON envelope with the
+five keys of track 2 decision 4 (S2 B3: CLI_TOOLS is the frozen line's list of 38 tools; S3 B3 adds note_migrate:
+39). Also checks that each
+`stratum-*` console script in pyproject.toml points at a real function in src/stratum_cli/main.py and a real script,
+and that find_vault resolves a vault.
 T-05 extends this to docs, skills and release_manifest.json against --help for all 33 release tools.
 Tools run through sys.executable (never through the bash wrapper) with the caller's environment.
 Usage: cli_contract-tests"""
 from __future__ import annotations
 
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -22,8 +26,50 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 VAULT = HERE.parent.parent
 
-# tools that already satisfy the contract; grows as each tool is converted (T-03/T-05 cover the rest of the 33)
-CLI_TOOLS = ["audit", "state", "section", "outline", "tool_gate", "entry_map", "restore_ready", "consumer_suites"]
+# the 39 command-line tools of the frozen line (S2 D1; note_migrate since S3 D3);
+# a check below holds it equal to stratum_cli.main.TOOLS
+CLI_TOOLS = [
+    "audit",
+    "state",
+    "section",
+    "outline",
+    "tool_gate",
+    "entry_map",
+    "restore_ready",
+    "consumer_suites",
+    "agent_adapters",
+    "agent_digest",
+    "apply",
+    "archclaim",
+    "archprint",
+    "derive_live_arch",
+    "enable_mcp",
+    "export_release",
+    "fx02_session_tax",
+    "fx05_task_key",
+    "g02_routing",
+    "g03_session",
+    "g04_search",
+    "g07_tokens",
+    "g10_operations",
+    "harness",
+    "install_plugins",
+    "jev_calibrate",
+    "jev_client",
+    "note_migrate",
+    "restore_pre_upgrade",
+    "run_tests",
+    "session_analyzer",
+    "session_budget",
+    "skill_args",
+    "tokmeter",
+    "upgrade_core",
+    "vault_diagram",
+    "vault_graph",
+    "vault_mv",
+    "vault_query",
+]
+ENVELOPE_KEYS = {"schema_version", "generated_at", "source_fingerprint", "data", "warnings"}
 
 R = []
 
@@ -35,6 +81,28 @@ def ok(name, cond, got=""):
 def run(script, *args):
     return subprocess.run([sys.executable, str(HERE / f"{script}.py"), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
                           env=dict(os.environ, VAULT=str(VAULT)), cwd=tempfile.gettempdir(), timeout=120)
+
+
+def envelope(tool: str, *args: str) -> tuple:
+    """`stratum --vault VAULT --envelope <tool> <args>` through this checkout's src: (completed run, envelope or {})."""
+    env = dict(
+        os.environ, VAULT=str(VAULT), PYTHONPATH=os.pathsep.join([str(VAULT / "src"), os.environ.get("PYTHONPATH", "")])
+    )
+    r = subprocess.run(
+        [sys.executable, "-m", "stratum_cli", "--vault", str(VAULT), "--envelope", tool, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        cwd=tempfile.gettempdir(),
+        timeout=120,
+        check=False,
+    )
+    try:
+        return r, json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return r, {}
 
 
 def snapshot():
@@ -51,14 +119,26 @@ for tool in CLI_TOOLS:
     ok(f"{tool}: -h equals --help", s.returncode == 0 and s.stdout == h.stdout)
     b = run(tool, "--no-such-flag-zz")
     ok(f"{tool}: unknown flag exits 2, stderr only", b.returncode == 2 and b.stderr.strip() and not b.stdout.strip(), (b.returncode, b.stdout[:60]))
+    r, e = envelope(tool, "--help")
+    ok(
+        f"{tool}: stratum --envelope {tool} --help gives the five keys, exit 0",
+        ENVELOPE_KEYS <= set(e) and e.get("tool") == tool and e.get("exit_code") == 0 and r.returncode == 0,
+        (r.returncode, sorted(e), r.stderr[-80:]),
+    )
 ok("help and bad flags changed nothing in the working tree", snapshot() == before)
 
 # console scripts <-> main.py functions <-> script files
 proj = tomllib.loads((VAULT / "pyproject.toml").read_text(encoding="utf-8"))
-scripts = proj["project"]["scripts"]
+scripts = dict(proj["project"]["scripts"])
+frozen = scripts.pop("stratum", None)  # the frozen line of S2: one command for every tool, checked on its own below
 ok("pyproject declares 7 stratum-* commands", len(scripts) == 7 and all(k.startswith("stratum-") for k in scripts), list(scripts))
 tree = ast.parse((VAULT / "src" / "stratum_cli" / "main.py").read_text(encoding="utf-8"))
 funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+ok(
+    "stratum: the frozen line targets stratum_cli.main:stratum",
+    frozen == "stratum_cli.main:stratum" and "stratum" in funcs,
+    frozen,
+)
 for cmd, target in scripts.items():
     mod, _, fn = target.partition(":")
     ok(f"{cmd}: target function exists", mod == "stratum_cli.main" and fn in funcs, target)
@@ -71,6 +151,11 @@ import importlib.util  # noqa: E402  (loaded by path: src/stratum_cli is not par
 _spec = importlib.util.spec_from_file_location("stratum_cli_main", VAULT / "src" / "stratum_cli" / "main.py")
 M = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(M)
+ok(
+    "CLI_TOOLS is the frozen line's tool list (39)",
+    sorted(CLI_TOOLS) == sorted(getattr(M, "TOOLS", {})) and len(CLI_TOOLS) == 39,
+    sorted(set(CLI_TOOLS) ^ set(getattr(M, "TOOLS", {}))),
+)
 
 ok("find_vault honours $VAULT", (lambda: (os.environ.__setitem__("VAULT", "/x/y"), M.find_vault())[1])() == Path("/x/y"))
 os.environ.pop("VAULT", None)

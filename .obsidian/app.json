@@ -5,6 +5,7 @@
   "userIgnoreFilters": [
     "04-Archive/",
     "AI-Agent/fixtures/",
+    "AI-Agent/platform-releases/",
     ".vault-release/",
     ".venv/",
     ".cursor/",

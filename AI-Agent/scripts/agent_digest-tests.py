@@ -171,18 +171,24 @@ shutil.copy(fa, home / ".gemini" / "antigravity" / "brain" / "sess-1" / ".system
 dg = tmp / "state" / "digests.jsonl"
 cg = str(home / ".claude" / "projects" / "*" / "*.jsonl")
 gg = str(home / ".gemini" / "antigravity" / "brain" / "*" / ".system_generated" / "logs" / "transcript_full.jsonl")
-r1 = A.run_digest(30, "all", dg, cg, gg)
+# every adapter's patterns under the temporary home: a default pattern would read this machine's logs (Cursor)
+iso = {n: A.AD.roots(n, env={"HOME": str(home)}) for n in A.AD.ADAPTERS}
+r1 = A.run_digest(30, "all", dg, cg, gg, iso)
 ok("archive: first run adds one digest per session and per harness", r1["new"] == 2 and r1["total"] == 2, r1)
-r2 = A.run_digest(30, "all", dg, cg, gg)
+r2 = A.run_digest(30, "all", dg, cg, gg, iso)
 ok("archive: a second run changes nothing", r2["new"] == 0 and r2["updated"] == 0 and r2["unchanged"] == 2, r2)
 with open(home / ".claude" / "projects" / "slug" / "s1.jsonl", "a", encoding="utf-8") as fh:
     fh.write(json.dumps(asst("m9", "claude-opus-5-5", [tu("t9", "Bash", {"command": "ls"})], "2026-11-19T09:10:00Z")) + "\n")
-r3 = A.run_digest(30, "all", dg, cg, gg)
+r3 = A.run_digest(30, "all", dg, cg, gg, iso)
 ok("archive: a session that grew is updated in place, not duplicated", r3["updated"] == 1 and r3["total"] == 2 and A.load(dg)["claude:s1"]["turns"] == 6, r3)
 os.remove(home / ".claude" / "projects" / "slug" / "s1.jsonl")
-r4 = A.run_digest(30, "all", dg, cg, gg)
+r4 = A.run_digest(30, "all", dg, cg, gg, iso)
 ok("archive: a digest outlives its deleted transcript (the point of the archive)", r4["total"] == 2 and "claude:s1" in A.load(dg), r4)
-ok("archive: only the source asked for is read", A.run_digest(30, "claude", tmp / "o.jsonl", cg, gg)["total"] == 0 and A.run_digest(30, "antigravity", tmp / "o2.jsonl", cg, gg)["total"] == 1)
+ok(
+    "archive: only the source asked for is read",
+    A.run_digest(30, "claude", tmp / "o.jsonl", cg, gg, iso)["total"] == 0
+    and A.run_digest(30, "antigravity", tmp / "o2.jsonl", cg, gg, iso)["total"] == 1,
+)
 ok("archive: no temp file is left behind", not [x for x in (tmp / "state").iterdir() if x.suffix == ".tmp"])
 
 # --- the report

@@ -89,7 +89,7 @@ In Jev mode call `jev_gate` with:
 
 1. `append_decision` in the ledger with the proposal name, gate, and state_hash (Jev mode).
 2. One progress line in `## Progress Log` of the owning note.
-3. Commit with `audit.py --ratchet` (must show GATE CLEAR before commit).
+3. Commit; the hook's `audit.py --ratchet` must say GATE CLEAR (RL-0017).
 
 ## Kill Rule
 

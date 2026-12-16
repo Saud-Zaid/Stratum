@@ -29,8 +29,20 @@ PYTHONPATH="AI-Agent/scripts" .venv/bin/python -c "from _vaultlib import ensure_
 PYTHONUTF8=1 .venv/bin/python -c "import stratum_cli.main" || { echo "setup: stratum_cli failed to import" >&2; exit 1; }
 PYTHONUTF8=1 .venv/bin/stratum-state --help >/dev/null 2>&1 || echo "setup: warning: stratum-state --help did not run" >&2
 
+# An extractor that drops file modes (Python's zipfile, some unzip tools) leaves these at 0644, and git then skips the
+# hook without a word: give them back their executable bits before the hook is switched on.
+for f in .githooks/pre-commit AI-Agent/vault-python setup.sh; do
+  if [ -f "$f" ]; then chmod +x "$f"; fi
+done
+
 # -e (not -d): .git is a file in a worktree or submodule.
 if [ -e .git ] && [ -d .githooks ]; then
   git config core.hooksPath .githooks
+fi
+
+# Obsidian plugins from the lock, hash-checked. A plugin that cannot be fetched (offline, removed upstream) is left out
+# whole and listed with its retry command; setup still finishes.
+if [ -f .obsidian/plugins.lock.json ]; then
+  VAULT="$(pwd)" PYTHONUTF8=1 .venv/bin/python AI-Agent/scripts/install_plugins.py || echo "setup: some plugins are not installed yet; the retry lines above install them later." >&2
 fi
 echo "setup: done. Run: AI-Agent/vault-python AI-Agent/scripts/state.py"

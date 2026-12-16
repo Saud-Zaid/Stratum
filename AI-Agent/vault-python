@@ -13,7 +13,10 @@
 set -eu
 
 self="${BASH_SOURCE[0]}"
-while [ -L "$self" ]; do self="$(readlink "$self")"; done
+while [ -L "$self" ]; do
+  _t="$(readlink "$self")"
+  case "$_t" in /*) self="$_t" ;; *) self="$(dirname "$self")/$_t" ;; esac
+done
 here="$(cd "$(dirname "$self")" && pwd)"
 VAULT="${VAULT:-$(cd "$here/.." && pwd)}"
 export VAULT
@@ -29,6 +32,7 @@ if [ -n "$pylibs" ]; then
   export PYTHONPATH
 fi
 
+export PYTHONUTF8="${PYTHONUTF8:-1}"
 export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tiktoken}"
 
 if [ -n "${VAULT_PYTHON:-}" ]; then

@@ -97,9 +97,9 @@ def people_dir() -> str:
 
 
 SEV = {"info": 0, "warn": 1, "error": 2}
-CHECKS = ["headings", "size", "refs", "links", "frontmatter", "schema", "waivers", "registry", "adr", "due", "config", "def", "club", "arch", "g06", "t1", "inj", "contract", "s13", "s16", "s17", "g13", "sigkey", "katex", "livedoc", "args_contract", "consumer_drift", "secrets", "commitref", "gatehash"]
+CHECKS = ["headings", "size", "refs", "links", "frontmatter", "schema", "waivers", "registry", "adr", "due", "config", "def", "club", "arch", "g06", "t1", "inj", "contract", "standards", "s13", "s16", "s17", "g13", "sigkey", "katex", "livedoc", "args_contract", "consumer_drift", "secrets", "commitref", "gatehash"]
 # gate integrity anchor (2026-10-23, AD10 C14, owner approval): the CHECKS list
-# is pinned in AI-Agent/gate_baseline.json. The pre-commit hook runs this audit;
+# is pinned in AI-Agent/gate_baseline.json. The pre-commit hook runs this audit first, then code_gate.py;
 # if someone silently strips checks from CHECKS above, the anchor mismatch
 # below fails the commit -- the guard cannot be blinded by editing itself
 # alone. Adding/removing a check requires updating gate_baseline.json in the
@@ -1471,6 +1471,20 @@ def main():
         except Exception as _e:  # noqa: BLE001
             results.append(("error", "contract-gate-broken", "AI-Agent/schema/contract-tests.py", 1, "contract",
                             f"contract gate failed to run: {_e.__class__.__name__}: {_e} (D1 escalation: gate self-integrity)"))
+
+    if "standards" in checks:
+        # A10b P1 (ledger 2573): standards map, review dates and rule coverage.
+        try:
+            import importlib.util as _sil
+            _sp = VAULT / "AI-Agent" / "schema" / "standards_map.py"
+            _sspec = _sil.spec_from_file_location("standards_map_audit", _sp)
+            _smod = _sil.module_from_spec(_sspec)
+            _sspec.loader.exec_module(_smod)
+            for _sev, _code, _msg in _smod.check():
+                results.append((_sev, _code, "AI-Agent/schema/standards-map.yaml", 1, "standards", _msg))
+        except Exception as _e:  # noqa: BLE001
+            results.append(("error", "standards-check-broken", "AI-Agent/schema/standards_map.py", 1, "standards",
+                            f"standards check failed to run: {_e.__class__.__name__}: {_e}"))
 
     if "s13" in checks:
         # S13 (2026-10-19, AD06 C4): ledger-bypass coverage test - every production tool

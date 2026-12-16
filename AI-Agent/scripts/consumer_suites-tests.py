@@ -8,6 +8,8 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import consumer_suites as CS
+from _vaultlib import scrub_git_env
+scrub_git_env()  # a hook's GIT_* must not reach the temporary repositories (core.bare, 2026-12-09)
 
 passed = failed = 0
 

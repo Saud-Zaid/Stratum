@@ -328,6 +328,40 @@ try:
 finally:
     S.subprocess.run, S.PROFILE = _real_run, _saved
 
+# T78-T81 (Code-Quality-Gate, ledger 9760): the backup-stall warning, on a temporary repository; GIT_* dropped first so
+# a pre-commit run of this suite never touches the vault's own index
+from _vaultlib import scrub_git_env
+
+scrub_git_env()
+_bk = Path(tempfile.mkdtemp(prefix="state-backup-"))
+_T0 = 1_800_000_000
+
+
+def _bgit(*args: str, when: int = 0) -> None:
+    env = {**_os.environ, "GIT_AUTHOR_DATE": f"@{when} +0000", "GIT_COMMITTER_DATE": f"@{when} +0000"} if when else None
+    _sp.run(["git", "-C", str(_bk), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+             "-c", "core.hooksPath=/dev/null", *args], capture_output=True, check=True, env=env)
+
+
+try:
+    _bgit("init", "-q")
+    (_bk / "a.md").write_text("a\n", encoding="utf-8")
+    _bgit("add", "a.md")
+    _bgit("commit", "-q", "-m", "first, no autosave yet", when=_T0)
+    (_bk / "b.md").write_text("b\n", encoding="utf-8")
+    _bgit("add", "b.md")
+    ok("T78-backup-silent-without-an-autosave-commit", S.backup_stall_alert(_bk, now=_T0 + 3 * 86400) == [])
+    _bgit("commit", "-q", "-m", "vault backup: 2026-12-07 (1 files)", when=_T0)
+    ok("T79-backup-silent-with-an-empty-index", S.backup_stall_alert(_bk, now=_T0 + 3 * 86400) == [])
+    (_bk / "c.md").write_text("c\n", encoding="utf-8")
+    _bgit("add", "c.md")
+    _w = S.backup_stall_alert(_bk, now=_T0 + 3 * 86400)
+    ok("T80-backup-warns-when-stale-with-staged-paths", len(_w) == 1 and _w[0].startswith("WARN\tbackup-stalled\t")
+       and "72h ago with 1 paths staged" in _w[0], _w)
+    ok("T81-backup-silent-within-24-hours", S.backup_stall_alert(_bk, now=_T0 + 23 * 3600) == [])
+finally:
+    shutil.rmtree(_bk, ignore_errors=True)
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"STATE-TESTS {P}/{len(R)}")
 for name, c, got in R:

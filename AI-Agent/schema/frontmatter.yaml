@@ -1,4 +1,4 @@
-version: 2
+version: 2.0.0
 strict: true
 enforcement: enforce
 keys:
@@ -88,6 +88,22 @@ keys:
     type: list
     consumer:
     - retrieval
+  reviewed:
+    type: date
+    consumer:
+    - web
+  killed_reason:
+    type: string
+    consumer:
+    - web
+  killed_on:
+    type: date
+    consumer:
+    - web
+  blocker:
+    type: string
+    consumer:
+    - web
   since:
     type: date
     consumer:
@@ -164,6 +180,29 @@ keys:
   consent_on:
     type: date
     consumer:
+    - dataview
+  effort:
+    type: enum
+    consumer:
+    - bases
+    - dataview
+    values:
+    - low
+    - medium
+    - high
+  impact:
+    type: enum
+    consumer:
+    - bases
+    - dataview
+    values:
+    - low
+    - medium
+    - high
+  needs_approval:
+    type: bool
+    consumer:
+    - bases
     - dataview
   tool_type:
     type: string
@@ -255,6 +294,14 @@ keys:
     type: list
     consumer:
     - retrieval
+  privacy:
+    type: enum
+    consumer:
+    - retrieval
+    values:
+    - personal
+    - private
+    - shareable
   symptoms:
     type: string
     consumer:
@@ -318,7 +365,16 @@ classes:
     - source
     - type
     - contexts
+    - effort
+    - impact
+    - needs_approval
     - kind
+    - privacy
+    - id
+    - reviewed
+    - killed_reason
+    - killed_on
+    - blocker
     status_enum:
     - active
     - someday
@@ -326,6 +382,11 @@ classes:
     - on-hold
     - planned
     - locked
+    - killed
+    - seed
+    - ready
+    - scheduled
+    - parked
     notes: 'status is used in Projects and Areas, not in Resources. `type` is a label only: do not put a class-selecting value (moc, area, literature, experiment, permanent) on a para note by hand, it silently reclassifies it.'
   zettelkasten:
     when:
@@ -334,6 +395,8 @@ classes:
         - literature
         - experiment
         - permanent
+      path_prefix:
+      - 05-Zettelkasten/
     required:
     - type
     - tags
@@ -345,7 +408,12 @@ classes:
     - content_candidate
     - summary
     - audit_waive
-    notes: id is auto and Permanent-only; source is Literature/Experiment only; tool is Experiment only.
+    - privacy
+    - reviewed
+    - killed_reason
+    - killed_on
+    - blocker
+    notes: id is auto and Permanent-only; source is Literature/Experiment only; tool is Experiment only. From 2.0.0 (S1 D11) the Fleeting, Literature, Permanent and Experiment templates write type note with the old name as a tag, so the class also selects every note under 05-Zettelkasten/ by path, and every template writes a uuid7 id.
   moc:
     when:
       fm_eq:
@@ -360,6 +428,12 @@ classes:
     - area
     - status
     - kind
+    - privacy
+    - id
+    - reviewed
+    - killed_reason
+    - killed_on
+    - blocker
   area_note:
     when:
       fm_eq:
@@ -375,6 +449,12 @@ classes:
     - review_findings
     - audit_waive
     - aliases
+    - privacy
+    - id
+    - reviewed
+    - killed_reason
+    - killed_on
+    - blocker
     status_enum:
     - active
     - someday
@@ -428,6 +508,12 @@ classes:
     - contexts
     - circle
     - consent_on
+    - privacy
+    - id
+    - reviewed
+    - killed_reason
+    - killed_on
+    - blocker
     notes: '`type` is a stable constant kept out of `required`. `role`, `contexts`, `circle` and `consent_on` feed the people views.'
   archive:
     when:
@@ -533,3 +619,56 @@ checks:
   FM-team-location:
     severity: error
     desc: teammate note is not in 02-Areas/People/
+contract:
+  version: 2.0.0
+  required:
+  - type
+  - privacy
+  - created
+  - tags
+  - id
+  id_format: uuid7
+  date_format: YYYY-MM-DD
+  types:
+  - area
+  - project
+  - task
+  - script
+  - agent
+  - skill
+  - note
+  - moc
+  - person
+  - lesson
+  - rule
+  - output
+  - dashboard
+  privacy:
+  - personal
+  - private
+  - shareable
+status_order:
+  project:
+  - planned
+  - active
+  - on-hold
+  - done
+  - killed
+  task:
+  - planned
+  - active
+  - on-hold
+  - done
+  - killed
+  note:
+  - seed
+  - ready
+  - scheduled
+  - active
+  - parked
+  - done
+  - killed
+  area:
+  - active
+  - on-hold
+  - done

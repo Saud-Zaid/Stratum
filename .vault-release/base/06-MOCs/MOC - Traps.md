@@ -34,7 +34,7 @@ A central reference for every trap documented under `AI-Agent/traps/`. Each trap
 - [[TR-0003]] — expectedContent is ignored by append/prepend
 - [[TR-0004]] — a text search after rename_vault_file
 - [[TR-0005]] — verify after every complex patch/create; stop after two failed attempts
-- [[TR-0008]] — verify at once after search_and_replace with dry_run false
+- [[TR-0008]] — superseded by TR-0005
 - [[TR-0018]] — find_broken_links does not cover heading links
 - [[TR-0020]] — the audit corruption check after any rename/move
 - [[TR-0021]] — audit --check links after every rename_heading

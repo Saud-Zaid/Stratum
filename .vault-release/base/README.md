@@ -1,10 +1,10 @@
 # Stratum
 
-> **Beta.** This is a beta release (`1.0.0-beta.6`). It is usable and tested, but its commands, file layout and defaults may still change before `1.0.0`; every change is listed in [CHANGELOG.md](CHANGELOG.md). Please report problems in the [issue tracker](https://github.com/Saud-Zaid/Stratum/issues).
+> **Beta.** This is a beta release (`1.0.0-beta.7`). It is usable and tested, but its commands, file layout and defaults may still change before `1.0.0`; every change is listed in [CHANGELOG.md](CHANGELOG.md). Please report problems in the [issue tracker](https://github.com/Saud-Zaid/Stratum/issues).
 
 Stratum is an [Obsidian](https://obsidian.md) vault that works with AI agents. It combines **PARA** (where things go) with **Zettelkasten** (how ideas grow), and puts a commit gate, a frontmatter schema, a trap registry and a set of skills around it, so that an agent can work on your notes and be checked mechanically instead of by trust.
 
-**Requirements:** Obsidian **>= 1.13.7**, Python 3.13 (installed for you by `uv`), [`uv`](https://docs.astral.sh/uv/), and Git.
+**Requirements:** Obsidian **>= 1.15.1**, Python 3.13 (installed for you by `uv`), [`uv`](https://docs.astral.sh/uv/), and Git.
 
 ## Quickstart
 
@@ -14,7 +14,9 @@ cd stratum
 ./setup.sh            # macOS / Linux
 ```
 
-On Windows use `setup.ps1` (PowerShell) or `setup.cmd` (Command Prompt). The setup scripts are plain ASCII, install the pinned runtime with `uv sync --locked --no-dev --no-editable` (add `--extra jev` for the optional [Jev decision gate](#optional-the-jev-decision-gate)), create `.venv`, stamp the lock hash, fetch the tokenizer vocabulary once (hash-checked and time-bounded), and enable the pre-commit hook.
+On Windows use `setup.ps1` (PowerShell) or `setup.cmd` (Command Prompt). The setup scripts are plain ASCII, install the pinned runtime with `uv sync --locked --no-dev --no-editable` (add `--extra jev` for the optional [Jev decision gate](#optional-the-jev-decision-gate)), create `.venv`, stamp the lock hash, fetch the tokenizer vocabulary once (hash-checked and time-bounded), enable the pre-commit hook (giving it its executable bit back if an unzip dropped it), and install the [plugins](#plugins).
+
+To install from a release's `full.zip` instead of a clone, follow «Installing from the release zip» in [GETTING-STARTED.md](GETTING-STARTED.md): the zip unpacks into one folder, `stratum-<version>/`, which you make a Git repository with a first commit before you run `sh setup.sh`.
 
 Then:
 
@@ -38,7 +40,7 @@ Then:
 
 ## Plugins
 
-Fourteen community plugins are enabled. `mcp-tools-istefox` ships **disabled**: turn it on only when you want an MCP client to reach the vault (see [Agent Capabilities](03-Resources/Agent-Capabilities.md) and `enable_mcp.py`).
+Thirteen community plugins are enabled. `mcp-tools-istefox` ships **disabled**: turn it on only when you want an MCP client to reach the vault (see [Agent Capabilities](03-Resources/Agent-Capabilities.md) and `enable_mcp.py`).
 
 | Plugin | What it does |
 |---|---|
@@ -51,11 +53,11 @@ Fourteen community plugins are enabled. `mcp-tools-istefox` ships **disabled**: 
 | `obsidian-excalidraw-plugin` | drawings |
 | `obsidian-tasks-plugin` | task queries |
 | `omnisearch` | full-text search |
-| `consistent-attachments-and-links`, `advanced-rename-and-delete-handler` | keep links and attachments consistent on rename |
+| `advanced-rename-and-delete-handler` | keep links and attachments consistent on rename |
 | `automatic-table-of-contents` | the generated table of contents |
 | `stratum-iso-dates` | dates with ASCII digits (`2026-11-19`) when the interface language prints Arabic-Indic or Persian digits |
 
-Plugin code is not stored in this repository: `install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`.
+Plugin code is not stored in this repository: `install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. Setup runs it; a plugin it cannot fetch is left out whole and listed with its retry command (`retry: AI-Agent/vault-python AI-Agent/scripts/install_plugins.py --only <id>`), and setup still finishes.
 
 ## Using it with an agent
 

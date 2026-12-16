@@ -1,6 +1,6 @@
 [project]
 name = "stratum"
-version = "1.0.0b6"
+version = "1.0.0b7"
 description = "Stratum: a vault runtime for AI agents working over Obsidian notes"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -25,6 +25,7 @@ stratum-outline = "stratum_cli.main:outline"
 stratum-tool-gate = "stratum_cli.main:tool_gate"
 stratum-restore-ready = "stratum_cli.main:restore_ready"
 stratum-entry-map = "stratum_cli.main:entry_map"
+stratum = "stratum_cli.main:stratum"
 
 [build-system]
 requires = ["uv_build>=0.12,<0.15"]
@@ -32,3 +33,31 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "stratum_cli"
+
+# The vault's Python code standard (AI-Agent/python-code-standard.md, RL-0034); AI-Agent/scripts/code_gate.py
+# applies it to new and changed lines in the pre-commit hook. A selected set, not ALL.
+[tool.ruff]
+required-version = "==0.17.6"   # the pin; ruff and code_gate.py refuse any other version
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E4", "E7", "E9", "E501", "W",   # PEP 8 errors and warnings (E722 bare except is in E7)
+    "F",                              # pyflakes: unused imports and variables, undefined names
+    "C901",                           # McCabe complexity
+    "ANN",                            # PEP 484 type hints on parameters and returns
+    "D102", "D103", "D419",           # PEP 257: public functions and methods carry a docstring
+    "BLE001",                         # no blind except
+    "PLW1510",                        # subprocess.run passes check=
+]
+ignore = [
+    "ANN401",                         # Any is allowed where a value is truly untyped
+    "E402",                           # imports may follow a sys.path setup (HERE = ...; sys.path.insert); noqa never counts
+]
+
+[tool.ruff.lint.per-file-ignores]
+"*-tests.py" = ["D"]                  # tests: no docstrings needed
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10

@@ -13,7 +13,7 @@ args:
 
 # Vault Navigation
 
-Escalate retrieval through explicit budget tiers; never open full files upfront.
+Escalate retrieval tier by tier (RL-0014: partial reading); a whole file is the last tier.
 
 ```
 [B0] -> [B1] -> [B2] -> [B3: Outline] -> [B4: Section] -> [B5: Full File*]
@@ -22,7 +22,7 @@ Escalate retrieval through explicit budget tiers; never open full files upfront.
 - **B0 Orientation:** `AI-Agent/handoff.md` + relevant traps (`AI-Agent/traps/TR-*.md`) before modification workflows.
 - **B1 Path Discovery:** locate candidates by path/tag, no bodies: `find_by_name`, `list_tags`, `list_dir`.
 - **B2 MOC:** consult `06-MOCs/` indexes (e.g. `MOC - Traps` for traps) before prose search; resolve cross-references.
-- **B3 Outline:** never load files >4,000B to locate a subsection. Run `.venv/bin/python AI-Agent/scripts/outline.py "<path>"` — self-refuses on files <2,000B or <3 headings (read those directly). Returns headings, levels, line numbers, no body tokens.
+- **B3 Outline:** in a file over 4,000B, find the subsection with `outline.py` (RL-0014): `.venv/bin/python AI-Agent/scripts/outline.py <path>` gives headings, levels and line numbers, no body. It refuses files under 2,000B or with fewer than 3 headings; read those whole.
 - **B4 Section:** `.venv/bin/python AI-Agent/scripts/section.py "<path>" "<title>"`. Leaf sections bounded under 4,000B (R4); ceiling trips print `[SECTION-BYTES total=N returned=N remaining=N]` — continue via `--all` or narrowed `Lx-y`.
 - **B5 Full File\*:** only for new architectural docs, full-file refactoring, or files known <2,000B.
 

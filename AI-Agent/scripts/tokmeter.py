@@ -376,5 +376,24 @@ def main(argv=None) -> int:
     return 0
 
 
+def _front_args(argv: list[str], flags: tuple = (), valued: tuple = ()) -> int | None:
+    """The command-line contract (S2 D9): -h/--help prints the usage on stdout (exit 0); an option this tool does not
+    know exits 2 with the message on stderr; None lets the tool run. `valued` options take the next argument."""
+    if "-h" in argv or "--help" in argv:
+        print(__doc__)
+        return 0
+    it = iter(argv)
+    for a in it:
+        if a in valued:
+            next(it, None)
+        elif a.startswith("-") and a not in flags:
+            print(f"bad argument: {a}", file=sys.stderr)  # main's own wording for a bad argument
+            return 2
+    return None
+
+
 if __name__ == "__main__":
+    _rc = _front_args(sys.argv[1:], ("--tokens",), ("--source", "--days", "--top", "--json"))
+    if _rc is not None:
+        sys.exit(_rc)
     sys.exit(main())

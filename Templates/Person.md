@@ -1,6 +1,9 @@
 ---
 type: person
-tags: []
+privacy: personal
+id: <% tp.user.uuid7() %>
+tags:
+  - person
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

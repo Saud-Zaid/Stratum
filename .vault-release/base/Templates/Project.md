@@ -1,7 +1,11 @@
 ---
+type: project
+privacy: private
+id: <% tp.user.uuid7() %>
 status: active
 area: ""
-tags: []
+tags:
+  - project
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

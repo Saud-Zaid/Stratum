@@ -4,6 +4,7 @@
 vault, and nothing touches the network. Usage: AI-Agent/vault-python AI-Agent/scripts/upgrade_core-tests.py"""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -60,6 +61,49 @@ def read(root, rel):
 
 def snapshot(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def venv(root: Path) -> None:
+    """A stand-in for the vault's .venv: its python is this interpreter (D14: verify runs only with a .venv)."""
+    if os.name == "nt":  # a linked python.exe cannot start outside its install on Windows: make a real venv
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(root / ".venv")], check=True)
+        return
+    py = root / ".venv" / "bin/python"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(sys.executable, py)
+
+
+def main_run(root: Path, *args: str) -> tuple[int, str]:
+    """upgrade_core.main with VAULT=root: (exit code, stdout and stderr)."""
+    buf, old = io.StringIO(), os.environ.get("VAULT")
+    os.environ["VAULT"] = str(root)
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            rc = U.main(list(args))
+    finally:
+        if old is None:
+            os.environ.pop("VAULT", None)
+        else:
+            os.environ["VAULT"] = old
+    return rc, buf.getvalue()
+
+
+def unbacked(root: Path) -> dict:
+    """The snapshot without the backups folder (a restore leaves the backups in place)."""
+    return {k: v for k, v in snapshot(root).items() if not k.startswith(".vault-release/backups/")}
+
+
+NOTE_MIG = "AI-Agent/scripts/migrations/notes/"
+NOTE = "---\ntitle: a\n---\nbody\n"
+MIG_HEAD = 'ID = "{}"\nNEEDS_ID = False\nPREFIXES = ("00-Inbox/",)\n\n\ndef transform(rel, text):\n'
+MIG_ADD = MIG_HEAD.format("0001-add-reviewed-key") + (
+    "    lines = text.splitlines(keepends=True)\n"
+    '    close = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")\n'
+    '    if any(ln.startswith("reviewed:") for ln in lines[1:close]):\n'
+    "        return text\n"
+    '    return "".join(lines[:close] + ["reviewed: false\\n"] + lines[close:])\n'
+)
+MIG_BAD = MIG_HEAD.format("0001-bad-change") + '    return text.replace("title: a", "title: A")\n'
 
 
 try:
@@ -192,10 +236,18 @@ try:
         except U.UpgradeError:
             refused = True
         ok(f"S05-source-refused-{spec[:34]}", refused)
-    for bad in ({"format_version": 3, "version": "1.0.0", "files": {}}, {"format_version": 2, "version": "x.y", "files": {}},
-                {"format_version": 2, "version": "1.0.0", "files": {"a": {"sha256": "1", "policy": "replace"}}},
-                {"format_version": 2, "version": "1.0.0", "files": {"a": {"sha256": "0" * 64, "policy": "run-it"}}},
-                {"format_version": 2, "version": "1.0.0", "files": {}, "migrations": [{"from": "1.0.0", "to": "1.1.0", "steps": [{"op": "python", "path": "x.py"}]}]}):
+    for bad in (
+        {"format_version": 4, "version": "1.0.0", "files": {}},
+        {"format_version": 2, "version": "x.y", "files": {}},
+        {"format_version": 2, "version": "1.0.0", "files": {"a": {"sha256": "1", "policy": "replace"}}},
+        {"format_version": 2, "version": "1.0.0", "files": {"a": {"sha256": "0" * 64, "policy": "run-it"}}},
+        {
+            "format_version": 2,
+            "version": "1.0.0",
+            "files": {},
+            "migrations": [{"from": "1.0.0", "to": "1.1.0", "steps": [{"op": "python", "path": "x.py"}]}],
+        },
+    ):
         try:
             U.load_manifest(json.dumps(bad).encode())
             refused = False
@@ -204,6 +256,22 @@ try:
         ok(f"S06-manifest-refused-{str(bad)[:44]}", refused)
     m1 = U.load_manifest(json.dumps({"format_version": 1, "version": "1.0.0", "files": {}, "breaking_changes": [{"id": "x"}]}).encode())
     ok("S07-a-v1-manifest-has-no-review-items", m1["breaking_changes"] == [] and m1["critical"] == [])
+    m3 = U.load_manifest(
+        json.dumps(
+            {
+                "format_version": 3,
+                "version": "1.0.0",
+                "files": {"a": {"sha256": "0" * 64}},
+                "critical": ["a"],
+                "breaking_changes": [{"id": "x"}],
+            }
+        ).encode()
+    )
+    ok(
+        "S07b-a-v3-manifest-a-release-with-note-migrations-reads-as-v2",
+        (m3["format_version"], m3["critical"], m3["breaking_changes"]) == (3, ["a"], [{"id": "x"}]),
+        m3,
+    )
 
     # ---- breaking changes need --ack
     r5 = tmp()
@@ -246,6 +314,7 @@ try:
     # ---- the closing verification gate
     rv = tmp()
     up(rv, s100)
+    venv(rv)
     (rv / "AI-Agent/scripts").mkdir(parents=True, exist_ok=True)
     (rv / "AI-Agent/scripts/audit.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8", newline="")
     sv, _ = release("1.1.0", {"AI-Agent/core.py": ("core v2\n", "replace")})
@@ -253,11 +322,164 @@ try:
     ok("V01-a-passing-audit-closes-the-upgrade-clean", rcv == 0 and "GATE CLEAR" in outv, outv)
     rv2 = tmp()
     up(rv2, s100)
+    venv(rv2)
     (rv2 / "AI-Agent/scripts").mkdir(parents=True, exist_ok=True)
     (rv2 / "AI-Agent/scripts/audit.py").write_text("import sys\nsys.exit(1)\n", encoding="utf-8", newline="")
     rcv2, outv2 = up(rv2, sv, skip_verify=False)
     ok("V02-a-failing-audit-exits-1-and-names-the-restore-command", rcv2 == 1 and "restore_pre_upgrade.py --from .vault-release/backups/" in outv2, outv2)
     ok("V03-the-named-backup-restores-the-tree-after-a-failed-verification", RP.restore(rv2, RP.backups(rv2)[-1], out=lambda *_: None) == 0 and read(rv2, "AI-Agent/core.py") == "core v1\n")
+    rv3 = tmp()
+    up(rv3, s100)
+    (rv3 / "AI-Agent/scripts").mkdir(parents=True, exist_ok=True)
+    (rv3 / "AI-Agent/scripts/audit.py").write_text("import sys\nsys.exit(1)\n", encoding="utf-8", newline="")
+    rcv3, outv3 = up(rv3, sv, skip_verify=False)
+    ok(
+        "V04-verify-without-a-venv-says-skipped-not-failed",
+        rcv3 == 0 and "verify skipped" in outv3 and "FAILED" not in outv3,
+        outv3,
+    )
+
+    # ---- S3 B4: note migrations ride on the upgrade (D6, D10, D12, D14)
+    def noted() -> Path:
+        r = tmp()
+        up(r, s100)
+        (r / "00-Inbox").mkdir()
+        (r / "00-Inbox/a.md").write_text(NOTE, encoding="utf-8", newline="")
+        (r / "00-Inbox/loose.md").write_text("no frontmatter\n", encoding="utf-8", newline="")
+        return r
+
+    _, d_bad = release(
+        "1.1.0", {"AI-Agent/core.py": ("core v2\n", "replace"), NOTE_MIG + "0001-bad-change.py": (MIG_BAD, "replace")}
+    )
+    s_add, d_add = release(
+        "1.1.0",
+        {"AI-Agent/core.py": ("core v2\n", "replace"), NOTE_MIG + "0001-add-reviewed-key.py": (MIG_ADD, "replace")},
+    )
+    n1 = noted()
+    snap1 = snapshot(n1)
+    rc, o = main_run(n1, "--from", str(d_bad), "--yes", "--no-sync", "--skip-verify")
+    ok(
+        "N01-a-refused-note-migration-stops-before-any-framework-write",
+        rc == 1 and "REFUSED" in o and snapshot(n1) == snap1,
+        (rc, o[-400:]),
+    )
+    n2 = noted()
+    snap2 = snapshot(n2)
+    rc, o = main_run(n2, "--from", str(d_add), "--dry-run")
+    ok(
+        "N02-dry-run-prints-the-note-count-and-skip-list",
+        rc == 0 and "1 note(s) to change" in o and "00-Inbox/loose.md: no frontmatter" in o,
+        (rc, o[-600:]),
+    )
+    ok(
+        "N03-dry-run-shows-the-note-diff-and-writes-nothing",
+        "+reviewed: false" in o and snapshot(n2) == snap2,
+        o[-400:],
+    )
+    n3 = noted()
+    snap3 = unbacked(n3)
+    rc, o = main_run(n3, "--from", str(d_add), "--yes", "--no-sync", "--skip-verify")
+    ok(
+        "N04-the-upgrade-applies-framework-then-notes",
+        rc == 0 and read(n3, "AI-Agent/core.py") == "core v2\n" and "reviewed: false\n" in read(n3, "00-Inbox/a.md"),
+        (rc, o[-400:]),
+    )
+    w = U.NM.SYNC_WARNING
+    ok(
+        "N04b-the-sync-warning-prints-once-before-any-write",
+        o.count(w) == 1 and o.index(w) < o.index("UPGRADE applied"),
+        o[-600:],
+    )
+    ok("N05-two-backups-one-per-half", len(RP.backups(n3)) == 2, RP.backups(n3))
+    names = [b.relative_to(n3).as_posix() for b in RP.backups(n3)]
+    steps = [ln for ln in o.splitlines() if ln.startswith(("  1. ", "  2. "))]
+    ok(
+        "N05b-the-run-prints-the-two-restores-with-the-zip-names-on-disk",
+        len(names) == 2
+        and len(steps) == 2
+        and steps[0].split()[2:3] == ["AI-Agent/scripts/restore_pre_upgrade.py"]
+        and f"(the notes: {names[1]})" in steps[0]
+        and "--from" not in steps[0]
+        and f"--from {names[0]} " in steps[1],
+        (names, steps),
+    )
+    n7 = tmp()
+    up(n7, release("1.0.9", {"AI-Agent/core.py": ("core v1\n", "replace")})[0])
+    (n7 / "00-Inbox").mkdir()
+    (n7 / "00-Inbox/a.md").write_text(NOTE, encoding="utf-8", newline="")
+    stale = U.make_backup(n7, ["AI-Agent/core.py"], [], "0.9.0")  # an older update's backup, already on disk
+    _, d10 = release(
+        "1.0.10",
+        {"AI-Agent/core.py": ("core v2\n", "replace"), NOTE_MIG + "0001-add-reviewed-key.py": (MIG_ADD, "replace")},
+    )
+    rc, o = main_run(n7, "--from", str(d10), "--yes", "--no-sync", "--skip-verify")
+    new = [z for z in RP.backups(n7) if z != stale]
+    frame = [z.relative_to(n7).as_posix() for z in new if z.name.startswith("1.0.9-")]
+    notes = [z.relative_to(n7).as_posix() for z in new if z.name.startswith("1.0.10-")]
+    ok(
+        "N05c-the-printed-pair-is-this-run's-and-leaves-an-older-backup-out",
+        rc == 0 and len(frame) == len(notes) == 1 and stale.name not in o and f"--from {frame[0]} " in o,
+        (rc, frame, notes, o[-600:]),
+    )
+    t = new[0].stat().st_mtime  # a coarse-time file system: the two zips tie, so the name decides ("1.0.10" < "1.0.9")
+    for z in new:
+        os.utime(z, (t, t))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        U._undo_steps(n7, [stale], "1.0.10")
+    tied = buf.getvalue()
+    ok(
+        "N05d-when-a-bare-restore-would-take-the-framework-zip-both-commands-name-their-zip",
+        bool(frame)
+        and RP.backups(n7)[-1].relative_to(n7).as_posix() == frame[0]
+        and f"1. python AI-Agent/scripts/restore_pre_upgrade.py --from {notes[0]} " in tied
+        and f"2. python AI-Agent/scripts/restore_pre_upgrade.py --from {frame[0]} " in tied,
+        tied,
+    )
+    bk = RP.backups(n3)
+    rr = [RP.restore(n3, b, out=lambda *_: None) for b in reversed(bk)] if len(bk) == 2 else []
+    ok(
+        "N06-two-restores-give-the-pre-update-bytes",
+        rr == [0, 0] and unbacked(n3) == snap3,
+        (rr, sorted(set(unbacked(n3)) ^ set(snap3))[:4]),
+    )
+    n4 = noted()
+    up(n4, s_add)
+    rc, o = main_run(n4, "--from", str(d_add), "--yes", "--no-sync", "--skip-verify")
+    ok(
+        "N07-an-old-engine-left-the-notes-pending-the-new-engine-applies-them",
+        rc == 0 and "nothing to do" in o and "reviewed: false\n" in read(n4, "00-Inbox/a.md"),
+        (rc, o[-400:]),
+    )
+    n5 = noted()
+    s110, _ = release("1.1.0", {"AI-Agent/core.py": ("core v2\n", "replace")})
+    up(n5, s110)
+    _, d_old = release(
+        "1.0.0",
+        {"AI-Agent/core.py": ("core v1\n", "replace"), NOTE_MIG + "0001-add-reviewed-key.py": (MIG_ADD, "replace")},
+    )
+    snap5 = snapshot(n5)
+    rc, o = main_run(n5, "--from", str(d_old), "--yes", "--no-sync", "--skip-verify")
+    ok(
+        "N08-an-older-release-never-migrates-the-notes-of-a-newer-install",
+        rc == 0 and "nothing to do" in o and "NOTE-MIGRATE" not in o and snapshot(n5) == snap5,
+        (rc, o[-400:]),
+    )
+    n6 = noted()
+    _, d_brk = release(
+        "1.1.0",
+        {"AI-Agent/core.py": ("core v2\n", "replace"), NOTE_MIG + "0001-add-reviewed-key.py": (MIG_ADD, "replace")},
+        breaking=[{"id": "BC-1", "summary": "flag renamed"}],
+    )
+    rc, o = main_run(n6, "--from", str(d_brk), "--yes", "--no-sync", "--skip-verify")
+    ok(
+        "N09-an-upgrade-stopped-for-review-leaves-the-notes-unmigrated",
+        rc == 1
+        and "pending-review.json" in o
+        and read(n6, "00-Inbox/a.md") == NOTE
+        and not (n6 / ".vault-release/note-migrations.json").exists(),
+        (rc, o[-400:]),
+    )
 
     # ---- CLI
     def cli(mod, *a, root=None):

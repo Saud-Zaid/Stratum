@@ -8,7 +8,9 @@ Plugin code is never stored in the repository. Each file is downloaded over HTTP
 host only (every redirect is checked too), is hashed in memory and written only when its SHA-256 equals the lock's; a file
 that does not match is refused and nothing is written. `--check` needs no network: it verifies the installed files against the
 lock. Obsidian rewrites an installed main.js (it appends a nosourcemap comment and strips an inline source map), so a main.js
-is compared in that normalised form (`normalized_sha256` in the lock). Standard library only.
+is compared in that normalised form (`normalized_sha256` in the lock). A plugin is written whole or not at all: when
+one of its files fails, none of its files is written, and the output ends with one `retry:` line per plugin left out
+(Obsidian starts without it). Standard library only.
 Exit code: 0 all good, 1 a file is missing, modified or refused, 2 a broken lock or arguments.
 """
 from __future__ import annotations
@@ -24,12 +26,19 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com")
 MAX_BYTES = 64 * 1024 * 1024
 TIMEOUT = 60
 LOCK_REL = ".obsidian/plugins.lock.json"
+RETRY = (
+    r"AI-Agent\vault-python.ps1 AI-Agent\scripts\install_plugins.py"
+    if os.name == "nt"
+    else "AI-Agent/vault-python AI-Agent/scripts/install_plugins.py"
+)
+_HELD = "REFUSED not written: another file of this plugin failed, and a plugin is written whole or not at all"
 _SOURCEMAP = b"//# sourceMappingURL="
 _NOSOURCEMAP = b"/* nosourcemap */"
 
@@ -38,15 +47,22 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def normalize_main(data: bytes) -> bytes:
-    """main.js as Obsidian leaves it and as the release publishes it, brought to one form: no trailing nosourcemap comment,
-    no inline source-map line, no trailing whitespace."""
-    cut = data.rfind(_SOURCEMAP)
-    if cut != -1 and b"\n" not in data[cut:].rstrip(b"\n"):
-        data = data[:cut]
+def _strip_nosourcemap(data: bytes) -> bytes:
     data = data.rstrip()
-    if data.endswith(_NOSOURCEMAP):
+    while data.endswith(_NOSOURCEMAP):
         data = data[: -len(_NOSOURCEMAP)].rstrip()
+    return data
+
+
+def normalize_main(data: bytes) -> bytes:
+    """main.js as Obsidian leaves it and as the release publishes it, brought to one form: no trailing nosourcemap
+    comments, no trailing inline source-map line, no trailing whitespace. A release may publish the map line followed by
+    a nosourcemap comment; Obsidian then empties the map line and appends another comment. So trailing comments are
+    stripped both before and after the map line is cut."""
+    data = _strip_nosourcemap(data)
+    cut = data.rfind(_SOURCEMAP)
+    if cut != -1 and b"\n" not in data[cut:]:
+        data = _strip_nosourcemap(data[:cut])
     return data
 
 
@@ -123,31 +139,63 @@ def write_atomic(dest: Path, data: bytes, retries: int = 5, sleeper=time.sleep) 
             os.unlink(tmp)
 
 
-def run(root: Path, lock: dict, only: str = "", check: bool = False, dry_run: bool = False, fetcher=fetch) -> list[tuple[str, str, str]]:
-    """[(plugin, file, status)]: OK, MISSING, MODIFIED (check only), INSTALLED, WOULD-INSTALL, REFUSED (hash or URL)."""
+def _download(entry: dict, fetcher: Callable[[str], bytes]) -> bytes | str:
+    """The file's bytes when they match the lock, else its REFUSED status."""
+    try:
+        data = fetcher(entry["url"])
+    except (OSError, ValueError, urllib.error.URLError) as e:
+        return f"REFUSED download failed: {e}"
+    if sha256(data) != entry["sha256"]:
+        return "REFUSED hash mismatch: the file does not match the lock and was not written"
+    return data
+
+
+def _write_plugin(
+    root: Path, pid: str, states: dict[str, str], got: dict[str, bytes | str]
+) -> list[tuple[str, str, str]]:
+    """Write the downloaded files of one plugin only when none of them failed."""
+    failed = any(isinstance(g, str) for g in got.values())
     rows = []
-    for pid, p in lock["plugins"].items():
-        if only and pid != only:
-            continue
-        for fn, entry in p["files"].items():
-            state = file_state(root, pid, fn, entry)
-            if check or state == "OK":
-                rows.append((pid, fn, state))
-                continue
-            if dry_run:
-                rows.append((pid, fn, "WOULD-INSTALL"))
-                continue
-            try:
-                data = fetcher(entry["url"])
-            except (OSError, ValueError, urllib.error.URLError) as e:
-                rows.append((pid, fn, f"REFUSED download failed: {e}"))
-                continue
-            if sha256(data) != entry["sha256"]:
-                rows.append((pid, fn, "REFUSED hash mismatch: the file does not match the lock and was not written"))
-                continue
-            write_atomic(root / ".obsidian" / "plugins" / pid / fn, data)
+    for fn, state in states.items():
+        g = got.get(fn)
+        if g is None:
+            rows.append((pid, fn, state))
+        elif isinstance(g, str):
+            rows.append((pid, fn, g))
+        elif failed:
+            rows.append((pid, fn, _HELD))
+        else:
+            write_atomic(root / ".obsidian" / "plugins" / pid / fn, g)
             rows.append((pid, fn, "INSTALLED"))
     return rows
+
+
+def _plugin_rows(
+    root: Path, pid: str, files: dict, check: bool, dry_run: bool, fetcher: Callable[[str], bytes]
+) -> list[tuple[str, str, str]]:
+    states = {fn: file_state(root, pid, fn, entry) for fn, entry in files.items()}
+    if check:
+        return [(pid, fn, state) for fn, state in states.items()]
+    if dry_run:
+        return [(pid, fn, "OK" if state == "OK" else "WOULD-INSTALL") for fn, state in states.items()]
+    return _write_plugin(
+        root, pid, states, {fn: _download(files[fn], fetcher) for fn, s in states.items() if s != "OK"}
+    )
+
+
+def run(root: Path, lock: dict, only: str = "", check: bool = False, dry_run: bool = False, fetcher=fetch) -> list[tuple[str, str, str]]:
+    """[(plugin, file, status)]: OK, MISSING, MODIFIED (check only), INSTALLED, WOULD-INSTALL, REFUSED (hash, URL, or
+    another file of the same plugin failed)."""
+    rows = []
+    for pid, p in lock["plugins"].items():
+        if not only or pid == only:
+            rows += _plugin_rows(root, pid, p["files"], check, dry_run, fetcher)
+    return rows
+
+
+def retry_lines(bad: list[tuple[str, str, str]]) -> list[str]:
+    """One `retry:` command per plugin that has a failed row, in lock order."""
+    return [f"retry: {RETRY} --only {pid}" for pid in dict.fromkeys(r[0] for r in bad)]
 
 
 def main(argv=None) -> int:
@@ -176,6 +224,9 @@ def main(argv=None) -> int:
         print(f"{st.split()[0]:13} {pid}/{fn}" + (f"  {st.split(' ', 1)[1]}" if " " in st else ""))
     bad = [r for r in rows if r[2] not in ("OK", "INSTALLED", "WOULD-INSTALL")]
     print(f"INSTALL-PLUGINS {len(rows) - len(bad)}/{len(rows)} ok")
+    if bad:
+        print("To install or repair these plugins (Obsidian starts without them), run each line when online:")
+        print("\n".join(retry_lines(bad)))
     return 1 if bad else 0
 
 
