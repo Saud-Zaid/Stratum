@@ -35,7 +35,7 @@ prompt: >
   only completion that counts.
 
   Tools: use only the tools actually available to you, and list them in the
-  tool-env line of your deliverable. Do not assume a web-search tool exists;
+  tool-env line of your deliverable. Do not assume a web search tool exists;
   if none is listed, never attempt one.
 
   Work from the vault root. Write the file at the relative path given in the task

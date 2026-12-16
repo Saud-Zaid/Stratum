@@ -17,6 +17,7 @@ checks:
   - sigkey
   - s16
   - s17
+  - standards
 paths:
   live_doc: 03-Resources/Live-Agent-Architecture.md
   system_homes: []

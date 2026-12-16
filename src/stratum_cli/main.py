@@ -3,8 +3,11 @@
 """stratum-* commands: find the vault, then run the matching AI-Agent/scripts tool exactly as `python <script>` would."""
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,3 +73,94 @@ def outline() -> None: run_tool("outline.py")
 def tool_gate() -> None: run_tool("tool_gate.py")
 def restore_ready() -> None: run_tool("restore_ready.py")
 def entry_map() -> None: run_tool("entry_map.py")
+
+
+# The frozen command line, cli_version 1 (S2): stratum [--vault PATH] [--envelope] <tool> [tool arguments...].
+# The old line, `vault-python AI-Agent/scripts/<tool>.py ...`, is untouched: this one runs the same script.
+# Each tool's JSON mode for the envelope: "--json" is a flag that prints JSON, "file" means `--json PATH` writes it,
+# None means the envelope carries the tool's stdout lines (data_format lines/1).
+TOOLS: dict[str, str | None] = {
+    "agent_adapters": None,
+    "agent_digest": "--json",
+    "apply": None,
+    "archclaim": None,
+    "archprint": "--json",
+    "audit": None,
+    "consumer_suites": None,
+    "derive_live_arch": None,
+    "enable_mcp": None,
+    "entry_map": None,
+    "export_release": "--json",
+    "fx02_session_tax": None,
+    "fx05_task_key": None,
+    "g02_routing": None,
+    "g03_session": None,
+    "g04_search": "--json",
+    "g07_tokens": None,
+    "g10_operations": None,
+    "harness": "--json",
+    "install_plugins": None,
+    "jev_calibrate": "file",
+    "jev_client": None,
+    "note_migrate": None,
+    "outline": None,
+    "restore_pre_upgrade": None,
+    "restore_ready": None,
+    "run_tests": None,
+    "section": None,
+    "session_analyzer": None,
+    "session_budget": None,
+    "skill_args": None,
+    "state": None,
+    "tokmeter": "file",
+    "tool_gate": "--json",
+    "upgrade_core": None,
+    "vault_diagram": None,
+    "vault_graph": "--json",
+    "vault_mv": "--json",
+    "vault_query": "--json",
+}
+NO_JSON_WITH = {"archprint": ("--against",)}  # options that exclude the tool's JSON flag: the envelope carries lines
+CODE = Path(__file__).resolve().parents[2]  # the checkout this package runs from
+
+
+def tool_script(vault: Path, tool: str) -> Path:
+    """The vault's own AI-Agent/scripts/<tool>.py when it has one, else this package's copy (S2 D4)."""
+    own = vault / "AI-Agent" / "scripts" / f"{tool}.py"
+    return own if own.is_file() else CODE / "AI-Agent" / "scripts" / f"{tool}.py"
+
+
+def _parser() -> argparse.ArgumentParser:
+    from stratum_cli.envelope import CLI_VERSION  # imported here: cli_contract-tests loads this file by its path
+
+    ap = argparse.ArgumentParser(
+        prog="stratum",
+        allow_abbrev=False,
+        description=f"Run one vault tool over a vault (frozen command line, cli_version {CLI_VERSION}).",
+        epilog="tools: " + ", ".join(TOOLS),
+    )
+    ap.add_argument("--vault", type=Path, help="the vault folder (default: $VAULT, else the nearest vault above here)")
+    ap.add_argument("--envelope", action="store_true", help="print one JSON envelope instead of the tool's output")
+    ap.add_argument("tool", choices=list(TOOLS), metavar="tool", help="one of the tools listed below")
+    ap.add_argument("args", nargs=argparse.REMAINDER, help="the tool's own arguments, passed as they are")
+    return ap
+
+
+def stratum(argv: list[str] | None = None) -> None:
+    """Parse the frozen options in front of the tool name, then run the tool, plain or in the JSON envelope."""
+    ap = _parser()
+    a = ap.parse_args(sys.argv[1:] if argv is None else argv)
+    if a.vault is not None and not a.vault.is_dir():
+        ap.error(f"--vault {a.vault}: not a folder")
+    vault = a.vault.resolve() if a.vault is not None else find_vault()
+    script = tool_script(vault, a.tool)
+    if not a.envelope:
+        env = dict(os.environ, VAULT=str(vault), PYTHONUTF8="1")
+        raise SystemExit(subprocess.run([sys.executable, str(script), *a.args], env=env, check=False).returncode)
+    from stratum_cli.envelope import wrap
+
+    _force_utf8_stdio()
+    mode = None if any(x in a.args for x in NO_JSON_WITH.get(a.tool, ())) else TOOLS[a.tool]
+    rc, envelope = wrap(script, vault, a.tool, a.args, mode)
+    print(json.dumps(envelope, ensure_ascii=False))
+    raise SystemExit(rc)

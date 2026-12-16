@@ -1,4 +1,7 @@
 ---
+type: task
+privacy: private
+id: <% tp.user.uuid7() %>
 status: active
 area: ""
 tags:

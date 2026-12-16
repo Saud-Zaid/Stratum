@@ -52,6 +52,6 @@ Tasks are executed sequentially through an explicit state machine:
 
 ### 4. Reflexion & Failure Guard (TR-0005)
 - If two consecutive mutations fail on the same target, **STOP immediately**.
-- Never attempt a 3rd blind retry.
+- No third blind retry (as `agent-launch` says).
 - Record the discovered constraint and root cause in Section 5 (Reflexion & Learning Log).
 - Escalate to the user or execute Advisory Replanning.

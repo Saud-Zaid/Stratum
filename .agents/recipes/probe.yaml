@@ -17,7 +17,7 @@ prompt: >
   Your file on disk is the only completion that counts.
 
   Tools: use only the tools actually available to you, and list them in the
-  tool-env line of your deliverable. Do not assume a web-search tool exists;
+  tool-env line of your deliverable. Do not assume a web search tool exists;
   if none is listed, never attempt one. For a URL use the fetch tool you
   have, for a GitHub repository use its raw README URL.
 settings:

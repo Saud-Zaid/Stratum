@@ -1,10 +1,12 @@
 ---
-type: experiment
-id: ""
+type: note
+privacy: private
+id: <% tp.user.uuid7() %>
 tool: ""
 source: ""
 content_candidate: false
-tags: []
+tags:
+  - experiment
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

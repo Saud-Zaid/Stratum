@@ -12,6 +12,7 @@ def _U(s):
     """ASCII-escaped test data: the shipped sources hold no Arabic literal."""
     return s.encode("ascii").decode("unicode_escape")
 
+import ast
 import copy
 import os
 import shutil
@@ -39,6 +40,37 @@ def aok(name, cond, detail=""):
     else:
         print(f"SKIP {name}: no Arabic locale in this tree")
 
+
+def _module_level_roots(src: str) -> set:
+    """Import roots a module runs when it is imported: every import outside a function body
+    (class bodies, if and try blocks run)."""
+    roots, todo = set(), list[ast.AST](ast.parse(src).body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(n, ast.Import):
+            roots.update(a.name.split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            roots.add(n.module.split(".")[0])
+        todo.extend(ast.iter_child_nodes(n))
+    return roots
+
+
+def _impure_imports(roots: set, scripts_dir: Path, seen: set | None = None) -> set:
+    """T86 (D2, Stratum-Harness S6): the non-stdlib roots reachable from `roots`. A sibling script is accepted when
+    its own module-level imports are stdlib or such siblings, followed transitively; any other non-stdlib root is
+    reported."""
+    seen = set() if seen is None else seen
+    bad = set()
+    for r in sorted(set(roots) - set(sys.stdlib_module_names) - {"__future__"} - seen):
+        seen.add(r)
+        sibling = scripts_dir / f"{r}.py"
+        if sibling.is_file():
+            bad |= _impure_imports(_module_level_roots(sibling.read_text(encoding="utf-8")), scripts_dir, seen)
+        else:
+            bad.add(r)
+    return bad
 
 
 ORIG_VAULT = L.VAULT
@@ -447,6 +479,10 @@ try:
     ok("T80-remove-match-nothing-fails", "matched nothing" in (_raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l", "value": "nope"}]) or ""))
     ok("T81-remove-match-optional", L.apply_ops(_base, [{"op": "remove_match", "path": "/l", "value": "nope", "optional": True}]) == _base)
     ok("T82-remove-match-needs-one-selector", _raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l"}]) is not None and _raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l", "value": 1, "match": {}}]) is not None)
+    _pl = L.apply_ops({"l": ["01-Projects/a/", "01-Projects/b/", "AI-Agent/x/", 3]}, [{"op": "remove_match", "path": "/l", "prefix": "01-Projects/"}])["l"]
+    ok("T82b-remove-match-prefix", _pl == ["AI-Agent/x/", 3], _pl)
+    ok("T82c-remove-match-prefix-nothing-fails", "matched nothing" in (_raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l", "prefix": "zz"}]) or ""))
+    ok("T82d-remove-match-prefix-optional-and-guards", L.apply_ops(_base, [{"op": "remove_match", "path": "/l", "prefix": "zz", "optional": True}]) == _base and _raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l", "prefix": ""}]) is not None and _raises(L.apply_ops, _base, [{"op": "remove_match", "path": "/l", "prefix": "a", "value": "a"}]) is not None)
     ok("T83-add-unique-on-non-list", "needs a list" in (_raises(L.apply_ops, _base, [{"op": "add_unique", "path": "/n", "value": 1}]) or ""))
     ok("T84-pointer-escapes", L.apply_ops({"a/b": {"c~d": 1}}, [{"op": "replace", "path": "/a~1b/c~0d", "value": 2}]) == {"a/b": {"c~d": 2}})
     ok("T85-unknown-op-and-bad-pointer", _raises(L.apply_ops, _base, [{"op": "move", "path": "/n"}]) is not None and _raises(L.apply_ops, _base, [{"op": "remove", "path": "n"}]) is not None)
@@ -618,7 +654,8 @@ finally:
        pii("id number: 1234567890") == [("national-id", 1)] and pii("iqama 2123456789\nnote") == [("national-id", 1)]
        and not pii("epoch 1700000000") and not pii("id number: 12345678901") and not pii("ten digits 1234567890 only"))
     aok("T60-d7-arabic-context-word-counts", pii(_U(r"\u0631\u0642\u0645 \u0627\u0644\u0647\u0648\u064a\u0629: 1098765432")) == [("national-id", 1)])
-    ok("T61-d7-people-folder-name-is-the-real-folder-name", L.locale_value("PEOPLE_DIR") in (None, _U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635")))
+    # the people folder is 02-Areas/People since 661ffa5d (S3-areas); the path rewrite missed the escaped old name
+    ok("T61-d7-people-folder-name-is-the-real-folder-name", L.locale_value("PEOPLE_DIR") in (None, "02-Areas/People"))
 
     # AD13 D7 retrofit: shapes adapted from gitleaks (MIT), kept in AI-Agent/schema/secret-shapes.json. Fakes are assembled at run time.
     import json as _json
@@ -854,15 +891,31 @@ finally:
         shutil.rmtree(_scdir, ignore_errors=True)
 
     _scripts_dir = Path(L.__file__).resolve().parent
-    _stdlib_ok = True
     _bad_imps = {}
     for _sf_name in ("upgrade_core.py", "restore_pre_upgrade.py", "install_plugins.py", "enable_mcp.py"):
-        _roots = set(L.script_import_roots((_scripts_dir / _sf_name).read_text(encoding="utf-8")))
-        _extra = sorted(_roots - set(sys.stdlib_module_names) - {"__future__", "upgrade_core"})
+        _extra = sorted(
+            _impure_imports(L.script_import_roots((_scripts_dir / _sf_name).read_text(encoding="utf-8")), _scripts_dir)
+        )
         if _extra:
-            _stdlib_ok = False
             _bad_imps[_sf_name] = _extra
-    ok("T86-stdlib-only-recovery-scripts-stay-pure", _stdlib_ok, _bad_imps)
+    ok("T86-stdlib-only-recovery-scripts-stay-pure", not _bad_imps, _bad_imps)
+
+    # T86b-c (D2, Stratum-Harness S6): a sibling counts as stdlib-pure only through its module-level imports,
+    # followed transitively
+    _pdir = Path(tempfile.mkdtemp(prefix="vlib-pure-"))
+    try:
+        (_pdir / "sib_a.py").write_text("import json\nimport sib_b\n\n\ndef f():\n    import yaml\n", encoding="utf-8")
+        (_pdir / "sib_b.py").write_text("import os\nimport sib_a\n", encoding="utf-8")
+        _pure = _impure_imports({"os", "sib_a"}, _pdir)
+        (_pdir / "sib_b.py").write_text(
+            "import os\nimport sib_a\ntry:\n    import requests\nexcept ImportError:\n    requests = None\n",
+            encoding="utf-8",
+        )
+        _third = _impure_imports({"os", "sib_a"}, _pdir)
+        ok("T86b-a-sibling-with-stdlib-and-function-level-imports-is-pure", _pure == set(), _pure)
+        ok("T86c-a-third-party-module-level-import-in-a-sibling-of-a-sibling-fails", _third == {"requests"}, _third)
+    finally:
+        shutil.rmtree(_pdir, ignore_errors=True)
 
 # T87: a corrupt index store must not leave its connection open (Windows cannot delete an open file, so the store was never rebuilt)
 import sqlite3 as _sq

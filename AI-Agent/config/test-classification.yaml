@@ -278,3 +278,11 @@ stratum_core:
   lane: parallel
   t05_actions:
   - u40_zero_arabic_ast
+- path: AI-Agent/scripts/add_only-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+- path: AI-Agent/scripts/note_migrate-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []

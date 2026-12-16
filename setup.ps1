@@ -32,4 +32,18 @@ try {
 }
 
 if ((Test-Path ".git") -and (Test-Path ".githooks")) { git config core.hooksPath .githooks }
+
+# Obsidian plugins from the lock, hash-checked. A plugin that cannot be fetched (offline, removed upstream) is left out
+# whole and listed with its retry command; setup still finishes.
+if (Test-Path -LiteralPath ".obsidian\plugins.lock.json") {
+    $prevVault = $env:VAULT
+    $env:VAULT = (Get-Location).Path
+    try {
+        & ".venv\Scripts\python.exe" "AI-Agent\scripts\install_plugins.py"
+        if ($LASTEXITCODE -ne 0) { Write-Warning "setup: some plugins are not installed yet; the retry lines above install them later." }
+    } finally {
+        if ($null -eq $prevVault) { Remove-Item Env:\VAULT -ErrorAction SilentlyContinue } else { $env:VAULT = $prevVault }
+    }
+}
 Write-Host "setup: done. Run: AI-Agent\vault-python.ps1 AI-Agent\scripts\state.py"
+exit 0

@@ -56,3 +56,69 @@ jobs:
           sh .githooks/pre-commit
       - name: Audit the dependencies
         run: uvx pip-audit
+
+  # The update between two real builds, as a member runs it: the last published release is installed and committed,
+  # this checkout is packed with the shipped exporter, the vault is updated with the new engine, the update is
+  # committed through the member's own hook, and the framework backup restores the bytes from before the update.
+  update-from-last-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    env:
+      PYTHONUTF8: "1"
+      UV_NO_EDITABLE: "1"
+    defaults:
+      run:
+        shell: bash   # Git Bash on Windows runners
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Pack this checkout as the new release
+        run: uv run python AI-Agent/scripts/export_release.py --package --dist "$RUNNER_TEMP/new"
+      - name: Download the last published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          echo "previous release: $tag"
+          gh release download "$tag" --pattern full.zip --dir "$RUNNER_TEMP/old"
+      - name: Install the last release as a member does
+        run: |
+          # python -m zipfile, not unzip (not assumed on Windows); it drops the 0755 bits, which setup gives back
+          uv run --no-project python -m zipfile -e "$RUNNER_TEMP/old/full.zip" "$RUNNER_TEMP/old-x"
+          root="$RUNNER_TEMP/old-x"
+          if [ ! -f "$root/VERSION" ]; then root="$(echo "$RUNNER_TEMP"/old-x/stratum-*)"; fi   # one root folder from beta.7 on
+          mv "$root" "$RUNNER_TEMP/vault" && cd "$RUNNER_TEMP/vault"
+          git init -q && git config user.name ci && git config user.email ci@example.invalid
+          git add -A && git commit -q -m "last release as installed"
+          if [ "$RUNNER_OS" = "Windows" ]; then pwsh -File setup.ps1; else sh ./setup.sh; fi
+          tr -d '\r\n' < VERSION > "$RUNNER_TEMP/old-version"
+      - name: Update with the new engine
+        run: |
+          cd "$RUNNER_TEMP/vault"
+          if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          VAULT="$PWD" "$py" -B "$GITHUB_WORKSPACE/AI-Agent/scripts/upgrade_core.py" --from "$RUNNER_TEMP/new/full.zip" --yes | tee "$RUNNER_TEMP/update.log"
+          grep -q "UPGRADE verify: GATE CLEAR" "$RUNNER_TEMP/update.log"
+          # the update leaves an unchanged hook at its old mode: the new setup gives the bits back
+          if [ "$RUNNER_OS" = "Windows" ]; then pwsh -File setup.ps1; else sh ./setup.sh; fi
+      - name: Commit the update through the member's own hook
+        run: |
+          cd "$RUNNER_TEMP/vault"
+          git add -A && git commit -q -m "update" 2>&1 | tee "$RUNNER_TEMP/commit.log"
+          grep -q "GATE CLEAR blocking=0" "$RUNNER_TEMP/commit.log"   # the hook really ran (git skips a non-executable hook with a hint only)
+      - name: Undo returns the bytes from before the update
+        run: |
+          cd "$RUNNER_TEMP/vault"
+          if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          # the framework backup is the one whose backup.json names the old version, never the first by name (1.0.10 sorts before 1.0.9)
+          zip="$("$py" -c 'import glob,json,sys,zipfile; old=open(sys.argv[1]).read().strip(); print([z for z in glob.glob(".vault-release/backups/*.zip") if json.loads(zipfile.ZipFile(z).read("backup.json")).get("version_before")==old][0])' "$RUNNER_TEMP/old-version")"
+          VAULT="$PWD" "$py" -B AI-Agent/scripts/restore_pre_upgrade.py --from "$zip" --yes
+          # stage the restored tree, then compare the index with the commit before the update (a working-tree diff
+          # misreads staged deletions); paths and bytes only: setup gives the hook, the wrapper and itself their
+          # executable bits, so their modes differ from what a mode-dropping unzip committed
+          git add -A   # .venv and the backups are git-ignored
+          diff <(git ls-tree -r --format='%(objectname) %(path)' HEAD~1 | grep -v ' \.vault-release/') \
+               <(git ls-files --format='%(objectname) %(path)' | grep -v ' \.vault-release/')

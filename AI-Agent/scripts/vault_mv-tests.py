@@ -26,6 +26,8 @@ REAL_VAULT = Path(os.environ.get("VAULT") or HERE.parent.parent)
 sys.path.insert(0, str(HERE))
 import vault_graph as G  # noqa: E402
 import vault_mv as M  # noqa: E402
+from _vaultlib import scrub_git_env
+scrub_git_env()  # a hook's GIT_* must not reach the temporary repositories (core.bare, 2026-12-09)
 
 R = []
 

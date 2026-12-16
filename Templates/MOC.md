@@ -1,7 +1,10 @@
 ---
 type: moc
+privacy: private
+id: <% tp.user.uuid7() %>
 topic: ""
-tags: []
+tags:
+  - moc
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

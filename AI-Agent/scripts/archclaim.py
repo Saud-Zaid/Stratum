@@ -266,10 +266,10 @@ def main(argv) -> int:
         elif cmd == "recipe":
             rc, out = recipe(_flag(argv, "--dir", ".agents/recipes"))
         else:
-            print(__doc__)
+            print(__doc__, file=sys.stderr)
             return 2
     except ValueError:
-        print(__doc__)
+        print(__doc__, file=sys.stderr)
         return 2
     for line in out:
         print(line)

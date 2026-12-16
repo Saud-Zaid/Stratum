@@ -20,25 +20,13 @@ This skill defines the mandatory write invariants for modifying or creating note
 ## Core Writing Invariants
 
 ### 1. Optimistic Concurrency Control (Fuzzy OCC)
-- Edits must include `expectedContent` verification.
-- Match against whitespace-normalized text to tolerate minor spacing drift while preventing destructive overwrites.
-- **On Mismatch:** Do NOT force overwrite. Inspect diffs via Advisory Replanning:
-  1. Read live content around the target line.
-  2. Reconcile changes made by external processes or plugins.
-  3. Re-apply the edit against current content.
+- RL-0021: a replace or overwrite carries `expectedContent`; on a mismatch, never force it. Re-read the live text, reconcile, re-apply.
 
 ### 2. Heading Uniqueness (Rule R1-dup)
-- Every heading within a file must be globally unique across all heading levels (H1 through H6).
-- Sibling sections and nested subsections cannot share names (e.g., do not have two `## Overview` headings in the same file).
-- Before creating a new heading, verify uniqueness using `AI-Agent/scripts/outline.py`.
+- RL-0013 (audit `R1-dup`); check a new heading against `AI-Agent/scripts/outline.py` first.
 
 ### 3. KaTeX Dollar Escaping (Trap TR-0022)
-- Markdown processors and obsidian plugins treat unescaped dollar signs (`$`) as KaTeX math delimiters.
-- Pairwise occurrences turn intermediate text into math rendering and break formatting.
-- **Rules:**
-  - Currency amounts: write `\$100` or `100 USD`.
-  - Shell variables: wrap in inline backticks `` `$PATH` ``.
-  - In regex replacements: escape backreferences (`\$1`) to avoid empty string substitution.
+- RL-0012; the escapes (currency amounts, shell variables, regex backreferences) are in [[TR-0022]].
 
 ### 4. Frontmatter Invariants (Schema v2)
 - All frontmatter keys must exist in `AI-Agent/schema/frontmatter.yaml`.
@@ -47,9 +35,7 @@ This skill defines the mandatory write invariants for modifying or creating note
 - `tags`: before adding a tag, check the live inventory (`list_tags`) and reuse the spelling that already exists; never introduce a variant (case, `_` vs `-`, plural vs singular). `audit.py` reports splits as `FM-tag-variant`.
 
 ### 4b. Progress Log (where the work lives, as it happens)
-- At each checkpoint (a decision taken, a step finished, a blocker hit), append one line to the work stream's own note: Projects under `## Progress Log`, Areas under `## Changelog`. Create the heading if it is missing.
-- Format: `- YYYY-MM-DD — <what happened, one line> (<agent>)`. Start the line with the date and keep the section's existing order (some notes are newest-first under dated `###` headings); never rewrite earlier lines. `state.py` sorts by date, not by position.
-- Do not wait for the end of the conversation: a conversation has no reliable end. `AI-Agent/scripts/state.py` reads the last lines back at the next session start.
+- RL-0011, full text in `AI-Agent/handoff.md` (Progress Log).
 
 ### 5. Table Pipe Escaping (Rule R14)
 - When placing aliased wikilinks inside markdown tables, always escape the separator pipe:
@@ -61,15 +47,7 @@ This skill defines the mandatory write invariants for modifying or creating note
   *(Note: escape pipe as `\|` inside actual table cells so table parser does not split the column).*
 
 ### 6. Post-Write Verification
-- Verify every non-trivial write by inspecting the targeted section:
-  ```bash
-  .venv/bin/python AI-Agent/scripts/section.py "<relative_path>" "<heading_title>"
-  ```
-- After renaming any heading, run:
-  ```bash
-  .venv/bin/python AI-Agent/scripts/audit.py --check links
-  ```
-  to verify that incoming wikilinks were properly resolved (TR-0017 / TR-0021).
+- RL-0010, full text in `AI-Agent/handoff.md` (Verification Rule). Read the section back with `.venv/bin/python AI-Agent/scripts/section.py "<path>" "<heading>"`; after a heading rename, run `audit.py --check links` to find broken links (TR-0017, TR-0021).
 
 ### 7. Person Entity & Team Linking Invariant
 - **Vault Owner Convention:** The vault owner is named in the `owner` block of `AI-Agent/config/release_profile.yaml`. As the subject of the PKM, the owner is referenced as plain text and does NOT have a note under `02-Areas/People/`.
@@ -77,4 +55,8 @@ This skill defines the mandatory write invariants for modifying or creating note
 - **Pre-Creation Requirement:** If a person note does not exist when drafting or refactoring project/event notes, you MUST instantiate it immediately using `Templates/Person.md` before finalizing the project note.
 - **YAML Quoting:** In frontmatter YAML, wikilinks MUST be enclosed in double quotes (e.g., `- "[[Jane-Doe]]"`) to prevent YAML parsers from interpreting brackets as nested flow lists.
 - **Zero Bare Strings for Teammates:** Never record external teammates as unlinked bare strings in frontmatter `team:` properties.
+
+### 8. Guarded Multi-Edit Writes and Paths
+- **Guarded multi-edit writes:** `AI-Agent/vault-python AI-Agent/scripts/apply.py --plan - [--dry-run]` takes JSON ops (`edits` old/new blocks that must each match once, `section` + `newBody`, `ifMatch` sha256) and returns receipts; atomic per file, byte-exact line endings, whole batch aborts on any miss.
+- **Paths and links:** a `[[link]]` needs a file of that name (an alias does not resolve it; audit R19). A backtick path that does not exist yet or any more carries a marker word on its line (planned, renamed, retired, or the Arabic equivalents) or audit R20 reports it. A Markdown link `[t](path)` needs a relative path that exists, written with `./` or `../` (Obsidian reads a bare path from the vault root); an absolute `file:///` path or a destination with a space or parenthesis is reported by R21 (use `[[wikilink]]` or `%20`).
 

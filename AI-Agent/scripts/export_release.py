@@ -24,6 +24,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -200,6 +201,43 @@ def seed_test_classification(root: Path) -> str:
     return dump_yaml_block({"version": 1, "stratum_core": core})
 
 
+PLUGIN_LIST = ".obsidian/community-plugins.json"
+PLUGIN_LOCK = ".obsidian/plugins.lock.json"
+PLUGIN_LIST_PATCH = "AI-Agent/config/release-patches/obsidian-community-plugins.patch.yaml"
+
+
+def plugin_problems(root: Path, overlay: list[str]) -> list[tuple[str, str, str]]:
+    """Plugin settings and lock pins of the overlay against the community plugin list the release ships (S0-1).
+    A plugin the list patch removes by name (remove_match) is opt-in: pinned and installed, but never enabled."""
+    from _vaultlib import apply_patch
+
+    src, pf = root / PLUGIN_LIST, root / PLUGIN_LIST_PATCH
+    if not src.is_file():
+        return []
+    patch = yaml.safe_load(pf.read_text(encoding="utf-8")) if pf.is_file() else None
+    listed = json.loads(src.read_text(encoding="utf-8"))
+    listed = set(apply_patch(listed, patch) if patch else listed)
+    opt_in = {o.get("value") for o in (patch or {}).get("ops", []) if o.get("op") == "remove_match"}
+    lock = root / OVERLAY / PLUGIN_LOCK
+    pins = set(json.loads(lock.read_text(encoding="utf-8")).get("plugins", {})) if lock.is_file() else set()
+    folders = {p.split("/")[2] for p in overlay if p.startswith(".obsidian/plugins/") and p.count("/") >= 3}
+    shipped = listed | opt_in
+    base, lock_rel = f"{OVERLAY}/.obsidian/plugins", f"{OVERLAY}/{PLUGIN_LOCK}"
+    out = [
+        ("OVERLAY-PLUGIN-UNPINNED", f"{base}/{n}/", "settings ship for a plugin no lock pin installs")
+        for n in sorted(folders - pins)
+    ]
+    out += [
+        ("OVERLAY-PLUGIN-UNLISTED", f"{base}/{n}/", "settings ship for a plugin the release does not enable")
+        for n in sorted(folders - shipped)
+    ]
+    out += [
+        ("LOCK-PIN-UNLISTED", lock_rel, f"pin {n!r}: installed but neither enabled nor opt-in")
+        for n in sorted(pins - shipped)
+    ]
+    return out
+
+
 def build_plan(root: Path) -> dict:
     manifest = load_manifest(root)
     cl = classify(root, manifest)
@@ -223,6 +261,7 @@ def build_plan(root: Path) -> dict:
     for p, (a, rid, via) in sorted(cl["files"].items()):
         if a == "overlay" and p in cl["overlay_new"] and any(p.startswith(x) for x in ("AI-Agent/skills/arch-", "AI-Agent/skills/card-forge")):
             findings.append(("OVERLAY-DROPPED-SKILL", p, "the overlay ships a skill the release drops"))
+    findings += plugin_problems(root, overlay_files(root))
     for p, (a, rid, via) in sorted(cl["files"].items()):
         if a != "drop" and any(0x0600 <= ord(ch) <= 0x06FF for ch in p):
             findings.append(("ARABIC-PATH", p, "a file that ships must have an English path"))
@@ -518,6 +557,29 @@ def tree_files(tree: Path) -> list[str]:
                   if f.is_file() and not set(f.relative_to(tree).parts[:-1]) & set(SKIP_DIRS))
 
 
+NOTE_MIGRATIONS = "AI-Agent/scripts/migrations/notes/"
+NOTE_MIGRATION_FILE = re.compile(r"^\d{4}-[a-z0-9][a-z0-9-]*\.py$")  # note_migrate.FILE_NAME
+NOTE_LEDGER = ".vault-release/note-migrations.json"
+
+
+def note_migration_ids(files: dict) -> list[str]:
+    """The note migrations a release carries: the ids of its migrations/notes/<NNNN>-<name>.py files (M13)."""
+    names = (rel[len(NOTE_MIGRATIONS) :] for rel in files if rel.startswith(NOTE_MIGRATIONS))
+    return sorted(n[:-3] for n in names if NOTE_MIGRATION_FILE.match(n))
+
+
+def seed_note_ledger(out: Path, man: dict) -> list[str]:
+    """A release ships its notes already migrated, so a fresh install's ledger lists the release's note migrations as
+    applied (S3 D15 option b) and never plans them. A release without note migrations gets no ledger."""
+    ids = note_migration_ids(man["files"])
+    if not ids:
+        return []
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    applied = [{"id": i, "at": at, "backup": None, "notes": {}, "skipped": {}, "seeded": "release build"} for i in ids]
+    (out / NOTE_LEDGER).write_text(json.dumps({"format": 1, "applied": applied}, indent=2) + "\n", encoding="utf-8")
+    return [NOTE_LEDGER]
+
+
 def build_manifest(out: Path) -> dict:
     version = (out / "VERSION").read_text(encoding="utf-8").strip()
     files = {}
@@ -526,8 +588,18 @@ def build_manifest(out: Path) -> dict:
         if rel.split("/")[0] in (".git", ".vault-release") or rel == "release_manifest.json":
             continue
         files[rel] = {"sha256": hashlib.sha256(f.read_bytes()).hexdigest(), "policy": policy_of(rel)}
-    return {"format_version": 2, "version": version, "files": files, "critical": [c for c in CRITICAL_FILES if c in files],
-            "migrations": [], "breaking_changes": [], "cli_migrations": []}
+    fv = (
+        3 if note_migration_ids(files) else 2
+    )  # M13: an engine from before S4 refuses 3, so it cannot skip the notes silently
+    return {
+        "format_version": fv,
+        "version": version,
+        "files": files,
+        "critical": [c for c in CRITICAL_FILES if c in files],
+        "migrations": [],
+        "breaking_changes": [],
+        "cli_migrations": [],
+    }
 
 
 def write_manifest(out: Path) -> dict:
@@ -536,12 +608,13 @@ def write_manifest(out: Path) -> dict:
     return man
 
 
-def _zip(tree: Path, names: list[str], dest: Path) -> int:
-    """A deterministic archive: sorted members, fixed timestamp, fixed permissions, so one tree always gives one hash."""
+def _zip(tree: Path, names: list[str], dest: Path, root: str) -> int:
+    """A deterministic archive: sorted members under one root folder, fixed timestamp, fixed permissions, so one
+    tree always gives one hash."""
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for rel in sorted(names):
             src = tree / rel
-            zi = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
+            zi = zipfile.ZipInfo(root + rel, date_time=(1980, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = (0o755 if src.stat().st_mode & stat.S_IXUSR else 0o644) << 16
             z.writestr(zi, src.read_bytes())
@@ -549,7 +622,9 @@ def _zip(tree: Path, names: list[str], dest: Path) -> int:
 
 
 def build_archives(tree: Path, dist: Path) -> dict:
-    """base.zip (the core an upgrade reads, at most 1 MB), full.zip (the whole vault) and SHA256SUMS."""
+    """base.zip (the core an upgrade reads, at most 1 MB), full.zip (the whole vault) and SHA256SUMS. Every member
+    sits under one root folder stratum-<version>/ (S6 D6), so an unzip never spills the vault into the folder it runs
+    in; the update engines strip a single root that holds release_manifest.json."""
     dist.mkdir(parents=True, exist_ok=True)
     names = [n for n in tree_files(tree) if n.split("/")[0] not in (".git", ".vault-release")]
     base = [n for n in names if n in BASE_FILES or n.startswith(BASE_PREFIXES)]
@@ -557,7 +632,11 @@ def build_archives(tree: Path, dist: Path) -> dict:
         prefix.rstrip("/"): sum((tree / n).stat().st_size for n in base if n.startswith(prefix))
         for prefix in ("AI-Agent/scripts/", "AI-Agent/state/")
     }
-    sizes = {"base.zip": _zip(tree, base, dist / "base.zip"), "full.zip": _zip(tree, names, dist / "full.zip")}
+    root = f"stratum-{(tree / 'VERSION').read_text(encoding='utf-8').strip()}/"
+    sizes = {
+        "base.zip": _zip(tree, base, dist / "base.zip", root),
+        "full.zip": _zip(tree, names, dist / "full.zip", root),
+    }
     (dist / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((dist / n).read_bytes()).hexdigest()}  {n}\n" for n in sorted(sizes)), encoding="utf-8")
     if sizes["base.zip"] > BASE_ZIP_MAX_BYTES:
         raise ExportError(f"base.zip is {sizes['base.zip']} bytes, over the {BASE_ZIP_MAX_BYTES} B limit")
@@ -582,7 +661,7 @@ def seed_upgrade_state(out: Path, man: dict) -> list[str]:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((out / rel).read_bytes())
             made.append(f".vault-release/base/{rel}")
-    return made
+    return made + seed_note_ledger(out, man)
 
 
 def init_repo(out: Path) -> None:
@@ -601,6 +680,8 @@ def init_repo(out: Path) -> None:
 def write_release(root: Path, out: Path, plan: dict | None = None) -> dict:
     """Build the release tree under `out` (which must not exist or be empty). Returns {'written': n, 'skipped_seeds': [...], 'findings': [...]}."""
     from _vaultlib import apply_patch, canonical_sha256, derive_obsidian, dump_yaml_block, release_contract
+
+    out = out.resolve()  # M14: the seed and derive steps run with cwd=out, so a relative out must not reach them
     manifest_doc = load_manifest(root)
     plan = plan or build_plan(root)
     if plan["findings"]:

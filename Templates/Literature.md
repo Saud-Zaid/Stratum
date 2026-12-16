@@ -1,9 +1,11 @@
 ---
-type: literature
-id: ""
+type: note
+privacy: private
+id: <% tp.user.uuid7() %>
 source: ""
 content_candidate: false
-tags: []
+tags:
+  - literature
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

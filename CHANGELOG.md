@@ -4,12 +4,32 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.7] - 2026-12-16
+
 ### Added
 - `jev_calibrate.py`, a question registry (`AI-Agent/config/jev-questions.yaml`) and a synthetic example case file: calibrate a recurring Jev question on your own labelled cases before relying on it (no false accept, at most 15% false rejects, a certified threshold from 29 deceptive cases). It plans and prices a run before sending anything.
 - The Jev decision server `AI-Agent/scripts/jev_mcp.py` ships next to its client, and the README explains how to enable the Jev gate with one OpenRouter API key.
+- Note migrations: a release can carry migrations in `AI-Agent/scripts/migrations/notes/` that only add lines to notes. `upgrade_core.py` rehearses them before it asks, shows the note diff and the skipped notes, applies them after the framework with their own backup, and records them in `.vault-release/note-migrations.json`. A migration that would remove or change a line stops the update with nothing written. `note_migrate.py` (also `stratum note_migrate`) lists pending migrations (`--check`), rehearses them into a folder outside the vault (`--rehearse`) and applies them (`--apply`).
+- `add_only.py` and its tests ship: the check that a change to a note only adds lines.
+- [GETTING-STARTED.md](GETTING-STARTED.md) has an «Updating to a new release» section: close Obsidian, pause phone sync, look at the dry run, and undo an update with two restores.
+- Setup installs the Obsidian plugins from `.obsidian/plugins.lock.json` at its end. A plugin it cannot fetch (offline, or removed upstream) is left out and listed with its retry command, `retry: AI-Agent/vault-python AI-Agent/scripts/install_plugins.py --only <id>`; setup still finishes.
+- The guide explains the install from a release zip (`git init`, a first commit, then `sh setup.sh`; the tests offline through `AI-Agent/vault-python`) and how to hear of a new release (**Watch → Custom → Releases**).
+- CI runs a second job on Linux, macOS and Windows: it installs the last published release as a member does, updates it with the new engine, commits through the member's own hook, and checks that undoing the update gives the bytes from before.
+
+### Changed
+- After an update that changed notes, `upgrade_core.py` prints the two restore commands, in order, with the backup names. A bare `restore_pre_upgrade.py` always takes the newest backup (the notes), so the framework backup must be named with `--from`.
+- The check after an update runs with the vault's `.venv` Python; without one it says «verify skipped: run setup first» instead of reporting a failure.
+- `base.zip` and `full.zip` hold one root folder, `stratum-<version>/`, so unpacking never spills the vault into the folder you unpack it in. `upgrade_core.py --from` reads both shapes, and so does `1.0.0-beta.6`'s.
+- `install_plugins.py` writes a plugin whole or not at all: when one of its files cannot be fetched or does not match the lock, none of its files is written.
+- Setup gives `.githooks/pre-commit`, `AI-Agent/vault-python` and `setup.sh` their executable bits back, so a vault unpacked by a tool that drops file modes still runs its commit gate. Run `sh setup.sh` once after an update.
+- **Updating from `1.0.0-beta.6`:** run beta.6's update with the vault's own Python, `.venv/bin/python AI-Agent/scripts/upgrade_core.py --from <full.zip> --yes` (Windows: `.venv\Scripts\python.exe`). With a bare `python3`, beta.6's check after the update cannot load its libraries and prints «verify FAILED» although the update was applied.
+- The plugin lock pins `obsidian-git` 2.44.0, `obsidian-tasks-plugin` 8.7.0, `omnisearch` 1.32.0 and `advanced-rename-and-delete-handler` 3.7.2. Obsidian **1.15.1 or newer** is now required, because `advanced-rename-and-delete-handler` 3.7.2 needs it. After updating, run `sh setup.sh` (Windows: `setup.ps1`) to install the new plugin versions.
 
 ### Fixed
 - `jev_client.py` passes `OPENROUTER_API_KEY` (and `JEV_MODEL`, `JEV_TIMEOUT`) to the server it starts, so a key exported in the shell works on any machine, and it runs the server with the locked environment when `--extra jev` is installed.
+- A member's first commit is no longer blocked by the test «stdlib-only recovery scripts stay pure»: it now accepts sibling scripts that are themselves standard-library only, checked through their own imports.
+- `AI-Agent/vault-python` follows a relative symbolic link from the link's own folder, and runs Python in UTF-8 mode (`PYTHONUTF8=1`) unless you set it otherwise.
+- `install_plugins.py --check` brings a `main.js` that ends with an inline source map and then `/* nosourcemap */` to the same form as the copy Obsidian keeps after loading it, so `advanced-rename-and-delete-handler` 3.7.2 shows OK, not MODIFIED.
 
 ## [1.0.0-beta.6] - 2026-11-23
 
@@ -108,7 +128,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.6...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...HEAD
+[1.0.0-beta.7]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.4...v1.0.0-beta.6
 [1.0.0-beta.5]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.4...v1.0.0-beta.5
 [1.0.0-beta.4]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.3...v1.0.0-beta.4

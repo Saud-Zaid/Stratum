@@ -87,7 +87,11 @@ r = resolve("Section A")
 ok("T2-ambiguous", isinstance(r, list) and len(r) == 2, str(r))
 
 # T3: Arabic normalization -- "" == "" (diacritics stripped)
-ok("T3-normalize", normalize_ar(_U(r"\u0627\u0644\u0634\u064f\u0639\u0628\u0629")) == normalize_ar(_U(r"\u0627\u0644\u0634\u0639\u0628\u0629")), f"{normalize_ar(_U(r'\u0627\u0644\u0634\u064f\u0639\u0628\u0629'))!r} vs {normalize_ar(_U(r'\u0627\u0644\u0634\u0639\u0628\u0629'))!r}")
+ok("T3-normalize",
+   normalize_ar(_U(r"\u0627\u0644\u0634\u064f\u0639\u0628\u0629"))
+   == normalize_ar(_U(r"\u0627\u0644\u0634\u0639\u0628\u0629")),
+   "{!r} vs {!r}".format(normalize_ar(_U(r'\u0627\u0644\u0634\u064f\u0639\u0628\u0629')),
+                         normalize_ar(_U(r'\u0627\u0644\u0634\u0639\u0628\u0629'))))
 
 # T4: no match -> None
 ok("T4-no-match", resolve("Nonexistent Section XYZ") is None, str(resolve("Nonexistent Section XYZ")))

@@ -1,4 +1,7 @@
 ---
+type: note
+privacy: private
+id: <% tp.user.uuid7() %>
 area: ""
 tags:
   - changelog

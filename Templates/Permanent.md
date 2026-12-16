@@ -1,8 +1,10 @@
 ---
-type: permanent
-id: ""
+type: note
+privacy: private
+id: <% tp.user.uuid7() %>
 content_candidate: false
-tags: []
+tags:
+  - permanent
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 

@@ -150,7 +150,8 @@ async def main() -> None:
         print(__doc__)
         return
     if len(sys.argv) != 3:
-        sys.exit("usage: jev_client.py '<tool_name>' '<json_args>'")
+        print("usage: jev_client.py '<tool_name>' '<json_args>'", file=sys.stderr)
+        sys.exit(2)
     tool_name, args_json = sys.argv[1], sys.argv[2]
     if tool_name == "check-ledger":
         # Ledger sequence floor (lesson: a gate ran before its predecessor was recorded).

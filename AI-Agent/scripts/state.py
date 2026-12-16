@@ -16,6 +16,7 @@ import unicodedata
 from pathlib import Path
 
 from _vaultlib import force_utf8_stdio, locale_value, standard_parser, VAULT, Pause, load_profile, frontmatter, iter_md, normalize_ar, parse, pause_window, read, rel as vrel, sections
+from _vaultlib import run_git
 
 DAYS = 7
 TODAY = datetime.date.today()
@@ -325,8 +326,30 @@ def venv_lock_alert(vault: Path = VAULT) -> list[str]:
     return [] if want == have else ["WARN\tvenv-stale\t.venv is older than uv.lock: run setup to refresh it"]
 
 
+BACKUP_SUBJECT = "vault backup:"   # the subject the Obsidian Git autosave gives its commits
+BACKUP_STALL_HOURS = 24
+
+
+def backup_stall_alert(vault: Path = VAULT, now: float | None = None) -> list[str]:
+    """One WARN row when the last autosave commit is older than BACKUP_STALL_HOURS while the index holds staged paths.
+
+    That pattern means the pre-commit hook keeps refusing the autosave (2026-11-25 to 2026-12-07 it did, unseen, for
+    12 days). Silent in a vault with no autosave commit or with an empty index.
+    """
+    log = run_git(vault, "log", "-n", "20", "--format=%ct%x09%s", f"--grep=^{BACKUP_SUBJECT}", check=False).stdout
+    times = [int(t) for t, _, s in (row.partition("\t") for row in log.splitlines()) if s.startswith(BACKUP_SUBJECT)]
+    staged = run_git(vault, "diff", "--cached", "--name-only", check=False).stdout.splitlines()
+    if not times or not staged:
+        return []
+    hours = ((time.time() if now is None else now) - times[0]) / 3600
+    if hours <= BACKUP_STALL_HOURS:
+        return []
+    return [f"WARN\tbackup-stalled\tlast '{BACKUP_SUBJECT}' commit {hours:.0f}h ago with {len(staged)} paths staged: "
+            "the pre-commit hook is refusing the autosave; commit by hand to see why"]
+
+
 def run_default(days: int = 7, full: bool = False):
-    alerts = upgrade_alerts() + venv_lock_alert()
+    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
@@ -371,6 +394,11 @@ def run_default(days: int = 7, full: bool = False):
         log = latest(section_lines(text, LOG))
         for row in active_rows(rel(p), nxt, log, datetime.date.today(), full):
             print(row)
+
+    # 3b. The Stratum-Harness reference capture queue (stratum_reference.py update writes it; open items are "- [ ]")
+    queue = VAULT / "01-Projects/Stratum-Harness/reference/ref-pending.md"
+    if queue.is_file():
+        print(f"reference\t{sum(1 for ln in read(queue).splitlines() if ln.startswith('- [ ]'))} items waiting for the reference\t{rel(queue)}")
 
     # 4. Due dates within a week
     print("\n## due (<= 7 days)")

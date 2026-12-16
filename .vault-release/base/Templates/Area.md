@@ -1,8 +1,11 @@
 ---
-status: active
-tags: []
-created: <% tp.date.now("YYYY-MM-DD") %>
 type: area
+privacy: private
+id: <% tp.user.uuid7() %>
+status: active
+tags:
+  - area
+created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 
 # <% tp.file.title %>

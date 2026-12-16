@@ -121,9 +121,22 @@ else:
     ok("CLUB-idea-unlinked silent with a project link", "CLUB-idea-unlinked" not in club("B/I.md", sched + note(_U(r"\u0645\u0634\u0631\u0648\u0639\u0647\u0627 [[\u062d\u062f\u062b]]\n")), PROJ))
     ok("CLUB-idea-unlinked silent on a seed", "CLUB-idea-unlinked" not in club("B/I.md", fm("idea_stage: seed") + note(_U(r"\u0641\u0643\u0631\u0629\n")), PROJ))
     person = fm("contexts:", "  - exampleclub-tech/pr")
-    ok("CLUB-no-consent fires on a club person", "CLUB-no-consent" in club(_U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635/P.md"), person + note("")), club(_U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635/P.md"), person + note("")))
-    ok("CLUB-no-consent silent with consent_on", "CLUB-no-consent" not in club(_U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635/P.md"), fm("contexts:", "  - ai-community", "consent_on: 2026-10-01") + note("")))
-    ok("CLUB-no-consent silent on a non-club person", "CLUB-no-consent" not in club(_U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635/P.md"), fm("contexts:", "  - contest/x-1") + note("")))
+    ok(
+        "CLUB-no-consent fires on a club person",
+        "CLUB-no-consent" in club(club_rules.PEOPLE + "P.md", person + note("")),
+        club(club_rules.PEOPLE + "P.md", person + note("")),
+    )
+    ok(
+        "CLUB-no-consent silent with consent_on",
+        "CLUB-no-consent" not in club(
+            club_rules.PEOPLE + "P.md",
+            fm("contexts:", "  - ai-community", "consent_on: 2026-10-01") + note(""),
+        ),
+    )
+    ok(
+        "CLUB-no-consent silent on a non-club person",
+        "CLUB-no-consent" not in club(club_rules.PEOPLE + "P.md", fm("contexts:", "  - contest/x-1") + note("")),
+    )
     ok("CLUB-context reads the guide dictionary", club_rules_dict := club_rules.dictionary(), "guide table missing")
     good = fm("contexts:", "  - exampleschool-cohort-7", "  - contest/x-1", "  - exampleclub-tech/activities")
     ok("CLUB-context silent on dictionary values", "CLUB-context" not in club("N.md", good + note("")), club("N.md", good + note("")))
@@ -137,7 +150,7 @@ else:
     ok("CLUB-attendance fires on an inline estimate", "CLUB-attendance" in club("N.md", note(_U(r"- 2026-10-06 \u2014 \u062c\u0644\u0633\u0629 [attendance:: ~15]\n"))))
     ok("CLUB-attendance silent on an inline count", "CLUB-attendance" not in club("N.md", note(_U(r"- 2026-10-06 \u2014 \u062c\u0644\u0633\u0629 [attendance:: 12]\n"))))
     ok("CLUB-role reads the guide role card", club_rules.role_values(), "role card missing")
-    P = _U(r"02-Areas/\u0627\u0644\u0623\u0634\u062e\u0627\u0635/P.md")
+    P = club_rules.PEOPLE + "P.md"
     CP = ("contexts:", "  - exampleclub-tech/pr", "consent_on: 2026-10-01")
     ok("CLUB-role fires on a value outside the card", "CLUB-role" in club(P, fm(*CP, "role:", _U(r"  - \u0631\u0626\u064a\u0633 \u0642\u0633\u0645 Sales")) + note("")), club(P, fm(*CP, "role:", _U(r"  - \u0631\u0626\u064a\u0633 \u0642\u0633\u0645 Sales")) + note("")))
     ok("CLUB-role fires on the old co-president title", "CLUB-role" in club(P, fm(*CP, "role:", _U(r"  - \u0631\u0626\u064a\u0633 \u0645\u0634\u0627\u0631\u0643")) + note("")))

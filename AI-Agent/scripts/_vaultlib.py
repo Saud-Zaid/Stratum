@@ -670,8 +670,8 @@ def _matches(item, match) -> bool:
 
 def apply_ops(doc, ops: list):
     """RFC 6902 subset (add, remove, replace, test) plus two array operations that keep a patch order-proof:
-    `add_unique` (append unless an equal item is there) and `remove_match` (drop every item equal to `value`, or
-    every dict that contains all pairs of `match`). A strict op that finds nothing raises PatchError; set
+    `add_unique` (append unless an equal item is there) and `remove_match` (drop every item equal to `value`,
+    every dict that contains all pairs of `match`, or every string that starts with `prefix`). A strict op that finds nothing raises PatchError; set
     `optional: true` on remove / remove_match to accept an absent target. Returns a new document."""
     doc = copy.deepcopy(doc)
     for n, op in enumerate(ops):
@@ -691,10 +691,16 @@ def apply_ops(doc, ops: list):
                 if op["value"] not in target:
                     target.append(copy.deepcopy(op["value"]))
             else:
-                if ("value" in op) == ("match" in op):
-                    raise PatchError(f"remove_match at {path} needs exactly one of 'value' or 'match'")
-                want = op["value"] if "value" in op else op["match"]
-                keep = [it for it in target if not _matches(it, want)]
+                sel = [k for k in ("value", "match", "prefix") if k in op]
+                if len(sel) != 1:
+                    raise PatchError(f"remove_match at {path} needs exactly one of 'value', 'match' or 'prefix'")
+                if sel[0] == "prefix":
+                    pre = op["prefix"]
+                    if not isinstance(pre, str) or not pre:
+                        raise PatchError(f"remove_match at {path}: 'prefix' must be a non-empty string")
+                    keep = [it for it in target if not (isinstance(it, str) and it.startswith(pre))]
+                else:
+                    keep = [it for it in target if not _matches(it, op[sel[0]])]
                 if len(keep) == len(target) and not op.get("optional"):
                     raise PatchError(f"remove_match at {path} matched nothing")
                 target[:] = keep

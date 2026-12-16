@@ -7,7 +7,8 @@ Usage:
   python AI-Agent/scripts/upgrade_core.py --from <release.zip | release-dir | https://...zip --sha256 HEX>
                                            [--dry-run] [--yes] [--ack] [--no-sync] [--skip-verify]
 
-A release carries `release_manifest.json` (format_version 1 or 2): every file with its SHA-256 and a policy.
+A release carries `release_manifest.json` (format_version 1, 2, or 3 when it ships note migrations, which engines from
+before S4 refuse): every file with its SHA-256 and a policy.
   replace   core file: updated when the local copy is unmodified; a modified one is kept and the upstream copy is
             parked in .vault-release/conflicts/ (a modified `critical` file stops the upgrade: HIGH conflict-skew)
   merge     text file: three-way merge (base = what the last install/upgrade wrote, local, upstream); overlaps go to
@@ -18,67 +19,53 @@ A release carries `release_manifest.json` (format_version 1 or 2): every file wi
 Nothing is written before the whole plan is known; before the first write the files it will change are saved in
 .vault-release/backups/ (restore with restore_pre_upgrade.py). Breaking changes write .vault-release/pending-review.json
 and need --ack. Source members are read in memory and never extracted (no Zip Slip). Standard library only.
-Exit code: 0 done (or nothing to do), 1 stopped (review needed, HIGH conflict-skew, conflicts left, verification failed),
-2 bad arguments or a bad release.
+Note migrations (S3): the release's AI-Agent/scripts/migrations/notes/ are planned by note_migrate.py before any write
+and shown with the framework plan (counts, skip list, diff, the sync warning); a note that would lose or change a line
+stops the upgrade with nothing written. After the framework is written (or when the vault is already at this release,
+never over a newer one) they are applied with their own backup. Two restores then return to the tree before the
+upgrade: a bare one (the newest backup, the notes), then one that names the framework backup with --from; the run
+prints both commands with the real zip names. The closing verification runs the vault's .venv Python; without one it
+is skipped ("run setup first"). The file primitives (hashes, versions, atomic writes, the backup) are in
+release_files.py.
+Exit code: 0 done (or nothing to do), 1 stopped (review needed, HIGH conflict-skew, conflicts left, verification failed,
+a refused note migration), 2 bad arguments, a bad release or a bad note migration file.
 """
 from __future__ import annotations
 
 import argparse
 import difflib
-import hashlib
 import io
 import json
 import os
-import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASE_DIR = ".vault-release"
-INSTALLED = f"{RELEASE_DIR}/installed.json"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import note_migrate as NM  # noqa: E402
+from release_files import (  # noqa: E402  # the shared file primitives; names kept here for callers of this module
+    INSTALLED,
+    RELEASE_DIR,
+    UpgradeError,
+    make_backup,
+    read_installed,
+    safe_rel,
+    sha256,
+    vtuple,
+    write_atomic,
+)
+
 MANIFEST_NAME = "release_manifest.json"
 EXECUTABLE_FILES = frozenset({".githooks/pre-commit", "setup.sh", "AI-Agent/vault-python"})
 POLICIES = {"replace", "merge", "union", "json-merge", "add-only", "keep"}
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 MAX_ZIP = 256 * 1024 * 1024
-
-
-class UpgradeError(Exception):
-    """A release or an argument that must stop the upgrade before anything is written."""
-
-
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$")
-
-
-def vtuple(v: str) -> tuple:
-    """A version as a sortable tuple, by SemVer 2.0 precedence: 1.0.0-beta.1 < 1.0.0-beta.2 < 1.0.0-rc.1 < 1.0.0. Build metadata is not accepted."""
-    m = _SEMVER.match(v) if isinstance(v, str) else None
-    if not m:
-        raise UpgradeError(f"bad version {v!r}")
-    core = tuple(int(x) for x in m.groups()[:3])
-    if m.group(4) is None:
-        return core + (1,)                                      # a release sorts after every pre-release of the same core
-    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in m.group(4).split("."))   # numeric identifiers sort below alphanumeric ones
-    return core + (0, ids)
-
-
-def safe_rel(name: str) -> str:
-    """A release-relative path that can never leave the vault: no absolute path, no `..`, no drive, no backslash."""
-    p = PurePosixPath(name)
-    if not name or name.startswith(("/", "\\")) or "\\" in name or ":" in name.split("/")[0] or ".." in p.parts or p.parts[0] == ".git":
-        raise UpgradeError(f"unsafe path in the release: {name!r}")
-    return p.as_posix()
+NOTE_MIGRATIONS = "AI-Agent/scripts/migrations/notes/"
 
 
 # ---------------------------------------------------------------- sources
@@ -152,7 +139,7 @@ def load_manifest(raw: bytes) -> dict:
     try:
         m = json.loads(raw.decode("utf-8"))
         fv = m["format_version"]
-        if fv not in (1, 2):
+        if fv not in (1, 2, 3):
             raise UpgradeError(f"unsupported release_manifest format_version {fv}")
         vtuple(m["version"])
         files = {}
@@ -161,11 +148,15 @@ def load_manifest(raw: bytes) -> dict:
             if e.get("policy", "replace") not in POLICIES or len(e["sha256"]) != 64:
                 raise UpgradeError(f"bad manifest entry for {rel}")
             files[rel] = {"sha256": e["sha256"], "policy": e.get("policy", "replace")}
-        out = {"format_version": fv, "version": m["version"], "files": files,
-               "critical": [safe_rel(x) for x in (m.get("critical") or [])] if fv == 2 else [],
-               "migrations": m.get("migrations") or [],
-               "breaking_changes": (m.get("breaking_changes") or []) if fv == 2 else [],
-               "cli_migrations": (m.get("cli_migrations") or []) if fv == 2 else []}
+        out = {
+            "format_version": fv,
+            "version": m["version"],
+            "files": files,
+            "critical": [safe_rel(x) for x in (m.get("critical") or [])] if fv >= 2 else [],
+            "migrations": m.get("migrations") or [],
+            "breaking_changes": (m.get("breaking_changes") or []) if fv >= 2 else [],
+            "cli_migrations": (m.get("cli_migrations") or []) if fv >= 2 else [],
+        }
         for mig in out["migrations"]:
             vtuple(mig["from"]), vtuple(mig["to"])
             for st in mig["steps"]:
@@ -248,64 +239,6 @@ def merge3(base: str, local: str, upstream: str) -> tuple[str, int, str]:
                 return r.stdout.decode("utf-8", "replace"), r.returncode, "git"
     text, n = _pure_python_diff3(base, local, upstream)
     return text, n, "python"
-
-
-# ---------------------------------------------------------------- files
-def write_atomic(dest: Path, data: bytes, retries: int = 5, *, mode: int | None = None, executable: bool = False, sleeper=time.sleep) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".upgrade-")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if os.name != "nt":
-            if mode is not None:
-                os.chmod(tmp, mode)
-            elif executable:
-                os.chmod(tmp, 0o755)
-            elif dest.exists():
-                os.chmod(tmp, stat.S_IMODE(dest.stat().st_mode))
-            else:
-                os.chmod(tmp, 0o644)
-        for n in range(retries):
-            try:
-                os.replace(tmp, dest)
-                return
-            except PermissionError:                  # Windows: another process holds the file for a moment
-                if n == retries - 1:
-                    raise
-                sleeper(0.2 * (n + 1))
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-
-def read_installed(root: Path) -> dict | None:
-    f = root / INSTALLED
-    if not f.is_file():
-        return _installed_from_manifest(root)
-    try:
-        d = json.loads(f.read_text(encoding="utf-8"))
-        vtuple(d["version"])
-        return d
-    except (ValueError, KeyError, UpgradeError):
-        raise UpgradeError(f"{INSTALLED} is unreadable")
-
-
-def _installed_from_manifest(root: Path) -> dict | None:
-    """A `git clone` install has no .vault-release/installed.json but ships release_manifest.json: what the manifest lists
-    (minus the keep-policy files) is exactly what was installed. The result carries source=release_manifest so callers can say so."""
-    f = root / "release_manifest.json"
-    if not f.is_file():
-        return None
-    try:
-        man = json.loads(f.read_text(encoding="utf-8"))
-        vtuple(man["version"])
-        files = {r: e["sha256"] for r, e in man["files"].items() if e.get("policy", "replace") != "keep"}
-    except (ValueError, KeyError, TypeError, AttributeError, UpgradeError):
-        return None
-    return {"version": man["version"], "files": files, "source": "release_manifest"}
 
 
 def _json_union(local: bytes, up: bytes) -> bytes:
@@ -393,22 +326,6 @@ def review_items(man: dict) -> list:
 
 
 # ---------------------------------------------------------------- run
-def make_backup(root: Path, paths: list[str], added: list[str], version_before: str) -> Path:
-    bdir = root / RELEASE_DIR / "backups"
-    bdir.mkdir(parents=True, exist_ok=True)
-    z = bdir / f"{version_before}-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}.zip"
-    meta = {"format": 1, "version_before": version_before, "files": {}, "added": sorted(added)}
-    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
-        for rel in sorted(set(paths) | {INSTALLED}):
-            f = root / rel
-            if f.is_file():
-                data = f.read_bytes()
-                meta["files"][rel] = sha256(data)
-                zf.writestr(f"files/{rel}", data)
-        zf.writestr("backup.json", json.dumps(meta, indent=2))
-    return z
-
-
 def _prune_empty_parents(root: Path, rel: str) -> None:
     """After a file was removed upstream, remove the folders it leaves empty (never the vault root, never a folder that still holds anything)."""
     d = (root / rel).parent
@@ -523,13 +440,112 @@ def _verify(root: Path, backup: Path | None, out) -> int:
     if not audit.is_file():
         out("UPGRADE verify skipped: no audit.py")
         return 0
-    r = subprocess.run([sys.executable, str(audit), "--ratchet", "--no-cache"], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, VAULT=str(root)))
+    py = _venv_python(root)
+    if py is None:
+        out("UPGRADE verify skipped: run setup first (no .venv with the libraries the audit needs)")
+        return 0
+    r = subprocess.run(
+        [str(py), str(audit), "--ratchet", "--no-cache"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=dict(os.environ, VAULT=str(root)),
+        check=False,
+    )
     if r.returncode == 0:
         out("UPGRADE verify: GATE CLEAR")
         return 0
     how = f"Restore with: python AI-Agent/scripts/restore_pre_upgrade.py --from {backup.relative_to(root).as_posix()}" if backup else "This was a first install: there is no backup."
     out(f"UPGRADE verify FAILED (audit exit {r.returncode}). {how}")
     return 1
+
+
+def _venv_python(root: Path) -> Path | None:
+    """The vault's own .venv interpreter (S3 D14), or None when setup has not made one."""
+    for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+        if (root / rel).is_file():
+            return root / rel
+    return None
+
+
+def _note_migrations(root: Path, src: Source) -> list[dict]:
+    """The release's note migrations, read in memory; none when the vault already has a newer release (an older
+    release's migrations never follow a newer framework)."""
+    inst = read_installed(root)
+    if inst and vtuple(inst["version"]) > vtuple(src.manifest["version"]):
+        return []
+    rels = [r for r in src.manifest["files"] if r.startswith(NOTE_MIGRATIONS) and "/" not in r[len(NOTE_MIGRATIONS) :]]
+    return NM.load_files([(PurePosixPath(r).name, src.read(r).decode("utf-8")) for r in rels])
+
+
+def _notes_before(root: Path, migs: list[dict], opts: dict) -> bool:
+    """The note half of the plan, rehearsed before the yes into a new temporary folder that is kept (counts, skips,
+    the diff, the sync warning); False, with nothing written, when a migration would make a note lose or change a
+    line."""
+    if not migs:
+        return True
+    dest = Path(tempfile.mkdtemp(prefix="stratum-notes-")) / "rehearsal"
+    if NM.run(root, migs, dest, opts, print) == 0:
+        return True
+    print("UPGRADE stopped: a note migration would lose or change a line; nothing was written")
+    return False
+
+
+def _confirmed(src: Source, args: argparse.Namespace) -> bool:
+    """The yes before any write, asked only on a terminal and without --yes or --dry-run."""
+    if args.yes or args.dry_run or not sys.stdin.isatty():
+        return True
+    return input(f"Upgrade to {src.manifest['version']}? [y/N] ").strip().lower() == "y"
+
+
+def _backup_zips(root: Path) -> list[Path]:
+    """The backups in restore_pre_upgrade's order (by time, then name): its bare run takes the last one."""
+    d = root / RELEASE_DIR / "backups"
+    return sorted(d.glob("*.zip"), key=lambda p: (p.stat().st_mtime, p.name)) if d.is_dir() else []
+
+
+def _version_before(z: Path) -> str:
+    """The version a backup goes back to (its backup.json), or '' when it cannot be read."""
+    try:
+        with zipfile.ZipFile(z) as zf:
+            return json.loads(zf.read("backup.json").decode("utf-8"))["version_before"]
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return ""
+
+
+def _undo_steps(root: Path, before: list[Path], version: str) -> None:
+    """When this run made both backups (the framework's, then the notes', which goes back to `version`), the two
+    restores in order with the real zip names (S3 B5 card, option A): a bare restore always takes the newest zip and
+    keeps it, so running it again restores the notes again and never reaches the framework backup. The zips are told
+    apart by their backup.json, not by order; when the bare restore would not take the notes zip (times that tie on a
+    coarse file system, then the name decides), the first command names it too."""
+    new = [z for z in _backup_zips(root) if z not in before]
+    notes = [z for z in new if _version_before(z) == version]
+    frame = [z for z in new if z not in notes]
+    if len(notes) != 1 or len(frame) != 1:
+        return
+    n, f = (z[0].relative_to(root).as_posix() for z in (notes, frame))
+    first = "" if _backup_zips(root)[-1] == notes[0] else f"--from {n} "
+    print("UPGRADE to undo this update, run these two restores from the vault folder, in this order:")
+    print(f"  1. python AI-Agent/scripts/restore_pre_upgrade.py {first}         (the notes: {n})")
+    print(f"  2. python AI-Agent/scripts/restore_pre_upgrade.py --from {f}          (the framework)")
+    print("  Run each once. The bare command run twice restores the notes again; it does not undo the framework,")
+    print("  and run after step 2 it would put this release's installed.json back over the restored framework.")
+
+
+def _upgrade_then_notes(root: Path, src: Source, args: argparse.Namespace, migs: list[dict], opts: dict) -> int:
+    """run_upgrade, then the note migrations with their own backup (S3 D12): only when this is not a dry run and the
+    vault is now at this release's version (not after a stop, nor over a newer release)."""
+    before = _backup_zips(root)
+    rc = run_upgrade(root, src, args.dry_run, args.ack, args.no_sync, args.skip_verify)
+    inst = read_installed(root)
+    if not migs or args.dry_run or not inst or inst["version"] != src.manifest["version"]:
+        return rc
+    rc = max(rc, NM.run(root, migs, None, opts, print))
+    _undo_steps(root, before, src.manifest["version"])
+    return rc
 
 
 def check(root: Path, out=print) -> int:
@@ -570,12 +586,15 @@ def main(argv=None) -> int:
         if not args.source:
             ap.error("--from is required unless --check is given")
         src = Source.open(args.source, args.sha256)
-        if not args.yes and not args.dry_run and sys.stdin.isatty():
-            if input(f"Upgrade to {src.manifest['version']}? [y/N] ").strip().lower() != "y":
-                print("UPGRADE cancelled")
-                return 1
-        return run_upgrade(root, src, args.dry_run, args.ack, args.no_sync, args.skip_verify)
-    except UpgradeError as e:
+        migs = _note_migrations(root, src)
+        opts = {"yes": True, "ask": input, "disk_usage": shutil.disk_usage}  # the yes below covers the notes too
+        if not _notes_before(root, migs, opts):
+            return 1
+        if not _confirmed(src, args):
+            print("UPGRADE cancelled")
+            return 1
+        return _upgrade_then_notes(root, src, args, migs, opts)
+    except (UpgradeError, NM.MigrationError) as e:
         print(f"upgrade_core: {e}", file=sys.stderr)
         return 2
 

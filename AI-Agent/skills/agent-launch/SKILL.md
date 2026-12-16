@@ -1,6 +1,6 @@
 ---
 name: agent-launch
-description: "MANDATORY pre-launch skill for every subagent delegation in this vault (delegate tool, probe recipes, parallel fleets). Trigger BEFORE any delegate call, every time. Enforces TR-0030 (no ad-hoc deliverable delegates; recipe file without a response block), a launch plan on disk, disjoint scope with explicit deliverable paths and max_turns, a subagent tool whitelist, the final_output-injection counter-rule, file-first incremental writes, and file-based verification (never trust the subagent's summary) before retry or acceptance."
+description: "MANDATORY pre-launch skill for every subagent delegation in this vault (delegate tool, probe recipes, parallel fleets). Trigger BEFORE any delegate call, every time. Enforces TR-0030 (no ad-hoc deliverable delegates; recipe file without a response block), a launch plan on disk, disjoint scope with explicit deliverable paths and max_turns, a subagent tool whitelist, the final_output-injection counter-rule, file-first incremental writes, and verification by the file on disk, never the subagent's summary, before retry or acceptance."
 tags:
   - ai-agent
   - skill
@@ -60,6 +60,10 @@ from memory.
 - Effort grading: simple = 1 agent, moderate = 2-4, complex = 5+ (20261017b protocol).
 - Scope per agent small enough to finish inside its max_turns at the stated fetch
   budget. If the scope needs more than about 5 page fetches, split the mission.
+- Exploration to save tokens: do not delegate it. Measured 2026-11-18 over 35 sub-agents: one costs a median
+  155k token-equivalents, so it pays only when the main context would read about 30k+ characters for one answer
+  (a lean Explore-type agent) or 100k+ (general-purpose). Below that, read with outline.py/section.py in the
+  main context; delegate for isolation or breadth, not for tokens.
 
 ### 4. One deliverable path per agent; no parallel writers to the same file
 
@@ -96,9 +100,9 @@ Every launch instruction MUST contain these blocks, in this order:
 
 - Subagent ID and role (one sentence).
 - Deliverable: the exact relative path from vault root, and "your first action is to
-  write the file there BEFORE any research, in this order: (1) frontmatter — vault
-  deliverables MUST carry it (tags: [ai-agent], created: <date>) or the commit gate
-  blocks the file; (2) the ownership claim line; (3) the tool-env line; (4) the section
+  write the file there BEFORE any research, in this order: (1) frontmatter that passes
+  the commit gate (RL-0009: `tags: [ai-agent]`, `created: <date>`); (2) the ownership
+  claim line; (3) the tool-env line; (4) the section
   skeleton".
 - **F1+F2 claim-line format (copy verbatim from archclaim.py):** the claim
   line MUST be `<!-- claim: <exact relative path> <- <agent-id> :: complete :: <byte
@@ -124,6 +128,8 @@ Every launch instruction MUST contain these blocks, in this order:
 - Bounded failure: if a needed tool fails twice, switch once, then record the failure in
   the deliverable's VERDICT section and finish.
 - Finish condition: when the required sections exist on disk, stop.
+- Entry path (the mini-path, copy verbatim; it lived in `AI-Agent/handoff.md` before S5):
+  > You are entering an Obsidian vault. Read `AI-Agent/handoff.md` first (invariants, verification rule, commit gate). Then read only the handoff file closest to your assigned path: vault → area → project ("closest wins"). Skills: check the skills table in `AI-Agent/skills/README.md` and each SKILL.md "Use when" before naming a tool. Your assigned path: `<PROJECT-PATH>`.
 
 ### 6. The final_output injection counter-rule (copy verbatim into every launch)
 

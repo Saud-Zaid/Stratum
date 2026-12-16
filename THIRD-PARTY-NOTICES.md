@@ -8,7 +8,7 @@ Stratum is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). I
 
 | Plugin | Version | Upstream | License (SPDX) | Copyright notice |
 |---|---|---|---|---|
-| `obsidian-git` | 2.39.0 | [vinzent03/obsidian-git](https://github.com/vinzent03/obsidian-git) | MIT | Copyright (c) 2020 Vinzent03, Denis Olehov |
+| `obsidian-git` | 2.44.0 | [vinzent03/obsidian-git](https://github.com/vinzent03/obsidian-git) | MIT | Copyright (c) 2020 Vinzent03, Denis Olehov |
 | `mcp-tools-istefox` | 3.1.1 | [istefox/obsidian-mcp-connector](https://github.com/istefox/obsidian-mcp-connector) | MIT | Copyright (c) 2026 Stefano Ferri |
 | `templater-obsidian` | 2.25.0 | [silentvoid13/Templater](https://github.com/silentvoid13/Templater) | AGPL-3.0 | see the author's own notice in the upstream repository |
 | `dataview` | 0.5.68 | [blacksmithgu/obsidian-dataview](https://github.com/blacksmithgu/obsidian-dataview) | MIT | Copyright (c) 2021 Michael Brenan |
@@ -17,10 +17,9 @@ Stratum is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). I
 | `colored-tags-wrangler` | 0.19.4 | [code-of-chaos/ColoredTagsWrangler.obmd](https://github.com/code-of-chaos/ColoredTagsWrangler.obmd) | GPL-3.0 | see the author's own notice in the upstream repository |
 | `obsidian-linter` | 1.32.0 | [platers/obsidian-linter](https://github.com/platers/obsidian-linter) | MIT | Copyright (c) 2021-2022 Victor Tao |
 | `obsidian-excalidraw-plugin` | 2.27.3 | [zsviczian/obsidian-excalidraw-plugin](https://github.com/zsviczian/obsidian-excalidraw-plugin) | AGPL-3.0 | see the author's own notice in the upstream repository |
-| `obsidian-tasks-plugin` | 8.4.0 | [obsidian-tasks-group/obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) | MIT | Copyright (c) 2021 Clare Macrae, Ilyas Landikov and Martin Schenck |
-| `omnisearch` | 1.31.0 | [scambier/obsidian-omnisearch](https://github.com/scambier/obsidian-omnisearch) | GPL-3.0 | see the author's own notice in the upstream repository |
-| `consistent-attachments-and-links` | 4.0.0 | [dy-sh/obsidian-consistent-attachments-and-links](https://github.com/dy-sh/obsidian-consistent-attachments-and-links) | MIT | Copyright (C) 2021-2026 by Dmitry Savosh (d.savosh@gmail.com) |
-| `advanced-rename-and-delete-handler` | 1.3.0 | [mnaoumov/obsidian-advanced-rename-and-delete-handler](https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler) | MIT | Copyright (C) 2026 by Michael Naumov |
+| `obsidian-tasks-plugin` | 8.7.0 | [obsidian-tasks-group/obsidian-tasks](https://github.com/obsidian-tasks-group/obsidian-tasks) | MIT | Copyright (c) 2021 Clare Macrae, Ilyas Landikov and Martin Schenck |
+| `omnisearch` | 1.32.0 | [scambier/obsidian-omnisearch](https://github.com/scambier/obsidian-omnisearch) | GPL-3.0 | see the author's own notice in the upstream repository |
+| `advanced-rename-and-delete-handler` | 3.7.2 | [mnaoumov/obsidian-advanced-rename-and-delete-handler](https://github.com/mnaoumov/obsidian-advanced-rename-and-delete-handler) | MIT | Copyright (C) 2026 by Michael Naumov |
 | `automatic-table-of-contents` | 1.8.0 | [johansatge/obsidian-automatic-table-of-contents](https://github.com/johansatge/obsidian-automatic-table-of-contents) | MIT | Copyright © 2023 Johan Satgé |
 | `stratum-iso-dates` | 0.1.0 | [Saud-Zaid/stratum-iso-dates](https://github.com/Saud-Zaid/stratum-iso-dates) | MIT | Copyright (c) 2026 Saud Zaid |
 

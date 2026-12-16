@@ -1,6 +1,10 @@
 ---
+type: note
+privacy: private
+id: <% tp.user.uuid7() %>
 area: ""
-tags: []
+tags:
+  - resource
 created: <% tp.date.now("YYYY-MM-DD") %>
 ---
 
