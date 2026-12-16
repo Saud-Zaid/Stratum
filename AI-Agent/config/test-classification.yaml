@@ -278,6 +278,11 @@ stratum_core:
   lane: parallel
   t05_actions:
   - u40_zero_arabic_ast
+- path: AI-Agent/scripts/update_check-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S7 B4 - the session-start update check; the feed comes from fixture files and the HTTP read is a stand-in, so no test opens a socket (they pass with no network at all).
 - path: AI-Agent/scripts/add_only-tests.py
   runner: direct
   lane: parallel

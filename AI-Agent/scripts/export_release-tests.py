@@ -199,6 +199,8 @@ try:
     ok("E20-policy-code-is-replaced-notes-merged-state-kept", (E.policy_of("AI-Agent/scripts/audit.py"), E.policy_of("AI-Agent/handoff.md"), E.policy_of("AI-Agent/state/operations.sqlite3"),
        E.policy_of(".obsidian/community-plugins.json"), E.policy_of(".obsidian/app.json"), E.policy_of("Templates/Area.md"), E.policy_of("02-Areas/Mine.md"))
        == ("replace", "merge", "add-only", "union", "json-merge", "merge", "add-only"))
+    _own = E.policy_of("AI-Agent/owner.md")
+    ok("E20b-owner-settings-are-add-only-so-an-update-keeps-the-answers", _own == "add-only", _own)
     p20 = Path(tempfile.mkdtemp(prefix="export-pkg-"))
     tmps.append(p20)
     for rel, body in {"VERSION": "1.2.3\n", "AI-Agent/scripts/audit.py": "x = 1\n", "AI-Agent/handoff.md": "# h\n", "notes/mine.md": "# n\n"}.items():

@@ -1,6 +1,6 @@
 # Stratum
 
-> **Beta.** This is a beta release (`1.0.0-beta.7`). It is usable and tested, but its commands, file layout and defaults may still change before `1.0.0`; every change is listed in [CHANGELOG.md](CHANGELOG.md). Please report problems in the [issue tracker](https://github.com/Saud-Zaid/Stratum/issues).
+> **Beta.** This is a beta release (`1.0.0-beta.8`). It is usable and tested, but its commands, file layout and defaults may still change before `1.0.0`; every change is listed in [CHANGELOG.md](CHANGELOG.md). Please report problems in the [issue tracker](https://github.com/Saud-Zaid/Stratum/issues).
 
 Stratum is an [Obsidian](https://obsidian.md) vault that works with AI agents. It combines **PARA** (where things go) with **Zettelkasten** (how ideas grow), and puts a commit gate, a frontmatter schema, a trap registry and a set of skills around it, so that an agent can work on your notes and be checked mechanically instead of by trust.
 
@@ -61,7 +61,7 @@ Plugin code is not stored in this repository: `install_plugins.py` fetches each 
 
 ## Using it with an agent
 
-Point your agent at `AGENTS.md`. Before it writes anything it reads `AI-Agent/handoff.md`, runs `.venv/bin/stratum-state`, and checks a tool's `--help` or a skill's `SKILL.md` instead of trusting remembered commands. Every commit passes `audit.py --ratchet` through the pre-commit hook.
+Point your agent at `AGENTS.md`. Before it writes anything it reads `AI-Agent/handoff.md`, runs `.venv/bin/stratum-state`, and checks a tool's `--help` or a skill's `SKILL.md` instead of trusting remembered commands. Every commit passes `audit.py --ratchet` through the pre-commit hook. At session start it also runs `AI-Agent/scripts/update_check.py`, which at most once a day asks you before any update ([GETTING-STARTED.md](GETTING-STARTED.md), section 8).
 
 ## Optional: the Jev decision gate
 

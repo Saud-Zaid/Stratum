@@ -85,6 +85,14 @@ An update replaces the framework files you have not changed, merges the ones you
 5. Run setup once more: `sh setup.sh` (Windows: `setup.ps1`). It brings `.venv` in step with the new lock and gives the hook its executable bit back if an earlier unzip left it at 0644; an update does not rewrite a hook that did not change.
 6. To check later whether notes still have a migration to apply (for example after an update made by an older copy of `upgrade_core.py`): `.venv/bin/python AI-Agent/scripts/note_migrate.py --check`. Run the new release's `upgrade_core.py` again to apply them.
 
+**The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 6 of `AGENTS.md`). At most once a day it reads the project's releases feed on GitHub; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
+
+- **No:** the agent runs `update_check.py --refuse <version>`. That version is not offered again; a newer one will be.
+- **Yes:** do steps 1 and 2 above first. The agent runs `update_check.py --update <version> --dry-run` to show you the plan, then `update_check.py --update <version>`: it reads the release's `SHA256SUMS` and runs this vault's `upgrade_core.py` on the release's `full.zip` with that checksum. Then run setup once more (step 5).
+- **Off:** set the `update check` line of `AI-Agent/owner.md` to `no`. That line is the only off switch; no environment variable turns the check off. The check is also silent in a vault without a `VERSION` file.
+
+**After a conflict on `AGENTS.md`.** A vault installed from a zip has no record of the files it started from, so its first update reports every framework file you edited as a conflict: it keeps your file and puts the release's copy in `.vault-release/conflicts/`. For `AGENTS.md`, keep your line and add the release's new list items by hand from that copy (1.0.0-beta.8 adds item 5, read `AI-Agent/owner.md`, and item 6, the update check).
+
 **Updating from 1.0.0-beta.6.** Run beta.6's update with the vault's own Python, exactly as above: `.venv/bin/python AI-Agent/scripts/upgrade_core.py --from <full.zip> --yes` (Windows: `.venv\Scripts\python.exe`). Run with a bare `python3`, beta.6's check after the update cannot load its libraries and prints «verify FAILED» although the update was applied. If you saw that line, run `.venv/bin/stratum-audit --ratchet`: `GATE CLEAR` means there is nothing to restore.
 
 **Undoing an update.** An update that changes notes makes two backups: one of the framework files, then one of the notes. It prints the two restore commands with the real backup names. Run them from the vault folder, each once, in this order:
@@ -95,3 +103,5 @@ An update replaces the framework files you have not changed, merges the ones you
 ```
 
 The first command restores the newest backup, the notes. Running that same command a second time restores the notes again; **it does not undo the framework**. Only the second command, which names the framework backup, does. Do not run the first command again after the second: it would put the new release's `.vault-release/installed.json` back over the restored framework. `restore_pre_upgrade.py --list` shows the backups, oldest first.
+
+On a vault installed from a zip, an undone update cannot be installed again: the undo leaves the release's `.vault-release/installed.json` behind (`git status` shows it as untracked), so the same update then says «nothing to do». This is a known problem, to be fixed in a later release.

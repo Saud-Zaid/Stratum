@@ -514,7 +514,15 @@ def release_date(root: Path) -> str:
 CRITICAL_FILES = ["AI-Agent/scripts/audit.py", "AI-Agent/scripts/_vaultlib.py", "AI-Agent/scripts/upgrade_core.py", "AI-Agent/schema/frontmatter.yaml", "AI-Agent/schema/decision_ledger.py"]
 BASE_PREFIXES = ("AI-Agent/", ".githooks/", ".github/", ".cursor/", ".agents/", "LICENSES/")
 BASE_FILES = {"LICENSE", "VERSION", "AGENTS.md", "CLAUDE.md", "THIRD-PARTY-NOTICES.md", "CITATION.cff", "release_manifest.json", ".gitignore"}
-ADD_ONLY_FILES = {"AI-Agent/operations.md", "AI-Agent/last-runs.md", "AI-Agent/g06_baseline.json", "AI-Agent/audit_baseline.json", "Dashboard.md", "Active-Work.base"}
+ADD_ONLY_FILES = {
+    "AI-Agent/owner.md",
+    "AI-Agent/operations.md",
+    "AI-Agent/last-runs.md",
+    "AI-Agent/g06_baseline.json",
+    "AI-Agent/audit_baseline.json",
+    "Dashboard.md",
+    "Active-Work.base",
+}
 MERGE_FILES = {"AI-Agent/handoff.md", "AI-Agent/rules.md", "AI-Agent/permanent-layer.md", "AGENTS.md", "CLAUDE.md", "AI-Agent/config/release_profile.yaml", "AI-Agent/config/limits.yaml",
                "README.md", "GETTING-STARTED.md"}
 

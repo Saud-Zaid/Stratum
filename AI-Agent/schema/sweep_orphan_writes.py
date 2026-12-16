@@ -10,6 +10,7 @@ from pathlib import Path
 VAULT = Path(__file__).resolve().parents[2]
 KNOWN_DIRS = ("schema", "scripts", "tests", "traps", "handoff", "skills", "due", "proposals", "radar-state", "scratch", "state", "gate", "contracts", "fixtures", "config", "protocols", "templates", "release-overlay", "keys")
 KNOWN_FILES = ("interface.yaml", "g06_baseline.json", "permanent-layer.md", "requirements.txt", "audit_baseline.json", "handoff.md", "last-runs.md", "operations.md", "reservations.md", "rules.md", "vault-python", "vault-python.ps1", ".gitignore", "c7-golden-set.json", "capabilities.yaml", "g06_baseline.json.sig", "gate_baseline.json")
+KNOWN_FILES += ("owner.md",)  # S7: the owner's settings (R1)
 
 
 def find_orphans(vault: Path | None = None) -> list[str]:

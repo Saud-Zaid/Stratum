@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.8] - 2026-12-16
+
+### Added
+- `AI-Agent/scripts/update_check.py`: at session start the agent checks, at most once a day, whether a newer release is published, and asks you before any update. It offers only the newest release and remembers a refusal (`--refuse`). On your yes it shows the plan (`--update <version> --dry-run`), then updates through this vault's own `upgrade_core.py` with the checksum from the release's `SHA256SUMS` (`--update <version>`). It is silent offline and when `update check` in `AI-Agent/owner.md` is `no`. See [GETTING-STARTED.md](GETTING-STARTED.md), section 8.
+- `AI-Agent/owner.md`: the vault owner's settings (what to call you, reply language, file language, push without asking, employer systems, the update check), read at session start. An update adds it when it is missing and never overwrites it.
+- The guide says what to do after a conflict on `AGENTS.md` in a vault installed from a zip: keep your line and add the release's new list items by hand from the copy in `.vault-release/conflicts/`.
+
 ## [1.0.0-beta.7] - 2026-12-16
 
 ### Added
@@ -128,7 +135,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...HEAD
+[1.0.0-beta.8]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.4...v1.0.0-beta.6
 [1.0.0-beta.5]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.4...v1.0.0-beta.5
