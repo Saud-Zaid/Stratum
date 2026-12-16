@@ -65,7 +65,10 @@ def snapshot(root):
 
 def venv(root: Path) -> None:
     """A stand-in for the vault's .venv: its python is this interpreter (D14: verify runs only with a .venv)."""
-    py = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if os.name == "nt":  # a linked python.exe cannot start outside its install on Windows: make a real venv
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(root / ".venv")], check=True)
+        return
+    py = root / ".venv" / "bin/python"
     py.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(sys.executable, py)
 

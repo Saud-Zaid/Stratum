@@ -37,7 +37,8 @@ CASES = [
     ("T2-line-after-closing-fence", "a.md", FM, "---\ntitle: x\n---\nnew line\nbody line\n", True),
     ("T3-line-lost", "b.md", "---\ntitle: x\n---\nl1\nl2\n", "---\ntitle: x\n---\nl1\n", True),
     ("T4-spaced-name-new-block-at-top", "new block.md", "body only\n", "---\ntype: note\n---\nbody only\n", False),
-    ("T5-quoted-name-frontmatter-line", 'say "hi".md', FM, FM_PLUS, False),
+    # Windows forbids '"' in file names; «» also makes git quote the path, the case T5 covers.
+    ("T5-quoted-name-frontmatter-line", 'say "hi".md' if os.name != "nt" else "say «hi».md", FM, FM_PLUS, False),
     ("T6-bracket-name-literal-path", "[x].md", FM, FM_PLUS, False),
 ]
 

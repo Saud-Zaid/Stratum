@@ -383,7 +383,7 @@
     },
     "AI-Agent/scripts/add_only-tests.py": {
       "policy": "replace",
-      "sha256": "5ee76a6e848cf22a7aa8da9f34eab2ff5ab3d9d589f59dae4a0dad6ff570acea"
+      "sha256": "7338854ea40d27ba33104facf8e36b5b34d279a7d1148d307c55267374c0d176"
     },
     "AI-Agent/scripts/add_only.py": {
       "policy": "replace",
@@ -691,7 +691,7 @@
     },
     "AI-Agent/scripts/upgrade_core-tests.py": {
       "policy": "replace",
-      "sha256": "6e3656c58abf40a52803940a9a72a0b50c46cbed3de3863a2dbf0e75a7fb8680"
+      "sha256": "708ba1c642e53b145d4ecf4933b989ea29be9fbebea647279433dd9597f6c988"
     },
     "AI-Agent/scripts/upgrade_core.py": {
       "policy": "replace",
