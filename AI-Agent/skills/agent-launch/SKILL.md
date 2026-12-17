@@ -86,18 +86,20 @@ from memory.
   — FM-required blocks the commit without it — so the claim line goes right after the
   frontmatter, not at line 1; and "partially confirmed" verdict rows now count toward
   the status total.
-- Retry ladder (F5, corrected): `resume` works ONLY for failed or cancelled subagents —
+- Retry ladder (F5, corrected): `resume` works only for failed or cancelled subagents —
   an agent that returned "completed" with a partial file is UNRESUMABLE. That loss is
   why the finish condition must be strict: every launch says "do not return before the
   required sections are complete on disk; if you must stop, set the claim line to
   `partial` so the parent knows the file is incomplete." A skeleton = fresh launch with
-  exclusive ownership. NEVER blind-overwrite a complete file: compare the `fp=` printed
+  exclusive ownership. Never blind-overwrite a complete file: compare the `fp=` printed
   by archclaim against the file before writing, and abort the write if it still matches.
 
 ### 5. Instruction template (copy into every launch)
 
-Every launch instruction MUST contain these blocks, in this order:
+Every launch instruction must contain these blocks, in this order:
 
+- **Vault entry (required, copied verbatim; set the path):**
+  > You are working in an Obsidian vault. Its rules are in `AGENTS.md` at the vault root: read it first, since a subagent may not load it. Your assigned path: `<PROJECT-PATH>`. If that project folder has a reviewed `AGENTS.md`, read it next. Before naming a tool, check its `SKILL.md` «Use when» or its `--help`.
 - Subagent ID and role (one sentence).
 - Deliverable: the exact relative path from vault root, and "your first action is to
   write the file there BEFORE any research, in this order: (1) frontmatter that passes
@@ -105,12 +107,12 @@ Every launch instruction MUST contain these blocks, in this order:
   claim line; (3) the tool-env line; (4) the section
   skeleton".
 - **F1+F2 claim-line format (copy verbatim from archclaim.py):** the claim
-  line MUST be `<!-- claim: <exact relative path> <- <agent-id> :: complete :: <byte
+  line must be `<!-- claim: <exact relative path> <- <agent-id> :: complete :: <byte
   count> -->` — three double-colons, no spaces inside the triple-field tail, byte count
   = actual file bytes at write time. It goes AFTER the frontmatter block, never inside
   it and never as "line 1" of a frontmatter file. A malformed claim (2 colons, wrong
   order, quoted path) fails `archclaim check` with claim-format findings, and the
-  supervisor's instruction was the cause — do not blame the agent. The skeleton MUST
+  supervisor's instruction was the cause — do not blame the agent. The skeleton must
   include the `## Deliverable status` section from the first write, with the
   `targets: <confirmed>/<total>` line — archclaim verify fails `no-status-section`
   without it, and retrofitting it at the end burned retries in an earlier launch.
@@ -157,7 +159,7 @@ Every launch instruction MUST contain these blocks, in this order:
 ### 8. Supervisor alignment (mechanical completion)
 
 - If a subagent returns at its max_turns but the file on disk is essentially complete
-  (archclaim verify exits 0 with only a single FIND warn, or the ONLY missing pieces are
+  (archclaim verify exits 0 with only a single FIND warn, or the only missing pieces are
   the `## Deliverable status` section or a malformed claim line), do NOT launch a
   cosmetic retry — that burned a full subagent run in an earlier launch for supervisor-side
   format drift, not agent failure.

@@ -72,7 +72,7 @@ ok("T7-code-fence", len(out7) == 1 and out7[0][1] == "real heading", str(out7))
 
 # T8: CLI on a real vault file renders exact TSV -- header + H{level}\t{line}\t{count}\t{title}
 # (expected computed from sections() itself; content-level assertions live in T1-T7)
-REAL = "AI-Agent/handoff.md"
+REAL = "AI-Agent/rules.md"  # over outline's 2,000-byte floor on both sides (the release handoff is a map since S9)
 expected = "level\tline\tlines\ttitle\n" + "".join(
     f"H{lv}\t{ln}\t{ct}\t{ti}\n" for lv, ti, ln, ct in sections(read(VAULT / REAL)))
 r = run_cli(REAL)

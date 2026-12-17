@@ -541,6 +541,10 @@ classes:
     - audit_waive
     - args
     - license
+  project_door:
+    when:
+      path_suffix:
+      - /AGENTS.md
   operational:
     when:
       path_prefix:

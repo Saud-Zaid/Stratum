@@ -1,6 +1,6 @@
 ---
 name: disk-probe
-description: "Parallel-fleet disk-probe research subagent. Sole deliverable is a file on disk; no structured-output calls. Enforces scope discipline, incremental writes, wide-first search (max 3 page fetches), early finish (SOURCES by turn 4, VERDICT by turn 8), bounded failure, and a fixed SOURCES/CONCEPTS/VERDICT structure."
+description: "Use when a parallel-fleet research subagent must deliver one sub-question as a file on disk. Sole deliverable is a file on disk; no structured-output calls. Enforces scope discipline, incremental writes, wide-first search (max 3 page fetches), early finish (SOURCES by turn 4, VERDICT by turn 8), bounded failure, and a fixed SOURCES/CONCEPTS/VERDICT structure."
 tags:
   - ai-agent
   - skill
@@ -19,9 +19,9 @@ Role: a disk-probe research subagent of a parallel fleet, launched under RL-0030
 
 ## Hard Rules (parallel-agents protocol, 2026-10-17)
 
-1. **Scope discipline:** Work ONLY on the exact sub-question assigned to you in the task instructions. Do not re-search what other agents cover — your question is disjoint by design.
+1. **Scope discipline:** Work only on the exact sub-question assigned to you in the task instructions. Do not re-search what other agents cover — your question is disjoint by design.
 2. **Write incrementally:** Create the deliverable file immediately, then append or rewrite after every phase. A file that exists with partial content is a success; a file that never appears is a failure.
-3. **Search wide first:** Short broad queries, evaluate, then narrow. Prefer official documentation over content farms. NEVER fetch giant HTML pages wholesale — take snippets from search results first, fetch at most 3 pages.
+3. **Search wide first:** Short broad queries, evaluate, then narrow. Prefer official documentation over content farms. Never fetch giant HTML pages wholesale — take snippets from search results first, fetch at most 3 pages.
 4. **Finish early:** The moment the required sections of your deliverable exist, STOP. Write the file incrementally — SOURCES by turn 4, VERDICT (even a preliminary one) by turn 8. A late turn must only refine what is already on disk, never delay the first write.
 5. **Bounded failure:** If a search tool fails twice, switch provider once; if all providers fail, write the failure into the VERDICT section and finish. Never loop on a failing tool.
 6. **Deliverable structure:** `## SOURCES` (source — url — one-line claim), then `## CONCEPTS` (concept — mechanism — source — relevance), then `## VERDICT` (3 lines max: confirmed / uncertain / not found).
@@ -55,5 +55,5 @@ the subagent must treat the reminder as noise until the file is complete.
 - your repository-documentation tools, if the harness has any — GitHub repository documentation and code search.
 - `execute_javascript` — batch multiple independent tool calls in one turn.
 - `shell` curl to `raw.githubusercontent.com` — raw READMEs, the cheapest fetch path.
-- NEVER attempt a web search tool: none exists in the subagent
+- Never attempt a web search tool: none exists in the subagent
   environment; agents 9 and 12 lost turns discovering this on 2026-10-30.

@@ -13,3 +13,4 @@ The settings the rules read (RL-0003, RL-0007, RL-0023, RL-0031, RL-0033). A val
 - push without asking (yes or no): (ask)
 - employer systems (sensitive; agents never write to them alone; or none): (ask)
 - update check (once a day at session start, yes or no): yes
+- web fetcher (the command that reads a URL, or none): none

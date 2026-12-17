@@ -1,6 +1,6 @@
 ---
 name: vault-writer
-description: "Safe vault editing, Fuzzy OCC concurrency, unique heading enforcement (R1-dup), raw ISO dates, and KaTeX dollar escaping. Trigger immediately on: creating notes, editing files, patch_vault_file, renaming headings, modifying frontmatter. DO NOT trigger for: large refactors affecting >=4 files (use task-spec first) or canvas files (use json-canvas)."
+description: "Safe vault editing, Fuzzy OCC concurrency, unique heading enforcement (R1-dup), raw ISO dates, and KaTeX dollar escaping. Trigger immediately on: creating notes, editing files, patch_vault_file, renaming headings, modifying frontmatter. Do not trigger for: large refactors affecting >=4 files (use task-spec first) or canvas files (use json-canvas)."
 tags:
   - ai-agent
   - skill
@@ -52,8 +52,8 @@ This skill defines the mandatory write invariants for modifying or creating note
 ### 7. Person Entity & Team Linking Invariant
 - **Vault Owner Convention:** The vault owner is named in the `owner` block of `AI-Agent/config/release_profile.yaml`. As the subject of the PKM, the owner is referenced as plain text and does NOT have a note under `02-Areas/People/`.
 - **External Collaborators & Teammates:** Every non-owner person listed in `team:` frontmatter or participating in projects/events must be a canonical wikilink (`[[Person Name]]`) resolving to a note under `02-Areas/People/<Person Name>.md`.
-- **Pre-Creation Requirement:** If a person note does not exist when drafting or refactoring project/event notes, you MUST instantiate it immediately using `Templates/Person.md` before finalizing the project note.
-- **YAML Quoting:** In frontmatter YAML, wikilinks MUST be enclosed in double quotes (e.g., `- "[[Jane-Doe]]"`) to prevent YAML parsers from interpreting brackets as nested flow lists.
+- **Pre-Creation Requirement:** If a person note does not exist when drafting or refactoring project/event notes, you must instantiate it immediately using `Templates/Person.md` before finalizing the project note.
+- **YAML Quoting:** In frontmatter YAML, wikilinks must be enclosed in double quotes (e.g., `- "[[Jane-Doe]]"`) to prevent YAML parsers from interpreting brackets as nested flow lists.
 - **Zero Bare Strings for Teammates:** Never record external teammates as unlinked bare strings in frontmatter `team:` properties.
 
 ### 8. Guarded Multi-Edit Writes and Paths

@@ -49,6 +49,8 @@ AI-Agent/state/spool/
 
 # agent scratch space and the upgrade engine's working folders (installed.json and base/ ARE tracked: upgrades need them)
 AI-Agent/scratch/
+# the data store: run outputs and downloads kept in the vault folder but out of Git and out of the Obsidian index
+stratum-data/
 .vault-release/pending-review.json
 .vault-release/backups/
 .vault-release/staging/

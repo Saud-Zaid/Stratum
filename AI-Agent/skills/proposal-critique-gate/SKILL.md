@@ -69,7 +69,7 @@ In Jev mode call `jev_gate` with:
 - `gate`: a unique gate name.
 - `question`: the binary decision.
 - `options`: exactly two options, each with `when_to_pick_it`.
-- `evidence`: MUST include `cycle_note`, `recorded_state`, `paths_or_numbers`. **Minimum evidence count: every gate carries at least 3 distinct disk-evidence items across the three keys — a gate with fewer than 3 evidence items is invalid and must be re-armed before the call.**
+- `evidence`: must include `cycle_note`, `recorded_state`, `paths_or_numbers`. **Minimum evidence count: every gate carries at least 3 distinct disk-evidence items across the three keys — a gate with fewer than 3 evidence items is invalid and must be re-armed before the call.**
 - Record the returned `state_hash` with the verdict, always.
 
 **Confidence rules** (thin-margin check first, then the full-pattern loop):
@@ -97,7 +97,7 @@ Running Phases 1-3 without a gate verdict on disk = a **declared violation of th
 
 ## Self-critique of this skill
 
-1. **Critique-evidence duplication**: the critique file and the proposal file may overlap (both list gaps). → Rule: the proposal lists its own known gaps; the critique file ONLY adds new ones found during attack.
+1. **Critique-evidence duplication**: the critique file and the proposal file may overlap (both list gaps). → Rule: the proposal lists its own known gaps; the critique file only adds new ones found during attack.
 2. **Gate fatigue**: batching several small gates burns tokens and reduces signal. → Rule: batch related sub-decisions into one `jev_ask` when they share the same evidence base; use `jev_gate` only for the primary fork.
 3. **Critique author = proposal author**: the agent that wrote the proposal also critiques it, risking confirmation bias. → Rule: the critique must reference at least one piece of disk evidence that the proposal did NOT cite.
 4. **What this skill does not solve**: semantic-duplicate detection and the choice of a fingerprint hash — those are implementation decisions, not decision-protocol decisions.

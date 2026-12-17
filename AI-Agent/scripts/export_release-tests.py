@@ -327,6 +327,70 @@ try:
     )
     ok("E34-listed-pinned-plugins-are-clean", plugin_fixture(["kept"], ["kept"], ["kept"], []) == [])
 
+    # ---- S9 R4: the manifest's `core:` key (E-C1..E-C5 on fixtures; E-C6 on the real build below)
+    def core_fixture(files: dict, overlay: dict | None = None, core: dict | None = None) -> Path:
+        """A fixture vault with a `core` copy rule first, the scripts copied, everything else dropped."""
+        rules = [
+            {"id": "core", "action": "copy", "from_core": "identical"},
+            {"id": "scripts", "action": "copy", "prefix": "AI-Agent/scripts/"},
+            {"id": "rest", "action": "drop", "prefix": ""},
+        ]
+        d = fixture(rules, list(files), overlay=list(overlay or {}))
+        man = yaml.safe_load((d / E.MANIFEST).read_text(encoding="utf-8"))
+        man["core"] = core or {"identical": ["AGENTS.md"]}
+        man["privacy_denylist"] = ["PRIVATE_CORP_99"]
+        (d / E.MANIFEST).write_text(yaml.safe_dump(man, allow_unicode=True), encoding="utf-8")
+        for rel, body in files.items():
+            (d / rel).write_text(body, encoding="utf-8")
+        for rel, body in (overlay or {}).items():
+            (d / E.OVERLAY / rel).write_text(body, encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=d, check=True)
+        return d
+
+    def core_gates(d: Path) -> list[tuple[str, str]]:
+        """(gate, path) of the plan's CORE-* findings."""
+        return [(g, p) for g, p, _ in E.build_plan(d)["findings"] if g.startswith("CORE-")]
+
+    door = "# Door\n\nRun `AI-Agent/scripts/state.py`.\n"
+    state = {"AI-Agent/scripts/state.py": "x = 1\n"}
+    _c1 = core_fixture({"AGENTS.md": door, **state}, overlay={"AGENTS.md": "o\n"})
+    _c1rc = cli(_c1, "--check").returncode
+    ok("E-C1-an-identical-core-path-in-the-overlay-blocks-the-check",
+       ("CORE-OVERLAY", "AGENTS.md") in core_gates(_c1) and _c1rc == 1, (core_gates(_c1), _c1rc))
+    _c1r = core_fixture({"AGENTS.md": door, **state}, overlay={"AGENTS.md": "o\n"},
+                        core={"identical": ["AGENTS.md"], "retired_overlay": ["AGENTS.md"]})
+    _c1rf = E.classify(_c1r)["files"].get("AGENTS.md")
+    ok("E-C1b-a-retired-overlay-copy-stays-on-disk-and-the-owner-file-is-copied",
+       _c1rf == ("copy", "core", "") and core_gates(_c1r) == [], (_c1rf, core_gates(_c1r)))
+    _c2 = core_fixture({"AGENTS.md": "# Door\n\nAsk the Private_Corp_99 desk.\n"})
+    ok("E-C2-an-identical-core-file-with-a-denylist-term-is-CORE-PRIVATE",
+       core_gates(_c2) == [("CORE-PRIVATE", "AGENTS.md")], core_gates(_c2))
+    _var = {"identical": ["AGENTS.md"], "variant": {"AI-Agent/handoff.md": 2}}
+    _c3 = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/handoff.md": "a\nb\nc\nd\n"},
+                       overlay={"AI-Agent/handoff.md": "a\nB\nc\nd\n"}, core=_var)
+    _c3b = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/handoff.md": "a\nb\nc\nd\n"},
+                        overlay={"AI-Agent/handoff.md": "a\nB\nc\nd\ne\n"}, core=_var)
+    ok("E-C3-a-variant-at-its-number-passes-and-one-line-over-is-CORE-DRIFT",
+       core_gates(_c3) == [] and core_gates(_c3b) == [("CORE-DRIFT", "AI-Agent/handoff.md")],
+       (core_gates(_c3), core_gates(_c3b)))
+    _own = "# Owner\n\n- name (what should I call you?): Sam\n- reply language: English\n"
+    _vo = {"identical": ["AGENTS.md"], "values_only": ["AI-Agent/owner.md"]}
+    _c4 = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/owner.md": _own},
+                       overlay={"AI-Agent/owner.md": _own.replace("reply language", "answer language")}, core=_vo)
+    _asked = _own.replace("Sam", "(ask)").replace("English", "(ask)")
+    _c4b = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/owner.md": _own},
+                        overlay={"AI-Agent/owner.md": _asked}, core=_vo)
+    ok("E-C4-a-renamed-owner-key-is-CORE-KEYS-and-values-alone-are-not",
+       core_gates(_c4) == [("CORE-KEYS", "AI-Agent/owner.md")] and core_gates(_c4b) == [],
+       (core_gates(_c4), core_gates(_c4b)))
+    _c5 = core_fixture({"AGENTS.md": door, **state})
+    _c5rc = cli(_c5, "--check").returncode
+    _c5t = core_fixture({"AGENTS.md": door + "Then `AI-Agent/scripts/fetcher.py <url>`.\n", **state})
+    ok("E-C5-a-clean-fixture-has-no-core-finding-and-exits-0", core_gates(_c5) == [] and _c5rc == 0,
+       (core_gates(_c5), _c5rc))
+    ok("E-C5b-a-door-naming-a-path-the-release-does-not-ship-is-CORE-TOOL",
+       core_gates(_c5t) == [("CORE-TOOL", "AGENTS.md")], core_gates(_c5t))
+
     # ---- the real manifest against the real vault
     if not (REAL / E.MANIFEST).is_file():
         print("EXPORT-RELEASE-TESTS SKIP: no export manifest here (this is not the mother vault)")
@@ -364,6 +428,16 @@ try:
     ok("R11b-a-relative-out-builds-the-whole-tree", (e2e / "tree/release_manifest.json").is_file(), res["findings"][:1])
     man = json.loads((e2e / "tree/release_manifest.json").read_text(encoding="utf-8"))
     ok("R12-the-manifest-hashes-match-the-built-files", all(hashlib.sha256((e2e / "tree" / r).read_bytes()).hexdigest() == m["sha256"] for r, m in man["files"].items()), len(man["files"]))
+    _man_real = E.load_manifest(REAL)
+    _ident = E.core_lists(_man_real)["identical"]
+    _tampered = e2e / "tampered"
+    _tampered.mkdir()
+    (_tampered / _ident[0]).write_text("not the owner's door\n", encoding="utf-8")
+    _same = [p for p in _ident if (e2e / "tree" / p).read_bytes() == (REAL / p).read_bytes().replace(b"\r\n", b"\n")]
+    ok("E-C6-every-identical-core-file-is-built-byte-equal-to-the-owner-file",
+       _ident and _same == _ident and E.core_differs(REAL, e2e / "tree", _man_real) == []
+       and [g for g, _, _ in E.core_differs(REAL, _tampered, _man_real)][:1] == ["CORE-DIFFERS"],
+       (_ident, _same))
     ok("R13-the-tree-is-a-git-repo-with-the-hook-wired-and-nothing-committed", subprocess.run(["git", "config", "core.hooksPath"], cwd=e2e / "tree", capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip() == ".githooks"
        and subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=e2e / "tree", capture_output=True).returncode != 0)
     crlf = [f.relative_to(e2e / "tree").as_posix() for f in (e2e / "tree").rglob("*") if f.is_file() and ".git" not in f.relative_to(e2e / "tree").parts

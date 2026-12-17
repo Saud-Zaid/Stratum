@@ -6,6 +6,7 @@
     "04-Archive/",
     "AI-Agent/fixtures/",
     "AI-Agent/platform-releases/",
+    "stratum-data/",
     ".vault-release/",
     ".venv/",
     ".cursor/",

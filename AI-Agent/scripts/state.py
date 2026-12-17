@@ -348,8 +348,35 @@ def backup_stall_alert(vault: Path = VAULT, now: float | None = None) -> list[st
             "the pre-commit hook is refusing the autosave; commit by hand to see why"]
 
 
+STORE_DIR = "stratum-data"   # the data store datastore.py fills (S11 M28); git and Obsidian ignore it
+STORE_BACKUP_JOB = "store-backup"
+STORE_BACKUP_DAYS = 35
+STORE_BACKUP_OK = re.compile(r"^\s*[-*]\s*\*\*last_run:\*\*\s*store-backup\s*·\s*(\d{4}-\d{2}-\d{2})\b[^·]*·\s*ok\b")
+STORE_BACKUP_ANY = re.compile(r"^\s*[-*]\s*\*\*last_run:\*\*\s*store-backup\b.*$", re.M)   # blanked for the arch list
+
+
+def store_backup_alert(vault: Path = VAULT, today: datetime.date | None = None) -> list[str]:
+    """One WARN row when stratum-data/ exists and its newest ok store-backup line in AI-Agent/last-runs.md is missing
+    or older than STORE_BACKUP_DAYS. The store is outside the git backup, so its tar is the only copy. Silent in a vault
+    with no store (every vault that never ran `datastore.py apply`) and silent with a current backup."""
+    if not (vault / STORE_DIR).is_dir():
+        return []
+    try:
+        text = (vault / "AI-Agent/last-runs.md").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    days = [line_date(m.group(1)) for m in map(STORE_BACKUP_OK.match, text.splitlines()) if m]
+    days = [d for d in days if d]
+    age = ((today or TODAY) - max(days)).days if days else None
+    if age is not None and age <= STORE_BACKUP_DAYS:
+        return []
+    when = "no ok backup recorded" if age is None else f"last ok backup {age} days ago"
+    return [f"WARN\t{STORE_BACKUP_JOB}\t{STORE_DIR}/ is outside the git backup and {when}: "
+            "run `datastore.py backup <folder outside the vault>`"]
+
+
 def run_default(days: int = 7, full: bool = False):
-    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert()
+    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert() + store_backup_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
@@ -501,7 +528,7 @@ def run_default(days: int = 7, full: bool = False):
             runs = {}
             lr = VAULT / "AI-Agent/last-runs.md"
             if lr.is_file():
-                for _n, ln in C.readable_lines(read(lr)):
+                for _n, ln in C.readable_lines(STORE_BACKUP_ANY.sub("", read(lr))):   # store_backup_alert speaks for it
                     r = C.last_run(ln)
                     if r and (r["job"] not in runs or r["day"] >= runs[r["job"]]["day"]):
                         runs[r["job"]] = r
