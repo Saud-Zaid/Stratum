@@ -362,6 +362,30 @@ try:
 finally:
     shutil.rmtree(_bk, ignore_errors=True)
 
+# T82-T86 (S11 B1a, M28): the store-backup warning speaks only when stratum-data/ exists and its last ok backup line is
+# missing or older than 35 days
+_sv = Path(tempfile.mkdtemp(prefix="state-store-"))
+(_sv / "AI-Agent").mkdir()
+_day = S.datetime.date(2026, 12, 16)
+_line = "- **last_run:** store-backup · {} 10:00 · {} · 3 files\n"
+_lr = _sv / "AI-Agent/last-runs.md"
+_lr.write_text("# Last runs\n\n## Runs\n" + _line.format("2026-12-01", "ok"), encoding="utf-8")
+ok("T82-store-alert-silent-without-a-store", S.store_backup_alert(_sv, _day) == [])
+(_sv / "stratum-data").mkdir()
+ok("T83-store-alert-silent-with-a-current-backup", S.store_backup_alert(_sv, _day) == [])
+_w = S.store_backup_alert(_sv, S.datetime.date(2027, 1, 6))
+ok(
+    "T84-store-alert-warns-after-35-days",
+    len(_w) == 1 and _w[0].startswith("WARN\tstore-backup\t") and "36 days ago" in _w[0],
+    _w,
+)
+_lr.write_text("# Last runs\n\n## Runs\n" + _line.format("2026-12-15", "fail"), encoding="utf-8")
+_w = S.store_backup_alert(_sv, _day)
+ok("T85-store-alert-a-fail-line-is-not-a-backup", len(_w) == 1 and "no ok backup recorded" in _w[0], _w)
+_sv2 = Path(tempfile.mkdtemp(prefix="state-store-"))
+(_sv2 / "stratum-data").mkdir()
+ok("T86-store-alert-warns-without-last-runs", len(S.store_backup_alert(_sv2, _day)) == 1)
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"STATE-TESTS {P}/{len(R)}")
 for name, c, got in R:

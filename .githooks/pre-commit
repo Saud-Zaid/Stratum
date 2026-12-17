@@ -21,6 +21,12 @@ else
 fi
 # No PYTHONPATH: each script runs from AI-Agent/scripts, so its own folder is already on sys.path (no ':' vs ';' issue).
 
+# RL-0011 (warn-only, never blocks): a project changed with no new progress line prints one warning.
+# AI-Agent/owner.md progress_check: warn | off.
+git -c core.quotePath=false diff --cached -U0 --no-color -- 01-Projects/ | "$PY" AI-Agent/scripts/progress_check.py
+# S11 M29 (warn-only, never blocks): a commit that adds a folder outside the folder rules prints one line per finding.
+# AI-Agent/owner.md folder_check: warn | off.
+git -c core.quotePath=false diff --cached --name-only --diff-filter=A --no-renames | "$PY" AI-Agent/scripts/folder_check.py --staged
 "$PY" AI-Agent/scripts/audit.py --ratchet || exit 1
 "$PY" AI-Agent/scripts/consumer_suites.py --staged --run || exit 1
 exit 0

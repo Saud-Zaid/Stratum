@@ -15,6 +15,7 @@ Standard library plus PyYAML.
 from __future__ import annotations
 
 import collections
+import difflib
 import fnmatch
 import hashlib
 import json
@@ -69,7 +70,7 @@ def load_manifest(root: Path) -> dict:
         deny = m.get("privacy_denylist")
         if deny is not None and (not isinstance(deny, list) or not all(isinstance(x, str) and x for x in deny)):
             raise ExportError("privacy_denylist must be a list of non-empty strings")
-        return m
+        return _resolve_core_rules(m)
     except ExportError:
         raise
     except (OSError, KeyError, TypeError, AssertionError, yaml.YAMLError) as e:
@@ -104,11 +105,126 @@ def rule_matches(rule: dict, path: str, manifest: dict, tests: dict) -> bool:
     return False
 
 
+# ---- S9 R4: the core files ship as the owner's bytes (manifest `core:`) ---------------------------------------------
+CORE_KEY = re.compile(r"^- (.+?): ", re.M)  # an owner.md setting: the text before «: » on a `- ` line
+CORE_SPAN = re.compile(r"`([^`]+)`")
+CORE_REPO_PATH = re.compile(r"AI-Agent/[^\s`]*")
+
+
+def core_lists(manifest: dict) -> dict:
+    """The manifest's `core:` key with every part present: identical, variant {path: max diff lines}, values_only,
+    and retired_overlay (overlay files left on disk that the export no longer reads)."""
+    core = manifest.get("core") or {}
+    return {
+        "identical": list(core.get("identical") or []),
+        "variant": dict(core.get("variant") or {}),
+        "values_only": list(core.get("values_only") or []),
+        "retired_overlay": list(core.get("retired_overlay") or []),
+    }
+
+
+def _resolve_core_rules(manifest: dict) -> dict:
+    """A rule with `from_core: <part>` matches the paths of that part of `core:` (as `from_keep` reads `keep:`)."""
+    for r in manifest["rules"]:
+        if r.get("from_core"):
+            r["paths"] = core_lists(manifest)[r["from_core"]]
+    return manifest
+
+
+def live_overlay(root: Path, manifest: dict) -> set[str]:
+    """The overlay files the export uses: every file under the overlay but the retired ones."""
+    return set(overlay_files(root)) - set(core_lists(manifest)["retired_overlay"])
+
+
+def diff_lines(a: str, b: str) -> int:
+    """Lines added plus lines removed between two texts (the `+` and `-` lines of a unified diff)."""
+    ops = difflib.SequenceMatcher(None, a.splitlines(), b.splitlines(), autojunk=False).get_opcodes()
+    return sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
+
+
+def _missing_repo_paths(text: str, shipped: set[str]) -> list[str]:
+    """Backticked `AI-Agent/...` paths in `text` that no shipped file is or lies under (globs, placeholders skipped)."""
+    toks = [t.rstrip(".,;:)") for span in CORE_SPAN.findall(text) for t in CORE_REPO_PATH.findall(span)]
+    out = []
+    for t in toks:
+        if "*" in t or "<" in t or t in shipped or any(s.startswith(t.rstrip("/") + "/") for s in shipped):
+            continue
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def _identical_problems(root: Path, p: str, ctx: dict) -> list[tuple[str, str, str]]:
+    """CORE-OVERLAY, CORE-NOT-COPIED, CORE-PRIVATE and CORE-TOOL for one `identical` path."""
+    out = []
+    if p in ctx["overlay"]:
+        out.append(("CORE-OVERLAY", p, "an identical core file must ship the owner's bytes, not an overlay copy"))
+    action = ctx["files"].get(p, ("unclassified",))[0]
+    if action != "copy":
+        out.append(("CORE-NOT-COPIED", p, f"classified {action}, not copy"))
+    if not (root / p).is_file():
+        return out
+    text = (root / p).read_text(encoding="utf-8")
+    hit = next((d for d in ctx["deny"] if d.lower() in text.lower()), None)
+    if hit:
+        out.append(("CORE-PRIVATE", p, f"matched the privacy denylist term {hit!r}"))
+    for t in _missing_repo_paths(text, ctx["shipped"]):
+        out.append(("CORE-TOOL", p, f"names {t}, which the release does not ship"))
+    return out
+
+
+def _variant_and_key_problems(root: Path, core: dict) -> list[tuple[str, str, str]]:
+    """CORE-DRIFT for a variant over its number; CORE-KEYS where a values_only overlay renames, adds or drops a key."""
+    out = []
+    for p, cap in sorted(core["variant"].items()):
+        mine, theirs = root / p, root / OVERLAY / p
+        if mine.is_file() and theirs.is_file():
+            n = diff_lines(mine.read_text(encoding="utf-8"), theirs.read_text(encoding="utf-8"))
+            if n > int(cap):
+                out.append(("CORE-DRIFT", p, f"{n} diff lines against the overlay copy, over its number {cap}"))
+    for p in core["values_only"]:
+        mine, theirs = root / p, root / OVERLAY / p
+        if mine.is_file() and theirs.is_file():
+            a = CORE_KEY.findall(mine.read_text(encoding="utf-8"))
+            b = CORE_KEY.findall(theirs.read_text(encoding="utf-8"))
+            if a != b:
+                only = f"owner only {sorted(set(a) - set(b))}, overlay only {sorted(set(b) - set(a))}"
+                out.append(("CORE-KEYS", p, f"keys differ: {only}"))
+    return out
+
+
+def core_problems(root: Path, manifest: dict, classified: dict) -> list[tuple[str, str, str]]:
+    """The R4 checks of the manifest's `core:` key against the classified plan: [(gate, path, why)]."""
+    core = core_lists(manifest)
+    ctx = {
+        "overlay": live_overlay(root, manifest),
+        "files": classified,
+        "deny": manifest.get("privacy_denylist") or [],
+        "shipped": {p for p, (a, _, _) in classified.items() if a != "drop"},
+    }
+    out = [f for p in core["identical"] for f in _identical_problems(root, p, ctx)]
+    return out + _variant_and_key_problems(root, core)
+
+
+def _lf_bytes(f: Path) -> bytes | None:
+    """The bytes of `f` with CRLF read as LF; None when the file is missing."""
+    return f.read_bytes().replace(b"\r\n", b"\n") if f.is_file() else None
+
+
+def core_differs(root: Path, out: Path, manifest: dict) -> list[tuple[str, str, str]]:
+    """CORE-DIFFERS: an identical core file whose built bytes differ from the owner's (both LF-normalised)."""
+    return [
+        ("CORE-DIFFERS", p, "the built file is not the owner's file")
+        for p in core_lists(manifest)["identical"]
+        if _lf_bytes(out / p) != _lf_bytes(root / p)
+    ]
+
+
 def classify(root: Path, manifest: dict | None = None) -> dict:
     """{'files': {path: (action, rule id, via)}, 'unclassified': [...], 'unused_rules': [...], 'overlay_new': [...]}"""
     manifest = manifest or load_manifest(root)
     tests = classification_tests(root)
-    overlay = set(overlay_files(root))
+    overlay = live_overlay(root, manifest)
     tracked = tracked_files(root)
     files, unclassified, used = {}, [], collections.Counter()
     for path in tracked:
@@ -262,6 +378,7 @@ def build_plan(root: Path) -> dict:
         if a == "overlay" and p in cl["overlay_new"] and any(p.startswith(x) for x in ("AI-Agent/skills/arch-", "AI-Agent/skills/card-forge")):
             findings.append(("OVERLAY-DROPPED-SKILL", p, "the overlay ships a skill the release drops"))
     findings += plugin_problems(root, overlay_files(root))
+    findings += core_problems(root, manifest, cl["files"])
     for p, (a, rid, via) in sorted(cl["files"].items()):
         if a != "drop" and any(0x0600 <= ord(ch) <= 0x06FF for ch in p):
             findings.append(("ARABIC-PATH", p, "a file that ships must have an English path"))
@@ -769,7 +886,8 @@ def write_release(root: Path, out: Path, plan: dict | None = None) -> dict:
         raise ExportError(f"seeds the plan lists but nothing generated: {missing}")
     man = write_manifest(out)
     seed_upgrade_state(out, man)
-    findings = check_tree(out, privacy_patterns=manifest_doc.get("privacy_denylist") or ())
+    deny = manifest_doc.get("privacy_denylist") or ()
+    findings = check_tree(out, privacy_patterns=deny) + core_differs(root, out, manifest_doc)
     if not findings:
         init_repo(out)
     return {"written": written + len(made) + 1, "skipped_seeds": [], "findings": findings}

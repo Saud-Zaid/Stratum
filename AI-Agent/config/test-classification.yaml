@@ -291,3 +291,23 @@ stratum_core:
   runner: direct
   lane: parallel
   t05_actions: []
+- path: AI-Agent/scripts/progress_check-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S10 M38 - the warn-only RL-0011 check; a temporary repository, every git call without GIT_*.
+- path: AI-Agent/scripts/review_list-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S10 B6 (M26) - the review list on a temporary git repository with every GIT_* variable stripped; no network, no locale.
+- path: AI-Agent/scripts/folder_check-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S11 M29 - the warn-only new-folder check; temporary repositories, every git call without GIT_*.
+- path: AI-Agent/scripts/new_project-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S11 M29 - the project template tool on a temporary vault holding the real template; no network.

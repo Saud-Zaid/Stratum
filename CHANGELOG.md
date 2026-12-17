@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.9] - 2026-12-17
+
+### Added
+- `AI-Agent/scripts/folder_check.py`: a warn-only check in the commit hook. A commit that adds a folder outside the folder rules prints one line per finding and is never blocked. Turn it off with `folder_check: off` in `AI-Agent/owner.md`.
+- `AI-Agent/scripts/new_project.py` and `AI-Agent/templates/project-template/`: start a project folder with its note and subfolders in the expected shape.
+- `AI-Agent/scripts/progress_check.py`: a warn-only check in the commit hook. A project that changes with no new dated progress line prints one warning. Turn it off with `progress_check: off` in `AI-Agent/owner.md`.
+- `AI-Agent/scripts/review_list.py`: writes `00-Inbox/Review-Queue.md`, the notes waiting for your review (7 days by default).
+- `stratum-data/`, the data store for run outputs and downloads. It is ignored by Git and by the Obsidian index. `state.py` warns once when the store exists and its backup is missing or older than 35 days, and stays silent otherwise.
+- `AI-Agent/rules-changelog.md` holds the history of `AI-Agent/rules.md`, so the rules file stays short.
+- `AI-Agent/config/instruction-files.yaml`: one row per file that instructs agents, with who answers for it and its next review date. A test fails when an instruction file has no row or its review date has passed.
+- `.gemini/settings.json` points Gemini at `AGENTS.md`.
+
+### Changed
+- Shorter start files. `AGENTS.md` is rewritten as a short start list and the rules that always hold. `AI-Agent/handoff.md` is now only the map of where things live (about a third of its old size), and `CLAUDE.md` is a one-line pointer to `AGENTS.md`.
+- `AI-Agent/owner.md` has a `web fetcher` line, so agents read web pages only with the command you name there.
+- The note schema knows a project folder's `AGENTS.md`.
+
 ## [1.0.0-beta.8] - 2026-12-16
 
 ### Added
@@ -135,7 +152,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...HEAD
+[1.0.0-beta.9]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [1.0.0-beta.8]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.6...v1.0.0-beta.7
 [1.0.0-beta.6]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.4...v1.0.0-beta.6
