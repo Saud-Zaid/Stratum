@@ -18,7 +18,7 @@ The check does not judge what your text says: it catches broken notes, not bad e
 
 **Try it without risk.** Install Stratum as a new folder and copy in a few notes, in your own folders if you like: notes there need no properties, so a missing one gives a warning, not a refusal. Your old notes stay exactly where they are. Your notes remain plain Markdown files, so leaving means copying them back.
 
-> **Beta.** `1.0.0-beta.11` works and passes its tests on Linux, macOS and Windows, but commands, file layout and defaults may still change before `1.0.0`. Changes: [CHANGELOG.md](CHANGELOG.md). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.11` passes its tests on Linux, macOS and Windows. Its own names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
