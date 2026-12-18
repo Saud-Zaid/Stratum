@@ -13,7 +13,7 @@
     ".github/ISSUE_TEMPLATE/idea.yml": "2356c07914324dea5c8937a56b590f53d5090c13eaced9d04f36d82690350461",
     ".github/pull_request_template.md": "1eec44189b9f6826c9445fddb608d6dd49b6f096bfa1676624061737c259795e",
     ".github/release.yml": "63bbde1d32048fdc0cf3f311f84210b5254930f6b8700f299a4e6891d377b4ce",
-    ".github/workflows/ci.yml": "c957e6f9657224aa7870880c5b18c8c3d1563c71267edbab6a0f88396755e400",
+    ".github/workflows/ci.yml": "6fa9165bb8fdb43f60295ee098ba2ad407d5b6cf9f1beeeedb36eca22d072d6a",
     ".github/workflows/pr-title.yml": "95b7199f0c3ed2064709a51d70ffe85589ee72c1ce19f3bef0eddc84a04b5161",
     ".github/workflows/release.yml": "0a65d7098c59dfddf41a4fe5f3b09c30d046055061df49efa9f5c9a206eefe39",
     ".gitignore": "778a6f262602686e742888f43a0f964549fd53867cd2e58238874460790e4d18",

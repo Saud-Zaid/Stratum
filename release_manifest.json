@@ -66,7 +66,7 @@
     },
     ".github/workflows/ci.yml": {
       "policy": "replace",
-      "sha256": "c957e6f9657224aa7870880c5b18c8c3d1563c71267edbab6a0f88396755e400"
+      "sha256": "6fa9165bb8fdb43f60295ee098ba2ad407d5b6cf9f1beeeedb36eca22d072d6a"
     },
     ".github/workflows/pr-title.yml": {
       "policy": "replace",
