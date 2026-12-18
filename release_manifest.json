@@ -1201,7 +1201,7 @@
     },
     "GETTING-STARTED.md": {
       "policy": "merge",
-      "sha256": "3ce71c66bc7a461fcb4fe480db8e8844cf80a143508a63279affd5c7c9a40db1"
+      "sha256": "eec21e343c7cb77b6f45b8f814f84f1094d41dc3e5027fd829cab126b23cc52c"
     },
     "LICENSE": {
       "policy": "replace",
