@@ -1229,7 +1229,7 @@
     },
     "README.md": {
       "policy": "merge",
-      "sha256": "2a4a7216970be5a890c4082d8011f50f0ddbab3ff963855dac6a309fbdc9eaa0"
+      "sha256": "bfc022d43e36ab30c27d7270b081d874098c991f33fe3f6cda669c4bc269af51"
     },
     "SECURITY.md": {
       "policy": "replace",

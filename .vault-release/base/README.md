@@ -10,9 +10,9 @@ An Obsidian vault for AI agents: each change is checked before it is saved, and 
 Stratum is a ready-made Obsidian vault for people who let an AI agent work in their notes. You talk to the agent; it runs the commands and reads the error messages, so you never need to. Two things protect your notes:
 
 - **Every change is checked before it is saved.** If the agent leaves out a note's properties (frontmatter), pastes an API key into a note, or adds hidden characters, the save is refused and the agent is told what to fix.
-- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. Changes in the middle of a task are not a version until the task ends.
+- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. If a task goes wrong halfway, the last saved version still holds every note as it was.
 
-The check does not judge what your text says: it catches broken notes, not bad edits, and the saved versions are there for those.
+The check does not judge what your text says: it catches broken notes, not bad edits, and the saved versions are there for those. The agent's rules forbid it to skip the check; that is a rule it follows, not a lock it cannot open.
 
 **Try it without risk.** Install Stratum as a new vault and copy in a few notes, in your own folders if you like: notes there need no properties, so a missing one gives a warning, not a refusal. Your old vault stays exactly as it is. Your notes remain plain Markdown files, so leaving means copying them back.
 
