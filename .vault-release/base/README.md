@@ -7,18 +7,6 @@ An Obsidian vault your AI agent can edit safely: every commit is checked before 
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 [![Obsidian 1.15.1 or later](https://img.shields.io/badge/Obsidian-%E2%89%A5%201.15.1-7c3aed)](GETTING-STARTED.md)
 
-> **Beta.** `1.0.0-beta.11` is usable and tested, but commands, file layout and defaults may still change before `1.0.0`. Every change is listed in [CHANGELOG.md](CHANGELOG.md).
-
-**Contents:** [Why Stratum](#why-stratum) · [What you will see](#what-you-will-see) · [Quickstart](#quickstart) · [What is inside](#what-is-inside) · [Plugins](#plugins) · [Using it with an agent](#using-it-with-an-agent) · [Getting help](#getting-help) · [Contributing and security](#contributing-and-security) · [Maintainer](#maintainer) · [License](#license)
-
-## Why Stratum
-
-An AI agent that edits your notes is fast, and it is also easy to trust too much: it can break links, invent frontmatter, or drop a rule it was given an hour ago. Stratum is for people who keep a second brain in [Obsidian](https://obsidian.md) and want an agent to work in it safely. Every change goes through a commit gate that checks the notes mechanically, so you review what failed instead of re-reading everything the agent touched.
-
-The notes follow PARA (Projects, Areas, Resources, Archive: where a note goes) and Zettelkasten (small linked notes: how ideas grow). On top of that sit a frontmatter schema, a register of known agent mistakes (traps), skills the agent reads before a task, and an update engine that keeps your edits when a new release arrives. The agent talks to you in the language and dialect you choose, Arabic included.
-
-## What you will see
-
 Your agent adds a note with no frontmatter and a link to a note that does not exist. The commit stops:
 
 ```text
@@ -29,7 +17,30 @@ error  FM-required       05-Zettelkasten/meeting-ideas.md:1  created  class zett
 warn   R19-missing-note  05-Zettelkasten/meeting-ideas.md:3  Project Plan  no file with this name in the vault
 ```
 
-Only errors block; warnings are listed for review and let the commit through. The agent reads the lines, fixes the note and commits again, and you read four lines instead of the whole diff.
+Each line names the file, the line and what is missing, so the agent knows what to fix. You read four lines instead of the whole diff.
+
+> **Beta.** `1.0.0-beta.11` is usable and tested, but commands, file layout and defaults may still change before `1.0.0`. Every change is listed in [CHANGELOG.md](CHANGELOG.md).
+
+**Contents:** [Why Stratum](#why-stratum) · [What you will see](#what-you-will-see) · [Quickstart](#quickstart) · [What is inside](#what-is-inside) · [Plugins](#plugins) · [Using it with an agent](#using-it-with-an-agent) · [Getting help](#getting-help) · [Contributing and security](#contributing-and-security) · [Maintainer](#maintainer) · [License](#license)
+
+## Why Stratum
+
+An AI agent that edits your notes is fast, and it is also easy to trust too much: it can break links, invent frontmatter, or drop a rule it was given an hour ago. Stratum is for people who keep a second brain in [Obsidian](https://obsidian.md) and want an agent to work in it safely. Every change goes through a commit gate that checks the notes mechanically, so you review what failed instead of re-reading everything the agent touched.
+
+**The gate stops a commit that:**
+
+- leaves out the frontmatter a note's folder requires, or breaks its YAML;
+- puts an API key, a token or another credential into any note;
+- hides bidirectional control characters, which make text read differently from how it displays;
+- repeats a heading inside one note.
+
+Broken links and overlong sections are listed as warnings and do not block.
+
+The notes follow PARA (Projects, Areas, Resources, Archive: where a note goes) and Zettelkasten (small linked notes: how ideas grow). On top of that sit a frontmatter schema, a register of known agent mistakes (traps), skills the agent reads before a task, and an update engine that keeps your edits when a new release arrives. The agent talks to you in the language and dialect you choose, Arabic included.
+
+## What you will see
+
+Open the vault in Obsidian and you find the seven PARA and Zettelkasten folders, a dashboard of active work, twelve templates and five capture shortcuts into the inbox. Behind them, every commit runs through the gate:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/stratum-flow-dark.svg">
