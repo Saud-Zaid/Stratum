@@ -1,13 +1,18 @@
 # Stratum
 
-An Obsidian vault your AI agent can edit safely: every commit is checked before it lands.
+An Obsidian vault for AI agents: each change is checked before it is saved, and every note can be rolled back.
 
 [![Release](https://img.shields.io/github/v/release/Saud-Zaid/Stratum?include_prereleases&label=release)](https://github.com/Saud-Zaid/Stratum/releases)
 [![CI](https://github.com/Saud-Zaid/Stratum/actions/workflows/ci.yml/badge.svg)](https://github.com/Saud-Zaid/Stratum/actions/workflows/ci.yml)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 [![Obsidian 1.15.1 or later](https://img.shields.io/badge/Obsidian-%E2%89%A5%201.15.1-7c3aed)](GETTING-STARTED.md)
 
-Your agent adds a note with no frontmatter and a link to a note that does not exist. The commit stops:
+Stratum is a ready-made Obsidian vault for people who let an AI agent work in their notes. Two things protect your notes:
+
+- **Every change is checked before it is saved.** A note with missing properties (frontmatter), broken YAML, an API key pasted into it, or hidden characters is refused, and the agent is told exactly what to fix.
+- **Every saved version is kept.** The agent saves its work as a new version at the end of each task. The check does not judge what your text says, so if the agent spoils a note, ask it to bring back the earlier version.
+
+When a check fails, the agent sees lines like these, then fixes the note and saves again:
 
 ```text
 GATE BLOCKED blocking=3
@@ -17,9 +22,7 @@ error  FM-required       05-Zettelkasten/meeting-ideas.md:1  created  class zett
 warn   R19-missing-note  05-Zettelkasten/meeting-ideas.md:3  Project Plan  no file with this name in the vault
 ```
 
-Each line names the file, the line and what is missing, so the agent knows what to fix. You read four lines instead of the whole diff.
-
-> **Beta.** `1.0.0-beta.11` is usable and tested, but commands, file layout and defaults may still change before `1.0.0`. Every change is listed in [CHANGELOG.md](CHANGELOG.md).
+> **Beta.** `1.0.0-beta.11` is usable and tested, but commands, file layout and defaults may still change before `1.0.0`. Every change is listed in [CHANGELOG.md](CHANGELOG.md). An update never overwrites a note you edited without keeping a copy.
 
 **Contents:** [Why Stratum](#why-stratum) · [What you will see](#what-you-will-see) · [Quickstart](#quickstart) · [What is inside](#what-is-inside) · [Plugins](#plugins) · [Using it with an agent](#using-it-with-an-agent) · [Getting help](#getting-help) · [Contributing and security](#contributing-and-security) · [Maintainer](#maintainer) · [License](#license)
 
@@ -49,7 +52,9 @@ Open the vault in Obsidian and you find the seven PARA and Zettelkasten folders,
 
 ## Quickstart
 
-**Requirements:** Obsidian **>= 1.15.1**, Git, and [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.13 for you). The first setup needs the network; later runs work offline.
+**The easy way:** give your agent this address and ask it to install Stratum by following this Quickstart: `https://github.com/Saud-Zaid/Stratum`. It runs the commands below for you; you then open the folder in Obsidian.
+
+**Requirements:** Obsidian **>= 1.15.1**, Git, and [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.13 for you). If Git or uv is missing, ask your agent to install it first. The first setup needs the network; later runs work offline.
 
 ```sh
 git clone https://github.com/Saud-Zaid/Stratum.git stratum
@@ -59,7 +64,7 @@ cd stratum
 
 On Windows, run `setup.ps1` in PowerShell (or `setup.cmd`) instead. You will see `setup: done.` at the end. Setup installs the pinned runtime into `.venv`, turns on the commit gate and installs the [plugins](#plugins); a plugin it cannot fetch is listed with its retry command, and setup still finishes.
 
-1. Open Obsidian, choose **Open folder as vault**, and pick the `stratum` folder. Stratum is its own vault: do not copy it into one you already use. To bring your notes in, copy them into `00-Inbox/`.
+1. Open Obsidian, choose **Open folder as vault**, and pick the `stratum` folder. Stratum is its own vault: do not copy it into one you already use.
 2. Start your agent in the folder. In its first session it asks the questions in `AI-Agent/owner.md` (your name, reply language, whether it may push, where your backup goes) before any other work. See «Your first session with an agent» in [GETTING-STARTED.md](GETTING-STARTED.md).
 3. Check where you stand at any time:
 
@@ -69,6 +74,8 @@ On Windows, run `setup.ps1` in PowerShell (or `setup.cmd`) instead. You will see
 ```
 
 On Windows the same commands are `.venv\Scripts\stratum-state` and `.venv\Scripts\stratum-audit --ratchet`. To install from a release's `full.zip` instead of a clone, follow «Installing from the release zip» in [GETTING-STARTED.md](GETTING-STARTED.md).
+
+**Your existing notes.** Your old vault stays as it is. Copy the notes you want into `00-Inbox/`: notes there need no properties, so they are accepted as they are, and links between them keep working while the file names stay the same. Your agent can then help you sort them into the other folders. Plugins and settings from your old vault are not copied.
 
 ## What is inside
 
@@ -90,23 +97,7 @@ On Windows the same commands are `.venv\Scripts\stratum-state` and `.venv\Script
 
 Thirteen plugins are enabled: twelve from Obsidian's community list and `stratum-iso-dates`, written for Stratum. Plugin code is not stored in this repository: `AI-Agent/scripts/install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. `mcp-tools-istefox` ships **disabled**: turn it on only when you want an MCP client to reach the vault (see [Agent Capabilities](03-Resources/Agent-Capabilities.md)).
 
-<details>
-<summary>The thirteen plugins</summary>
-
-| Plugin | What it does |
-|---|---|
-| `obsidian-git` | backup and sync (no automatic pull or commit unless you schedule it) |
-| `templater-obsidian`, `quickadd` | templates and five capture shortcuts into the inbox |
-| `dataview`, `obsidian-tasks-plugin` | queries over frontmatter and tasks |
-| `tag-wrangler`, `colored-tags-wrangler` | tag renaming and colouring |
-| `obsidian-linter` | formatting, YAML lists in block style |
-| `obsidian-excalidraw-plugin` | drawings |
-| `omnisearch` | full-text search |
-| `advanced-rename-and-delete-handler` | links and attachments stay consistent on rename |
-| `automatic-table-of-contents` | generated tables of contents |
-| `stratum-iso-dates` | dates with ASCII digits whatever the interface language |
-
-</details>
+Each plugin and what it does is listed in the [user guide](03-Resources/Second-Brain-User-Guide.md#installed-plugins).
 
 ## Using it with an agent
 
