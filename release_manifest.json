@@ -1181,7 +1181,7 @@
     },
     "CITATION.cff": {
       "policy": "replace",
-      "sha256": "9573d1dd7512cd02408763bdb055cb716b896e5e2df130a130db9eaafc5dd25f"
+      "sha256": "45aeafe0298ce57af7aab35dd31e230f1479ba1208e60ce8ab33581ffbc95ec2"
     },
     "CLAUDE.md": {
       "policy": "merge",
@@ -1229,7 +1229,7 @@
     },
     "README.md": {
       "policy": "merge",
-      "sha256": "dbc5b9520b8593be8e3f77a344ca6b0588ee0619a79e45ec8af62eda0f60f6e5"
+      "sha256": "2a4a7216970be5a890c4082d8011f50f0ddbab3ff963855dac6a309fbdc9eaa0"
     },
     "SECURITY.md": {
       "policy": "replace",
