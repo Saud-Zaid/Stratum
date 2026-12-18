@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -146,7 +147,13 @@ env = {k: x for k, x in os.environ.items() if not k.startswith("STRATUM_")}
 env.update(STRATUM_HOME_REPO=str(v), STRATUM_REPO_GUARD="block", PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
 run = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "env": env, "cwd": v}
 # Windows: a direct call finds git.exe and skips the shim; agents run git through Git Bash, which finds the shim
-via = ["bash", "-c", 'git "$@"', "git"] if os.name == "nt" else ["git"]
+# (Git Bash ships beside git.exe; a bare "bash" on Windows may be WSL's)
+via = ["git"]
+if os.name == "nt":
+    _git = shutil.which("git") or ""
+    _bash = next((p for p in (Path(_git).parents[1] / "bin/bash.exe", Path(_git).parents[1] / "usr/bin/bash.exe")
+                  if _git and p.is_file()), None)
+    via = [str(_bash), "-c", 'git "$@"', "git"] if _bash else ["git"]
 r = subprocess.run([*via, "-C", str(st), "status"], **run, check=False)
 ok("S1 the git shim stops a call into another level in block mode", r.returncode == 2 and "other-repo" in r.stderr, r)
 r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **run, check=False)
