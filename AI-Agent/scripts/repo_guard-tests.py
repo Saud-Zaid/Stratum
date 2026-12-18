@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -145,7 +146,16 @@ real = subprocess.run(top, capture_output=True, text=True, encoding="utf-8", err
 env = {k: x for k, x in os.environ.items() if not k.startswith("STRATUM_")}
 env.update(STRATUM_HOME_REPO=str(v), STRATUM_REPO_GUARD="block", PATH=f"{shim.parent}{os.pathsep}{os.environ['PATH']}")
 run = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "env": env, "cwd": v}
-r = subprocess.run(["git", "-C", str(st), "status"], **run, check=False)
+# Windows: a direct call finds git.exe and skips the shim; agents run git through Git Bash, which finds the shim
+# (Git Bash ships beside git.exe; a bare "bash" on Windows may be WSL's)
+via = ["git"]
+if os.name == "nt":
+    _git = shutil.which("git") or ""
+    _bash = next((p for p in (Path(_git).parents[1] / "bin/bash.exe", Path(_git).parents[1] / "usr/bin/bash.exe")
+                  if _git and p.is_file()), None)
+    # set PATH inside bash, as omp-guarded does: the Git Bash launcher puts its own git first on the inherited PATH
+    via = [str(_bash), "-c", 'PATH="$(cygpath -u "$0"):$PATH" exec git "$@"', str(shim.parent)] if _bash else ["git"]
+r = subprocess.run([*via, "-C", str(st), "status"], **run, check=False)
 ok("S1 the git shim stops a call into another level in block mode", r.returncode == 2 and "other-repo" in r.stderr, r)
 r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **run, check=False)
 ok("S2 the git shim runs the real git for the home repository", r.returncode == 0 and r.stdout == real, r)

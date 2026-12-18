@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+- Windows: removing a pack no longer counts a note saved with CRLF line endings as edited when only its frontmatter changed, so the note-migration hint shows.
+- Windows: the git shim of `AI-Agent/agent-shims/` runs the repository guard with the vault's own Python (`.venv`) before `python3` or `python`, so a missing `python3` no longer skips the guard without a word.
+- The test suite passes on Windows: file modes are checked only where they exist, temporary paths are compared by their real path, and the shim is tested through bash, as agents run it.
+
 ## [1.0.0-beta.10] - 2026-12-18
 
 ### Added

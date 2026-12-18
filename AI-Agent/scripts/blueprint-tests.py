@@ -470,6 +470,13 @@ def t_c20_migration_hint() -> None:
         "KEPT-EDITED 02-Areas/Research/Research.md" in out and "note migration" in out,
         out,
     )
+    v = vault("c20crlf")  # Windows: the same frontmatter-only change, saved with CRLF line endings
+    run(B.install, v, str(pack("research")))
+    f = v / "02-Areas/Research/Research.md"
+    t = f.read_text(encoding="utf-8").replace("type: area\n", "type: area\nreviewed: false\n")
+    f.write_bytes(t.replace("\n", "\r\n").encode("utf-8"))
+    rc, out = run(B.remove, v, "research")
+    ok("C20b-crlf-frontmatter-only-change-named", "note migration" in out, out)
 
 
 def t_lint() -> None:
