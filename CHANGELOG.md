@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.11] - 2026-12-18
+
 ### Fixed
 - Windows: removing a pack no longer counts a note saved with CRLF line endings as edited when only its frontmatter changed, so the note-migration hint shows.
 - Windows: the git shim of `AI-Agent/agent-shims/` runs the repository guard with the vault's own Python (`.venv`) before `python3` or `python`, so a missing `python3` no longer skips the guard without a word.
@@ -193,7 +195,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...HEAD
+[1.0.0-beta.11]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...v1.0.0-beta.11
 [1.0.0-beta.10]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...v1.0.0-beta.10
 [1.0.0-beta.9]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [1.0.0-beta.8]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...v1.0.0-beta.8

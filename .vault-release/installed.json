@@ -9,7 +9,7 @@
     ".githooks/pre-commit": "ef17a0f6ebe948f7ae8a6aaf02037486c0944e05e9b62b83e2bbc6b86f77972f",
     ".githooks/pre-push": "b3f48ee7f9c46ef2e608d6857a66abc51cafa5db3a8cab00867cecfc763cc439",
     ".githooks/stratum-hooklib.sh": "813c37ab9fcedbb87ac1db3e8cbc39cfdaaa0ebb1c93c59c55f021ca11265bec",
-    ".github/ISSUE_TEMPLATE/bug.yml": "230d96f8cc851f9051928b8b76763274afb199072734bfe9f7a7231d78aa5df7",
+    ".github/ISSUE_TEMPLATE/bug.yml": "1f6d2f2006c3bcb17927e5b15817e72a39930a546ac9ee8825faf9550160b11f",
     ".github/ISSUE_TEMPLATE/idea.yml": "2356c07914324dea5c8937a56b590f53d5090c13eaced9d04f36d82690350461",
     ".github/pull_request_template.md": "1eec44189b9f6826c9445fddb608d6dd49b6f096bfa1676624061737c259795e",
     ".github/release.yml": "63bbde1d32048fdc0cf3f311f84210b5254930f6b8700f299a4e6891d377b4ce",
@@ -289,8 +289,8 @@
     "AI-Agent/vault-python": "64dbc1f4a8671ea145f57bb568077ab07f3030465c63b7e7881618a02153e833",
     "AI-Agent/vault-python.ps1": "64ad21ab62203fb14f24e38fb6e2f4dc3fd346c2f2672bd0763725d066ce5368",
     "Active-Work.base": "2445ecb675bb416d419066b6aa38e08bb43fba7a2d638a1166b48a662fd5dc12",
-    "CHANGELOG.md": "e9d87f6a98a08ba0f2bdcb9e4a0eb248966b802d5835fff084fac3f3167b78cc",
-    "CITATION.cff": "06759fcf2d1104cc25572af71e7fd53707b21c6813591375f7b598d52f131d93",
+    "CHANGELOG.md": "0a0f896fc34b91743141d2f746383a32f4768cddfccc2a2cf36d5b44a8053eb6",
+    "CITATION.cff": "92ec8eb13a428458bcb7b7bc5001cd8d2d48fb58039fe9e1e9f1601e7caf5817",
     "CLAUDE.md": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
     "CODE_OF_CONDUCT.md": "56ab68c29daeb49f8d3b4716bec9aba34d09a49a7868a76125c2b1e6d41205a8",
     "CONTRIBUTING.md": "fcb9004645e1fce89d3aa5a924a6ee83c1196ced27b1efc38cee88397cb3fdfb",
@@ -302,7 +302,7 @@
     "LICENSES/ISC.txt": "480217557bab2d0478b1ec418e01f74b1763d393ee9cf673dce74d80ac28b4d8",
     "LICENSES/MIT.txt": "24f09d6d1dc1534b8efcaca939ddec1969cac255471aae25d299ab8e81ada29f",
     "LICENSES/PolyForm-Noncommercial-1.0.0.md": "c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5",
-    "README.md": "09ad7da5060ce6f9b4667a28b3c1ec014cc06c932bd3acfefdc2414f8875dd9d",
+    "README.md": "5202e8e533b46b69249c6aaf3c7d4f810c350fdaedcd0ce88070c3a371dc4114",
     "SECURITY.md": "7307be98b513497181ebdda775feacdca3ad41b5f3456c4ce5fba0a2ffffac52",
     "THIRD-PARTY-NOTICES.md": "25dab5e7ec38ae144067c46af106c84e788574d5af6a76732403a6150e55bff6",
     "Templates/Area.md": "16e5320647216e3fe11419a8f8c3b4cbaa3685f7971f771f8cfa07a30e0011ac",
@@ -317,13 +317,13 @@
     "Templates/Resource.md": "4b31976117fe13a454ebdb84e4a6eee657e00566afd6e51e156764c63e0a9a30",
     "Templates/Task-Spec.md": "aeace59113e0bcde25d19d2b2384a8814d2004dd79c099791f7074dbc07891fa",
     "Templates/Weekly-Tracker.md": "e008328ad70c9167b748b504297ea240fdbe6d9404ea9c1cbe891195c4f8188f",
-    "VERSION": "16f4aab2769d45f1d109e33b6fb7542fb246125f173e7e626bc2c5ecdb1e2aa8",
+    "VERSION": "67b0764b7460687cad1b1c2b020d69acd7205d2744b4fd4541dbe8b82b82666a",
     "docs/images/social-preview.png": "c09b02cd5671469428f1a777c4a98e9a5f564071cecf5ec2267b94ca53c7917e",
     "docs/images/social-preview.svg": "9fb4d7b51337240ed0931c1ab07043ca42148cf18c64d2333872b096cbc4efe2",
     "docs/images/stratum-flow-dark.svg": "e9ffe382f55259f9c2bf0866c6404cb976ca62a15c6f61734819cad470e14201",
     "docs/images/stratum-flow-light.svg": "8f2cb12d0d4d564c3ef97d8b416efc93e010deed68c31ca2d210dbf91dcc254b",
     "docs/jev.md": "18755ba6b81c79b0fe7d48e1594fa2f26ca989d3cab05c97531c0c22766c1e90",
-    "pyproject.toml": "78c015040a00379715784ef9064734304a06995413f3042dc455a87157d535e8",
+    "pyproject.toml": "3f02be60e143cf7514db3582cd4d0d67f53290c36e39a60cbc3161e32a6ddf16",
     "setup.cmd": "0d5e9f834731a420c8a16057377bfce07ad5ea065b75f593c0d2dbedcb842873",
     "setup.ps1": "6f1056209eef452de2e8cae17d39406b9a634df3868843c8ec55667bb6efccad",
     "setup.sh": "a9d7ae50b14e5f062ed322290ad0846398d6ed98dd179ef7ad20ba7bb5c19887",
@@ -331,7 +331,7 @@
     "src/stratum_cli/__main__.py": "b37db5975bb7d672b1172a08446c1a3ba761b137f78b016a7a1e35c069864aef",
     "src/stratum_cli/envelope.py": "d81e76bd74a62ca96decfa29d5d8302a1cf428c9962731dca8f398fe76ee746c",
     "src/stratum_cli/main.py": "a6edb61833d6b16021585f1e9178dc22af8f0dfd85afc54c91864ab4db179508",
-    "uv.lock": "71050c0f7903b4b569ade692f2f78f90cbb5858230a84a7e7c3532726dfb85a2"
+    "uv.lock": "3a91adfd377a8b60d47c5dd11a423694640d59a7487ec917a95b91674132b00a"
   },
   "policies": {
     ".agents/recipes/probe-parallel.yaml": "replace",
@@ -667,5 +667,5 @@
     "src/stratum_cli/main.py": "replace",
     "uv.lock": "replace"
   },
-  "version": "1.0.0-beta.10"
+  "version": "1.0.0-beta.11"
 }
