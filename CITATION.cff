@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "Stratum"
 abstract: "An Obsidian vault for AI agents: PARA and Zettelkasten notes, checked by a commit gate instead of trust."
-version: 1.0.0-beta.10
-date-released: 2026-12-17
+version: 1.0.0-beta.11
+date-released: 2026-12-18
 type: software
 repository-code: "https://github.com/Saud-Zaid/Stratum"
 url: "https://github.com/Saud-Zaid/Stratum"

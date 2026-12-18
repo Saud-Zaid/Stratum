@@ -50,7 +50,7 @@
     },
     ".github/ISSUE_TEMPLATE/bug.yml": {
       "policy": "replace",
-      "sha256": "230d96f8cc851f9051928b8b76763274afb199072734bfe9f7a7231d78aa5df7"
+      "sha256": "1f6d2f2006c3bcb17927e5b15817e72a39930a546ac9ee8825faf9550160b11f"
     },
     ".github/ISSUE_TEMPLATE/idea.yml": {
       "policy": "replace",
@@ -1177,11 +1177,11 @@
     },
     "CHANGELOG.md": {
       "policy": "replace",
-      "sha256": "e9d87f6a98a08ba0f2bdcb9e4a0eb248966b802d5835fff084fac3f3167b78cc"
+      "sha256": "0a0f896fc34b91743141d2f746383a32f4768cddfccc2a2cf36d5b44a8053eb6"
     },
     "CITATION.cff": {
       "policy": "replace",
-      "sha256": "06759fcf2d1104cc25572af71e7fd53707b21c6813591375f7b598d52f131d93"
+      "sha256": "92ec8eb13a428458bcb7b7bc5001cd8d2d48fb58039fe9e1e9f1601e7caf5817"
     },
     "CLAUDE.md": {
       "policy": "merge",
@@ -1229,7 +1229,7 @@
     },
     "README.md": {
       "policy": "merge",
-      "sha256": "09ad7da5060ce6f9b4667a28b3c1ec014cc06c932bd3acfefdc2414f8875dd9d"
+      "sha256": "5202e8e533b46b69249c6aaf3c7d4f810c350fdaedcd0ce88070c3a371dc4114"
     },
     "SECURITY.md": {
       "policy": "replace",
@@ -1289,7 +1289,7 @@
     },
     "VERSION": {
       "policy": "replace",
-      "sha256": "16f4aab2769d45f1d109e33b6fb7542fb246125f173e7e626bc2c5ecdb1e2aa8"
+      "sha256": "67b0764b7460687cad1b1c2b020d69acd7205d2744b4fd4541dbe8b82b82666a"
     },
     "docs/images/social-preview.png": {
       "policy": "replace",
@@ -1313,7 +1313,7 @@
     },
     "pyproject.toml": {
       "policy": "replace",
-      "sha256": "78c015040a00379715784ef9064734304a06995413f3042dc455a87157d535e8"
+      "sha256": "3f02be60e143cf7514db3582cd4d0d67f53290c36e39a60cbc3161e32a6ddf16"
     },
     "setup.cmd": {
       "policy": "replace",
@@ -1346,10 +1346,10 @@
     },
     "uv.lock": {
       "policy": "replace",
-      "sha256": "71050c0f7903b4b569ade692f2f78f90cbb5858230a84a7e7c3532726dfb85a2"
+      "sha256": "3a91adfd377a8b60d47c5dd11a423694640d59a7487ec917a95b91674132b00a"
     }
   },
   "format_version": 2,
   "migrations": [],
-  "version": "1.0.0-beta.10"
+  "version": "1.0.0-beta.11"
 }
