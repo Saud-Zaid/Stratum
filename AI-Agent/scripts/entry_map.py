@@ -17,6 +17,7 @@ Fallback path (D5): run directly on the vault root when state.py fails.
 from __future__ import annotations
 
 import fnmatch
+import os
 import sys
 import time
 from pathlib import Path
@@ -61,8 +62,19 @@ def is_ignored(path: Path, root: Path, patterns: list[str]) -> bool:
     return False
 
 
+def _files(d: Path) -> list[Path]:
+    """Every file under d; a folder holding .stratum-project is a project repository (S16): not entered."""
+    out = []
+    for p, ds, fs in os.walk(d):
+        if ".stratum-project" in fs and Path(p) != d:
+            ds[:] = []
+            continue
+        out += [Path(p) / f for f in fs]
+    return out
+
+
 def dir_file_count(d: Path) -> int:
-    return sum(1 for x in d.rglob("*") if x.is_file())
+    return len(_files(d))
 
 
 def walk(d: Path, root: Path, patterns: list[str], depth: int, out: list[str]) -> None:
@@ -82,6 +94,9 @@ def walk(d: Path, root: Path, patterns: list[str], depth: int, out: list[str]) -
     for f in files:
         out.append(f"{indent}{f.name}")
     for sd in subdirs:
+        if (sd / ".stratum-project").is_file():   # S16: a project repository is listed, never entered or counted
+            out.append(f"{indent}{sd.name}/ (project repository)")
+            continue
         n = dir_file_count(sd)
         if depth + 1 >= MAX_DEPTH and n > COLLAPSE:
             out.append(f"{indent}{sd.name}/ ({n} files)")
@@ -94,15 +109,15 @@ def main() -> None:
     # D6: caps are architectural decisions (depth 3, 200 lines, 8 KB) -- no CLI
     # override; deepening them requires owner approval recorded in AD11 C1-04.
     import argparse   # stdlib only: this tool is the fallback when state.py or _vaultlib fail, so it imports nothing from the vault
-    ap = argparse.ArgumentParser(prog="entry_map", description=__doc__.strip().splitlines()[0],
-                                 epilog=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="entry_map", description=__doc__.strip(),
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root", nargs="?", default=".", help="directory to map (default: current)")
     ap.add_argument("max_depth", nargs="?", help="accepted for compatibility and ignored: the caps are fixed by D6")
     root = Path(ap.parse_args().root).resolve()
     patterns = gitignore_patterns(root)
     out: list[str] = []
     walk(root, root, patterns, 0, out)
-    total = sum(1 for x in root.rglob("*") if x.is_file() and not is_ignored(x, root, patterns))
+    total = sum(1 for x in _files(root) if not is_ignored(x, root, patterns))
     out.insert(0, f"# Entry Map -- {total} files -- read-only -- {time.strftime('%Y-%m-%d %H:%M')}")
     if len(out) > MAX_LINES - 1:
         out = out[:MAX_LINES - 2] + [f"... truncated at {MAX_LINES} lines (D6 cap)"]

@@ -1,0 +1,20 @@
+#!/bin/sh
+# git shim (S16c C2) for an agent session without a PreToolUse hook (omp, Goose): omp-guarded and goose-guarded put
+# this folder first on PATH, so every git call of the session passes AI-Agent/scripts/repo_guard.py first. Findings go
+# to stderr; a deny (exit 2: STRATUM_REPO_GUARD=block or `- repo_guard: block` in owner.md) stops the call, otherwise
+# the real git runs with the same arguments.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+real=""
+old_ifs=$IFS
+IFS=:
+for d in $PATH; do
+  [ "$d" = "$here" ] && continue
+  if [ -x "$d/git" ] && [ ! "$d/git" -ef "$here/git" ]; then real="$d/git"; break; fi
+done
+IFS=$old_ifs
+[ -n "$real" ] || { echo "git shim: no git on PATH besides $here" >&2; exit 127; }
+if [ -z "$STRATUM_GUARD_ACTIVE" ] && [ -f "$here/../scripts/repo_guard.py" ]; then
+  STRATUM_GUARD_ACTIVE=1 "${STRATUM_PYTHON:-python3}" "$here/../scripts/repo_guard.py" argv --cwd "$PWD" -- "$@" >&2
+  [ $? -eq 2 ] && exit 2
+fi
+exec "$real" "$@"

@@ -385,6 +385,23 @@ ok("T85-store-alert-a-fail-line-is-not-a-backup", len(_w) == 1 and "no ok backup
 _sv2 = Path(tempfile.mkdtemp(prefix="state-store-"))
 (_sv2 / "stratum-data").mkdir()
 ok("T86-store-alert-warns-without-last-runs", len(S.store_backup_alert(_sv2, _day)) == 1)
+# T87-T89 (S18 O1): stratum-state prints one WARN row when push without asking is yes and the vault has no git remote
+_bv = Path(tempfile.mkdtemp(prefix="state-remote-"))
+(_bv / "AI-Agent").mkdir()
+(_bv / "AI-Agent/owner.md").write_text("# Owner\n\n- push without asking (yes or no): yes\n", encoding="utf-8")
+try:
+    _sp.run(["git", "-C", str(_bv), "init", "-q"], capture_output=True, check=True)
+    _w = S.backup_remote_alert(_bv)
+    ok("T87-remote-alert-warns-once-without-a-remote", len(_w) == 1 and _w[0].startswith("WARN\tbackup-remote\t")
+       and "git remote add origin" in _w[0], _w)
+    (_bv / "AI-Agent/owner.md").write_text("# Owner\n\n- push without asking (yes or no): no\n", encoding="utf-8")
+    ok("T88-remote-alert-silent-when-push-is-no", S.backup_remote_alert(_bv) == [])
+    (_bv / "AI-Agent/owner.md").write_text("# Owner\n\n- push without asking (yes or no): yes\n", encoding="utf-8")
+    _sp.run(["git", "-C", str(_bv), "remote", "add", "origin", "https://example.invalid/v.git"], check=True)
+    ok("T89-remote-alert-silent-with-a-remote", S.backup_remote_alert(_bv) == [])
+finally:
+    shutil.rmtree(_bv, ignore_errors=True)
+
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"STATE-TESTS {P}/{len(R)}")

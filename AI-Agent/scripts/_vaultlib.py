@@ -21,8 +21,40 @@ import yaml
 from markdown_it import MarkdownIt
 from mdit_py_plugins.front_matter import front_matter_plugin
 
-VAULT = Path(os.environ.get("VAULT") or Path(__file__).resolve().parents[2])   # the checkout this script lives in, unless VAULT says otherwise
+
+def _vault_root() -> Path:
+    """The vault this script works on (S16c B2). VAULT is honoured as before, but when this script lives in a Stratum
+    checkout and VAULT names an outer or inner level of it (a VAULT inherited from another level of nested vaults),
+    the script warns, or stops with `- vault_override_guard: block` in its own AI-Agent/owner.md, naming both roots.
+    STRATUM_ALLOW_VAULT_OVERRIDE=1 says the override is meant; `vault_override_guard: off` turns the check off."""
+    own = Path(__file__).resolve().parents[2]
+    env = os.environ.get("VAULT")
+    if not env:
+        return own
+    asked = Path(env).resolve()
+    nested = own in asked.parents or asked in own.parents
+    if not nested or os.environ.get("STRATUM_ALLOW_VAULT_OVERRIDE") == "1":
+        return Path(env)
+    owner = own / "AI-Agent/owner.md"
+    text = owner.read_text(encoding="utf-8", errors="replace") if owner.is_file() else ""
+    m = re.search(r"^- vault_override_guard\b[^:\n]*:\s*(\S+)", text, re.M)
+    mode = m.group(1).strip("`").lower() if m else "warn"
+    if mode == "off":
+        return Path(env)
+    msg = (
+        f"VAULT={asked} is another level of nested vaults than this script's own checkout {own}. Unset VAULT to "
+        "work on this checkout, or set STRATUM_ALLOW_VAULT_OVERRIDE=1 to mean it. Switch: AI-Agent/owner.md "
+        "vault_override_guard (warn|block|off)."
+    )
+    if mode == "block":
+        sys.exit(f"stopped (S16c): {msg}")
+    print(f"warning (S16c): {msg}", file=sys.stderr)
+    return Path(env)
+
+
+VAULT = _vault_root()   # the checkout this script lives in, unless VAULT says otherwise (S16c B2: not a nested level)
 SKIP_DIRS = {".git", ".obsidian", ".trash", "node_modules", ".venv", ".vault-release"}
+PROJECT_MARKER = ".stratum-project"   # S16 D1: a folder holding it is a project repository; vault walkers prune it
 
 # ADR-006 import policy, one copy for audit.py and impact.py (AD13 E7: the two copies had drifted, `mediator` was allowed by one only)
 ALLOWED_THIRD_PARTY = {"_vaultlib", "markdown_it", "mdit_py_plugins", "yaml", "tiktoken", "mcp", "jsonschema"}    # ADR-006 as amended by ADR-009 (tiktoken), ADR-020 (mcp<2) and the owner's approval of jsonschema (2026-11-23, intent-system contracts)
@@ -128,10 +160,54 @@ def is_readme(path) -> bool:
     return Path(path).name.lower() == "readme.md"
 
 
+def is_project_dir(path: str | Path) -> bool:
+    """True when `path` is a folder holding the project marker (S16 D1): its own git repository inside the vault."""
+    return (Path(path) / PROJECT_MARKER).is_file()
+
+
+def project_of(root: str | Path, rel: str) -> str | None:
+    """The marked folder (root-relative) that is rel or holds it, or None (S16c N3: a move or a store unit stops)."""
+    root = Path(root)
+    cur = root
+    for part in Path(rel).parts:
+        cur = cur / part
+        if is_project_dir(cur):
+            return cur.relative_to(root).as_posix()
+    return None
+
+
+def _in_project(base: Path, root: Path) -> bool:
+    """True when `base` or one of its folders below `root` is a marked project."""
+    for d in (base, *base.parents):
+        if d == root or root not in d.parents:
+            return False
+        if is_project_dir(d):
+            return True
+    return False
+
+
+def walk_vault(root: str | Path | None = None, prefix: str = "") -> Iterator[tuple[str, list, list]]:
+    """os.walk of <root>/<prefix> (root: VAULT) without SKIP_DIRS and without marked project folders (S16 P1). Yields
+    (dirpath, dirnames, filenames) as os.walk does, so a caller may prune dirnames further. A project folder is listed
+    once (its marker shows in its own file list) and is never yielded or entered; a prefix inside a project yields
+    nothing. Folder names are compared to SKIP_DIRS in NFC (a macOS listing can be NFD); the names yielded stay as on
+    disk, so the paths open on every system. Every vault-wide walk goes through here (walk_guard-tests)."""
+    root = Path(VAULT if root is None else root)
+    base = root / prefix
+    if prefix and _in_project(base, root):
+        return
+    for dirpath, dirnames, filenames in os.walk(base):
+        if PROJECT_MARKER in filenames and dirpath != str(root):
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if unicodedata.normalize("NFC", d) not in SKIP_DIRS]
+        yield dirpath, dirnames, filenames
+
+
 def iter_md(prefix: str = "", include_readme: bool = False) -> Iterator[Path]:
-    """Yield markdown files under /vault/<prefix>, skipping system folders and (by default) README.md files."""
-    for dirpath, dirnames, filenames in os.walk(VAULT / prefix):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    """Yield markdown files under /vault/<prefix>, skipping system folders, marked project folders (S16) and
+    (by default) README.md files."""
+    for dirpath, dirnames, filenames in walk_vault(VAULT, prefix):
         for f in filenames:
             if f.endswith(".md") and (include_readme or not is_readme(f)) and (Path(dirpath) / f).is_file():   # a dangling symlink is not a note
                 yield Path(dirpath) / f
@@ -229,10 +305,10 @@ def invalid_utf8(path) -> bool:
 
 
 def broken_md_symlinks(prefix: str = "") -> list[str]:
-    """Relative paths of `*.md` symlinks whose target does not exist (iter_md skips them; the audit reports them)."""
+    """Relative paths of `*.md` symlinks whose target does not exist (iter_md skips them; the audit reports them).
+    Marked project folders are skipped."""
     out = []
-    for dirpath, dirnames, filenames in os.walk(VAULT / prefix):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    for dirpath, dirnames, filenames in walk_vault(VAULT, prefix):
         for f in filenames:
             p = Path(dirpath) / f
             if f.endswith(".md") and p.is_symlink() and not p.exists():
@@ -1316,11 +1392,12 @@ def force_utf8_stdio() -> None:
 
 def standard_parser(doc: str | None, prog: str | None = None):
     """The one parser every tool starts from: -h/--help exits 0 with the module docstring and no side effect,
-    an unknown flag exits 2 with the message on stderr (argparse's own behavior, kept on purpose)."""
+    an unknown flag exits 2 with the message on stderr (argparse's own behavior, kept on purpose). The docstring is
+    the description, printed once between the usage line and the options."""
     import argparse
     text = (doc or "").strip()
-    return argparse.ArgumentParser(prog=prog, description=text.splitlines()[0] if text else None,
-                                   epilog=text or None, formatter_class=argparse.RawDescriptionHelpFormatter)
+    return argparse.ArgumentParser(prog=prog, description=text or None,
+                                   formatter_class=argparse.RawDescriptionHelpFormatter)
 
 
 def _deprecated_action():

@@ -25,8 +25,16 @@ MEASURED_RE = re.compile(r"scripts=(\d+) · ✅=(\d+) ⚠️=(\d+) ❌=(\d+)")
 
 def ast_measured() -> tuple[int, int, int, int]:
     """(scripts, ok, warn, bad) counted live from AI-Agent/scripts/*.py (tests excluded): ok = parses, bad = syntax
-    error, warn = 0. The release has no tool matrix, so the live script tree is the only source (U-37)."""
-    files = sorted(p for p in (VAULT / "AI-Agent" / "scripts").glob("*.py") if not p.name.endswith("-tests.py"))
+    error, warn = 0. The release has no tool matrix, so the live script tree is the only source (U-37). An installed
+    release counts only the scripts its manifest lists, so a member's own script is not a drift (S17 D11)."""
+    from release_files import listed_paths
+
+    listed = listed_paths(VAULT) if load_profile(VAULT)["mode"] == "release" else None
+    files = sorted(
+        p
+        for p in (VAULT / "AI-Agent" / "scripts").glob("*.py")
+        if not p.name.endswith("-tests.py") and (listed is None or f"AI-Agent/scripts/{p.name}" in listed)
+    )
     bad = 0
     for p in files:
         try:

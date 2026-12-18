@@ -4,6 +4,45 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.10] - 2026-12-18
+
+### Added
+- `AI-Agent/scripts/archive_candidates.py`: lists the project folders whose status says they are finished (done, stopped or superseded), with the lessons files that name each one. It only reads; nothing moves.
+- `AI-Agent/scripts/vault_move.py`: moves a file or folder and rewrites every link and path that pointed into it. Run it with `--dry-run` first; a real move asks for `--lessons-ack` (the note that holds the lessons, or `none: <reason>`), and `--commit` makes two commits you can undo with `git revert`.
+- `AI-Agent/scripts/large_attachments.py`: a warn-only check in the commit hook. A commit that adds an attachment over 5 MB prints one line per file and is never blocked. Turn it off with `large_attachments: off` in `AI-Agent/owner.md`.
+- `AI-Agent/scripts/readme_check.py`: checks the README (one-line description, sections in order, links, image alt text, code blocks, size, badges). Warn-only in the commit hook; release builds and CI refuse a README that fails it.
+- `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), bug and idea issue forms, and `docs/jev.md`, which now holds the Jev decision gate's setup, cost and calibration.
+- Blueprints: `AI-Agent/scripts/blueprint.py` installs, updates and removes packs of templates, a start note, a view and frontmatter keys. The release ships the tool and no packs: a pack comes to you as one file, `<name>-<version>.stratum-pack.zip`. Install it with `blueprint.py install <file>`; update it with `blueprint.py update <newer file>`. An install never writes over a file you have, writes nothing when it is refused, and a removal keeps the files you edited or link to and the keys your notes use. See `GETTING-STARTED.md`, section 9.
+- `blueprint.py install` checks a pack file before it writes anything: it refuses a file whose sha256 does not match the `.sha256` beside it or `--sha256 <hex>`, an entry outside the pack (an absolute path, `..`, a link), an entry the pack does not list, and a file over the size limits.
+- `blueprint.py pack <folder> --out <dir>` makes a pack file from your own pack folder: it runs the lint first, then writes the file and its `.sha256`. The same folder always gives the same bytes.
+- The audit reads each installed pack's keys from `AI-Agent/schema/blueprints/` without changing any key the schema already has (a pack key typed another way is a warning). The `blueprint_schema` line of `AI-Agent/owner.md` turns this off.
+- The `blueprints` skill: ask your agent «Add this pack file: <path>» and it installs the pack with `blueprint.py`, a dry run first, then commits through the hook. A pack can bring its own skill, `AI-Agent/skills/bp-<name>/`, which tells the agent where the pack's notes go and which templates to use.
+- `blueprint.py install` adds a pack's own skill, `AI-Agent/skills/bp-<name>/SKILL.md`, to `AI-Agent/config/instruction-files.yaml`, the list of files that instruct agents; `remove` takes the row out again, even when you changed it, and leaves it while you keep an edited skill.
+- Repositories inside each other (your vault, a Stratum copy, a code project): the `.stratum-project` file can name `visibility`, `remotes` and `level`, and the nearest one decides. See `GETTING-STARTED.md`, section 10.
+- New warn-only guards for those repositories, each switched in `AI-Agent/owner.md`: the commit check also reports a commit started inside a project without its `.git` (`project_stage_check`, now also `block`); a new pre-push check for remotes not on the `remotes:` line (`project_push_guard`); a script started with another level's `VAULT` (`vault_override_guard`); and `AI-Agent/scripts/repo_guard.py`, which checks an agent's git commands against one home repository (`repo_guard`).
+- `project_repo.py ignore` keeps each level's ignore block, and `doctor` reports a project registered as its own Obsidian vault.
+- `vault_mv.py` and `vault_move.py` refuse a move into or out of a project repository.
+- Agents keep to one repository: `AGENTS.md` tells an agent to edit and commit only in the repository its session started in, and to ask you to start a session in another repository when a change belongs there. `project_repo.py new` writes a new project's own `AGENTS.md` with the same rule.
+- The `humanizer` skill, optional: your agent asks at setup whether it should rewrite its text to read as written by a person, and writes your answer in the new `humanizer` line of `AI-Agent/owner.md` (`yes` or `no`; a missing line means `no`). With `yes`, it writes in the language and dialect of your `reply language` line, which now asks for the dialect too. An update keeps every answer in `AI-Agent/owner.md` and adds a new question as `(ask)`; an update run by a copy of `upgrade_core.py` from before this release leaves the file as it is.
+- A `backup remote` line in `AI-Agent/owner.md` names the private repository your vault pushes to. When `push without asking` is `yes` and the vault has no remote, the state check and `project_repo.py doctor` warn; they never block.
+- `GETTING-STARTED.md` has a section «Your first session with an agent»: the questions the agent asks and what it writes.
+
+### Changed
+- The README is rewritten: why Stratum exists, a diagram of how it works, the quickstart with what you will see, where to get help, and who maintains it.
+- Updates keep your edits in more cases. A file a release renames moves to its new path when you never edited it; when you did, your copy stays where it is, the release's copy is added at the new path, and the update prints `KEPT-OLD-PATH` with a pointer to `AI-Agent/scripts/vault_move.py`.
+- `.gitignore` updates line by line: your own lines stay and the release's new lines are added.
+- A release zip carries the merge base of every note it merges, so the first update after a zip install merges your edits instead of reporting `local-modified-no-base`. `.vault-release/base/` and `.vault-release/installed.json` are now ignored by Git in a zip install; a clone keeps the release's copies.
+
+### Fixed
+- An update gives every executable file its executable bit (the manifest records each one's mode), so a hook added or left at 0644 by an unzip runs again; `setup.sh` and `restore_pre_upgrade.py` do the same.
+- A state file the new release no longer ships (`add-only`, such as a log) is kept, never deleted.
+- The first commit of a fresh install prints no folder-check warnings.
+- Adding your own skill folder or script no longer blocks the commit: the skills and tools counters and the live architecture figure count only what the release lists.
+- The commit and push checks for project repositories block only when you switch them to `block`. If `AI-Agent/scripts/project_repo.py` itself fails (a crash or a missing library), the hook prints a warning and the commit or push goes on. Before, any failure stopped every commit, even in warn mode.
+- At setup the agent asks the `(ask)` questions of `AI-Agent/owner.md` before any other work, at the start of its reply.
+- Setup stops with a clear message when git is missing, and says that the first run needs the network.
+- With `humanizer: yes`, `AGENTS.md` now tells the agent to read the humanizer card; before, no start file named it, so the switch had no effect.
+
 ## [1.0.0-beta.9] - 2026-12-17
 
 ### Added
@@ -87,6 +126,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Added
 - `enable_mcp.py --status` shows the port written to `.mcp.json` next to the port the plugin last bound, and warns when they differ (Obsidian rebinds within 27200 to 27212), so a stale connection URL is visible.
 
+### Changed
+- The audit runs about 20% faster on a warm cache: the architecture secret scan checks each note once before reading it line by line, and the deferral scan skips notes that cannot produce a finding. The findings are identical.
+
 ### Removed
 - Optional tooling that is distributed separately, its tests and its CI step are no longer part of the free release. An upgrade removes the files that were not modified.
 
@@ -95,9 +137,6 @@ All notable changes to this project are documented in this file. The format foll
 - An upgrade also replaces the installed `release_manifest.json`; before, it kept the previous release's file list and version.
 - A test of the test runner's lane order no longer loses a line when two scripts write at once on Windows.
 - GETTING-STARTED says that the setup scripts and the whole test suite pass on Windows in CI.
-
-### Changed
-- The audit runs about 20% faster on a warm cache: the architecture secret scan checks each note once before reading it line by line, and the deferral scan skips notes that cannot produce a finding. The findings are identical.
 
 ## [1.0.0-beta.2] - 2026-11-19
 
@@ -146,13 +185,11 @@ All notable changes to this project are documented in this file. The format foll
 - A shared command-line contract: every tool answers `--help` with exit code 0 and an unknown flag with exit code 2.
 - Setup scripts for macOS, Linux and Windows, built on a locked `uv` environment.
 
-### Changed
-- Not applicable for the first release.
-
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...HEAD
+[1.0.0-beta.10]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...v1.0.0-beta.10
 [1.0.0-beta.9]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [1.0.0-beta.8]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.6...v1.0.0-beta.7

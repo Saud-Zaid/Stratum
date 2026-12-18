@@ -50,7 +50,16 @@ EXPECTED_SKILLS = map_count("skills")
 dirs = [d.name for d in S.SKILLS.iterdir() if d.is_dir()]
 rc, out, err = run("--all")
 rows = [l.split("\t") for l in out.strip().splitlines()]
-ok("T3-count", rc == 0 and len(rows) == len(dirs) == EXPECTED_SKILLS, f"rows={len(rows)} dirs={len(dirs)} map={EXPECTED_SKILLS}")
+# S17 D11: an installed release maps only the skills its manifest lists; a member's own skill folder still needs a
+# row of --all, but it is not counted against the map (the owner's vault has no manifest: every folder counts)
+from _vaultlib import load_profile
+from release_files import listed_paths
+
+_root = Path(S.__file__).resolve().parent.parent.parent
+_listed = listed_paths(_root) if load_profile(_root)["mode"] == "release" else None
+core = [d for d in dirs if _listed is None or any(x.startswith(f"AI-Agent/skills/{d}/") for x in _listed)]
+ok("T3-count", rc == 0 and len(rows) == len(dirs) and len(core) == EXPECTED_SKILLS,
+   f"rows={len(rows)} dirs={len(dirs)} release-skills={len(core)} map={EXPECTED_SKILLS}")
 ok("T3-cols", all(len(r) == 4 for r in rows), "each row: name/input/output/consumer")
 # every row: the full contract present (input/output/consumer non-empty) --
 # strip the column prefix ("input=..." etc.) before emptiness check.

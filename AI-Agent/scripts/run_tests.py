@@ -96,11 +96,13 @@ def summarize(results: list[dict]) -> tuple[int, int, int]:
 def main(argv=None) -> int:
     force_utf8_stdio()
     ap = standard_parser(__doc__, "run_tests")
-    ap.add_argument("--set", choices=sorted(SETS), default="core", dest="which")
-    ap.add_argument("--lane", choices=["parallel", "serial", "all"], default="all")
-    ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--timeout", type=float, default=280.0)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--set", choices=sorted(SETS), default="core", dest="which",
+                    help="core (default): the tests a release ships; all: also the tests the release leaves out")
+    ap.add_argument("--lane", choices=["parallel", "serial", "all"], default="all",
+                    help="which lane to run (default: all)")
+    ap.add_argument("--jobs", type=int, default=4, help="tests run at once on the parallel lane (default 4)")
+    ap.add_argument("--timeout", type=float, default=280.0, help="seconds each test file may run (default 280)")
+    ap.add_argument("--only", default="", help="run only the tests whose path contains this text")
     ap.add_argument("--list", action="store_true", help="print the plan and exit")
     args = ap.parse_args(argv)
     root = Path(os.environ.get("VAULT") or VAULT)

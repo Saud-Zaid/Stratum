@@ -200,13 +200,18 @@ def status(root: Path, out=print) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="enable_mcp", description=__doc__.strip().splitlines()[0], epilog=__doc__.strip(), formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="enable_mcp", description=__doc__.strip(),
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--status", action="store_true")
-    g.add_argument("--disable", action="store_true")
+    g.add_argument("--status", action="store_true",
+                   help="print whether the connector is installed and enabled, its token id, "
+                        "and the port in .mcp.json next to the port the plugin last bound")
+    g.add_argument("--disable", action="store_true",
+                   help="remove the plugin from the enabled list and the server from .mcp.json")
     ap.add_argument("--rotate", action="store_true", help="replace the token with a new one")
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--dry-run", action="store_true", help="print what would change and write nothing")
+    ap.add_argument("--port", type=int, default=None,
+                    help="the port for .mcp.json (default: the port the plugin last bound, else 27200)")
     args = ap.parse_args(argv)
     if args.port is not None and not 1024 <= args.port <= 65535:
         print("enable_mcp: --port must be 1024-65535", file=sys.stderr)

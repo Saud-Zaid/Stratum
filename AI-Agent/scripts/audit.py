@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from _vaultlib import ALLOWED_THIRD_PARTY, SCHEMA_UNITS, script_import_roots, unapproved_imports, alternation, class_of, locale_value, resolve_classes, scan_secrets, scan_pii, force_utf8_stdio, sqlite_ro_uri, PROFILE_REL, ensure_o200k_cache, file_sha1, audit_cache_fingerprint_check, code_fingerprint, preload_inline, doc_to_meta, doc_from_meta, invalid_utf8, broken_md_symlinks, UNTOUCHABLE_CHECKS, VAULT, SKIP_DIRS, _PROFILE_DEFAULTS, load_profile, inline_texts, iter_md, leaf_sections, normalize_ar, parse, read, rel
+from _vaultlib import is_project_dir, walk_vault   # S16 P2: marked project folders are not vault notes
 
 _PROFILE_CACHE: dict = {}
 
@@ -60,8 +61,8 @@ def _non_note_texts():
         except (OSError, subprocess.SubprocessError):
             names = []
     if not names:
-        for dp, dn, fn in os.walk(VAULT):
-            dn[:] = [d for d in dn if d not in SKIP_DIRS and d != "__pycache__"]
+        for dp, dn, fn in walk_vault(VAULT):
+            dn[:] = [d for d in dn if d != "__pycache__"]
             names += [rel(Path(dp) / f) for f in fn]
     for nme in sorted(set(names)):
         if (not nme or not nme.lower().endswith(NON_NOTE_SUFFIXES) or nme.startswith(("AI-Agent/state/", ".obsidian/"))
@@ -118,6 +119,66 @@ except FileNotFoundError:
     print("BLOCK\terror\tGATE-anchor-missing\tAI-Agent/gate_baseline.json:1\tgate-anchor\tgate integrity anchor file missing -- trust root unguarded")
     sys.exit(1)
 SKIP_PREFIXES = ("AI-Agent/fixtures/", "AI-Agent/release-overlay/", "export/")          # tool-behaviour test data (T05 R11); the card template's export (T-21)
+SKIP_PREFIXES += ("AI-Agent/blueprints/",)  # S17 B2b: the packs' sources; a pack's notes are checked once installed
+BLUEPRINT_SCHEMA_DIR = "AI-Agent/schema/blueprints"
+_BP_SWITCH = re.compile(r"^- blueprint_schema\b[^:\n]*:\s*(\S+)", re.M)
+
+
+def blueprint_schema_on() -> bool:
+    """The owner.md switch `blueprint_schema` (on | off), on when the file or the line is absent (S17 B2b)."""
+    try:
+        m = _BP_SWITCH.search((VAULT / "AI-Agent" / "owner.md").read_text(encoding="utf-8"))
+    except OSError:
+        return True
+    return not (m and m.group(1).strip("`").lower() == "off")
+
+
+def blueprint_ext_files() -> list[Path]:
+    """The blueprint packs' schema extension files the audit reads; none when the switch is off."""
+    d = VAULT / BLUEPRINT_SCHEMA_DIR
+    return sorted(d.glob("*.yaml")) if d.is_dir() and blueprint_schema_on() else []
+
+
+def read_blueprint_schema(schema: dict | None, results: list) -> None:
+    """Add each installed pack's keys to the frontmatter schema, add-only (S17 B2b): a new key is added; a key the
+    schema already holds with another type keeps the schema's type and is a warning; each class the schema has gains
+    the pack's optional keys. No schema (it did not read): nothing to add to."""
+    import yaml
+
+    if not schema:
+        return
+    keys, classes = schema.setdefault("keys", {}), schema.get("classes") or {}
+    for f in blueprint_ext_files():
+        rel = f.relative_to(VAULT).as_posix()
+        try:
+            ext = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            ext = str(e)[:120]
+        if isinstance(ext, dict):
+            merge_blueprint_ext(ext, rel, keys, classes, results)
+        else:
+            results.append(("warn", "FM-blueprint-schema", rel, 1, "yaml", f"not a key map: {ext}"[:120]))
+
+
+def merge_blueprint_ext(ext: dict, rel: str, keys: dict, classes: dict, results: list) -> None:
+    """One pack's extension file into the schema's keys and classes (see read_blueprint_schema)."""
+    for k, v in (ext.get("keys") or {}).items():
+        if k not in keys:
+            keys[k] = v
+        elif (keys[k] or {}).get("type") != (v or {}).get("type"):
+            results.append(("warn", "FM-blueprint-clash", rel, 1, k, "key already defined with another type"))
+    for c, spec in (ext.get("classes") or {}).items():
+        if c in classes:
+            opt = classes[c].setdefault("optional", [])
+            opt += [x for x in (spec or {}).get("optional", []) if x not in opt]
+
+
+def schema_fingerprint(sf: str) -> str:
+    """The frontmatter schema's fingerprint for the parse cache, with the packs' extension files when there are any."""
+    bpx = blueprint_ext_files()
+    return hashlib.sha1("".join([sf, *map(file_sha1, bpx)]).encode(), usedforsecurity=False).hexdigest() if bpx else sf
+
+
 ADR_FILE = "03-Resources/Architecture-Decision-Records.md"
 GUIDE = "03-Resources/Second-Brain-User-Guide.md"
 SCHEMA_FILE = "AI-Agent/schema/frontmatter.yaml"                                  # ADR-012
@@ -134,7 +195,7 @@ FORBIDDEN = ["::", "^", "|", "[[", "]]"]
 _DG = "0-9" + locale_value("DIGIT_RANGE", "")                                       # ASCII digits, plus the Eastern Arabic-Indic ones where the locale has them
 NUMREF = re.compile(alternation(locale_value("NUMREF_WORDS", [])) + r"\s*\(?\s*[" + _DG + r"]+(?:\s*[-–]\s*[" + _DG + r"]+)?")
 RANGE = re.compile(r"[" + _DG + r"]\s*[-–]\s*[" + _DG + r"]")
-R19_SKIP = ("Templates/", "card-template/", "AI-Agent/fixtures/", "AI-Agent/handoff/research/")   # placeholders, samples, raw research (AD13 E1)
+R19_SKIP = ("Templates/", "card-template/", "AI-Agent/fixtures/", "04-Archive/agent-research-2026-10/research/")   # placeholders, samples, raw research (AD13 E1)
 R20_SKIP = R19_SKIP + ("04-Archive/", "AI-Agent/scratch/", "AI-Agent/state/", "AI-Agent/skills/")
 R20_GENERATED = ("AI-Agent/state/", "AI-Agent/scratch/", "AI-Agent/gate/", "AI-Agent/logs/", "AI-Agent/data/")   # derived or ignored: absent in a fresh checkout
 R20_PLANNED = re.compile(r"\b(planned|proposed|future|new|renamed|old name|retired|deleted|removed)\b" + "".join("|" + w for w in locale_value("R20_PLANNED_WORDS", ())), re.I)
@@ -238,8 +299,7 @@ class Ctx:
             return True
         if self._assets is None:   # every file name of the vault, README.md included (the audit's own text map leaves READMEs out)
             self._assets = set()
-            for dirpath, dirnames, filenames in os.walk(VAULT):
-                dirnames[:] = [x for x in dirnames if x not in SKIP_DIRS]
+            for dirpath, dirnames, filenames in walk_vault(VAULT):   # S16: a project's files are not vault assets
                 for f in filenames:
                     self._assets.add(f.casefold())
                     if f.endswith(".md"):
@@ -634,7 +694,8 @@ def adr_findings(texts, docs, scope, registry, db_conn=None) -> list[tuple]:
     # ADR-001 - one folder per contest, folder note with the same name, depth 1
     projects = VAULT / "01-Projects"
     if projects.is_dir() and not scope_is_narrow(scope):
-        for sub in sorted(p for p in projects.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        subs = (p for p in projects.iterdir() if p.is_dir() and not p.name.startswith("."))
+        for sub in sorted(p for p in subs if not is_project_dir(p)):   # S16: a project repository follows its own rules
             r = f"01-Projects/{sub.name}"
             if not (sub / f"{sub.name}.md").is_file():
                 add("error", "ADR-001-folder-note", r, 1, sub.name, "folder note with the same name is missing")
@@ -1027,12 +1088,15 @@ def rule_matches_checks(rule: str, checks: set) -> bool:
 def main():
     force_utf8_stdio()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--check", default=",".join(CHECKS))
-    ap.add_argument("--path", default="")
-    ap.add_argument("--new-since", default="")
-    ap.add_argument("--min", default="warn", choices=list(SEV))
-    ap.add_argument("--limit", type=int, default=40)
-    ap.add_argument("--leaf-max", type=int, default=4000)
+    ap.add_argument("--check", default=",".join(CHECKS), metavar="CHECKS",
+                    help="the checks to run, comma-separated (default: all)")
+    ap.add_argument("--path", default="", metavar="P", help="audit only the notes whose path starts with P")
+    ap.add_argument("--new-since", default="", metavar="REV",
+                    help="report only the findings that are new since git revision REV")
+    ap.add_argument("--min", default="warn", choices=list(SEV), help="the lowest severity to print (default: warn)")
+    ap.add_argument("--limit", type=int, default=40, metavar="N", help="print at most N findings (default 40)")
+    ap.add_argument("--leaf-max", type=int, default=4000, metavar="BYTES",
+                    help="the size limit of a leaf note (default 4000)")
     ap.add_argument("--baseline", default="", help="Path to baseline json to suppress legacy findings (Ratchet pattern)")
     ap.add_argument("--ratchet", action="store_true", help="Enable ratchet mode using default AI-Agent/audit_baseline.json")
     ap.add_argument("--no-cache", action="store_true", help="Bypass CAS cache and recompute all findings from scratch")
@@ -1064,6 +1128,7 @@ def main():
             _code_fp = code_fingerprint(Path(__file__))
             from _vaultlib import retry_locked
             _pf, _sf = file_sha1(VAULT / PROFILE_REL), file_sha1(VAULT / SCHEMA_FILE)
+            _sf = schema_fingerprint(_sf)  # S17 B2b: with the packs' schema extensions
             invalidated = retry_locked(lambda: audit_cache_fingerprint_check(db_conn, profile_sha1=_pf, schema_sha1=_sf, code_sha1=_code_fp))
             cached_rows = {row[0]: (row[1], row[2]) for row in db_conn.execute("SELECT path, blob_sha1, doc_meta_json FROM audit_cas_cache")}
         except Exception as exc:
@@ -1207,6 +1272,7 @@ def main():
         except Exception as e:
             schema = None
             results.append(("error", "FM-schema-file", SCHEMA_FILE, 1, "yaml", str(e)[:120]))
+        read_blueprint_schema(schema, results)  # S17 B2b: the installed packs' keys, add-only
     if "schema" in checks:
         # T-02a: release_profile.yaml structure (an integrity check: never disabled by the profile itself).
         try:
@@ -1761,7 +1827,7 @@ def main():
         _secret_scope = [r for r in sorted(scope)
                          if r == "AGENTS.md"
                          or r == "AI-Agent/handoff.md"
-                         or r.startswith("AI-Agent/handoff/")
+                         or r.startswith("04-Archive/agent-research-2026-10/")
                          or r.startswith("AI-Agent/skills/")
                          or (r.startswith("01-Projects/") and "/handoff" in r.lower())
                          or (r.endswith(".md") and "/handoff" in r.lower())]
@@ -1866,10 +1932,16 @@ def main():
             if _mtxt.lstrip().startswith("---"):
                 _mtxt = _mtxt.split("---", 2)[2]
             _map = _yaml.safe_load(_mtxt).get("counters", {})
-            _real_skills = len([d for d in (VAULT / "AI-Agent" / "skills").iterdir() if d.is_dir()])
-            _real_tools = len([p for p in (VAULT / "AI-Agent" / "scripts").glob("*.py")
-                               if not p.name.endswith("-tests.py")])
             _prof = _profile_cached()
+            # S17 D11: an installed release counts only the skills and scripts its manifest lists, so a member's own
+            # skill folder or script never drifts the counters (the vault itself has no manifest: everything counts)
+            from release_files import listed_paths
+            _listed = listed_paths(VAULT) if _prof["mode"] == "release" else None
+            _real_skills = len([d for d in (VAULT / "AI-Agent" / "skills").iterdir() if d.is_dir() and (
+                _listed is None or any(x.startswith(f"AI-Agent/skills/{d.name}/") for x in _listed))])
+            _real_tools = len([p for p in (VAULT / "AI-Agent" / "scripts").glob("*.py")
+                               if not p.name.endswith("-tests.py")
+                               and (_listed is None or f"AI-Agent/scripts/{p.name}" in _listed)])
             _need = ("skills", "tools") + (("progress",) if _prof["mode"] == "vault" else ())   # a release has no progress note
             _real = {"skills": _real_skills, "tools": _real_tools}
             if "progress" in _need or "progress" in _map:

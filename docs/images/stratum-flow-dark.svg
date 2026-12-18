@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" width="820" height="330" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>How Stratum works</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#a78bfa"/></marker></defs>
+<rect width="820" height="330" rx="16" fill="#0d1117"/>
+<rect x="20" y="40" width="170" height="80" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/><text x="105.0" y="74" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">You or an agent</text><text x="105.0" y="100" text-anchor="middle" font-size="13" fill="#9198a1">reads AGENTS.md first</text>
+<line x1="190" y1="80" x2="230" y2="80" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="232" y="40" width="180" height="80" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/><text x="322.0" y="74" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">Your notes</text><text x="322.0" y="100" text-anchor="middle" font-size="13" fill="#9198a1">PARA + Zettelkasten</text>
+<line x1="412" y1="80" x2="452" y2="80" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="454" y="40" width="180" height="80" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/><text x="544.0" y="74" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">Commit gate</text><text x="544.0" y="100" text-anchor="middle" font-size="13" fill="#9198a1">audit ratchet + tests</text>
+<line x1="634" y1="80" x2="664" y2="80" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="666" y="40" width="134" height="80" rx="12" fill="#12361f" stroke="#3d444d" stroke-width="1.5"/><text x="733.0" y="74" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">Commit</text><text x="733.0" y="100" text-anchor="middle" font-size="13" fill="#9198a1">GATE CLEAR</text>
+<rect x="232" y="210" width="180" height="80" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/><text x="322.0" y="244" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">New release</text><text x="322.0" y="270" text-anchor="middle" font-size="13" fill="#9198a1">full.zip, checksummed</text>
+<line x1="412" y1="250" x2="452" y2="250" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="454" y="210" width="180" height="80" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/><text x="544.0" y="244" text-anchor="middle" font-size="18" font-weight="600" fill="#f0f6fc">Update engine</text><text x="544.0" y="270" text-anchor="middle" font-size="13" fill="#9198a1">merges, keeps your lines</text>
+<path d="M544,210 C544,170 322,170 322,124" fill="none" stroke="#a78bfa" stroke-width="2.5" marker-end="url(#a)"/>
+<text x="24" y="190" text-anchor="start" font-size="12" fill="#9198a1">backup first; undo with restore_pre_upgrade.py</text>
+</svg>

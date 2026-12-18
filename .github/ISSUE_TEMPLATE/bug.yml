@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Stratum does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A security problem goes through the private channel in SECURITY.md, never here.
+        Do not paste private notes, keys or tokens.
+  - type: input
+    id: version
+    attributes:
+      label: Stratum version
+      description: The content of the VERSION file.
+      placeholder: 1.0.0-beta.10
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: state
+    attributes:
+      label: Output of .venv/bin/stratum-state (and of the failing command)
+      render: text

@@ -37,7 +37,7 @@ except ModuleNotFoundError as _e:   # a fresh machine without the pinned librari
     if _e.name not in ("yaml", "markdown_it", "mdit_py_plugins", "mdurl"):
         raise
 
-    class V:   # the three things it takes from _vaultlib (a test keeps them equal to _vaultlib's)
+    class V:   # the things it takes from _vaultlib (a test keeps them equal to _vaultlib's)
         VAULT = Path(os.environ.get("VAULT") or Path(__file__).resolve().parents[2])
         SKIP_DIRS = {".git", ".obsidian", ".trash", "node_modules", ".venv", ".vault-release"}
 
@@ -46,6 +46,16 @@ except ModuleNotFoundError as _e:   # a fresh machine without the pinned librari
             for stream in (sys.stdout, sys.stderr):
                 if getattr(stream, "reconfigure", None):
                     stream.reconfigure(encoding="utf-8", errors="replace")
+
+        @staticmethod
+        def project_of(root: Path, rel: str) -> str | None:
+            """_vaultlib.project_of: the marked folder that is rel or holds it (S16c N3)."""
+            cur = Path(root)
+            for part in Path(rel).parts:
+                cur = cur / part
+                if (cur / ".stratum-project").is_file():
+                    return cur.relative_to(root).as_posix()
+            return None
 import vault_graph as G  # noqa: E402
 
 APPLY = Path(__file__).resolve().parent / "apply.py"
@@ -196,8 +206,7 @@ def other_references(vault: Path, old: str, edited: set, limit: int = 8):
     """Files, other than the edited ones, that still hold the old path (any file) or the old name (non-note text files)."""
     stem = old.rsplit("/", 1)[-1][:-3]
     hits = []
-    for dp, dn, fn in os.walk(vault):
-        dn[:] = [d for d in dn if d not in V.SKIP_DIRS and d != "__pycache__"]
+    for dp, _dn, fn in G.walk(vault):   # S16: a project repository is never read or edited by a vault move
         for f in fn:
             p = Path(dp) / f
             rel = p.relative_to(vault).as_posix()
@@ -225,7 +234,16 @@ def run_apply(vault: Path, ops, dry=False):
         return {"status": "invalid", "errors": [r.stderr.strip()[:200] or r.stdout.strip()[:200]]}
 
 
+def refuse_projects(vault: Path, old: str, new: str) -> None:
+    """S16c N3: a project repository (a folder with .stratum-project) is its own git; a move never reaches into it."""
+    for p in (old, new):
+        proj = V.project_of(vault, p)
+        if proj:
+            raise RuntimeError(f"{p} lies in the project repository {proj} (its own git): move it there")
+
+
 def plan_move(g: G.Graph, old: str, new: str):
+    refuse_projects(g.vault, old, new)
     g2 = virtual_after(g, old, new)
     ops, counts = [], {}
     for src in g.files:
@@ -287,6 +305,7 @@ def main(argv=None) -> int:
     refs, nrefs = other_references(vault, old, edited | {new})
     report = {"old": old, "new": new, "files_rewritten": len(counts), "links_rewritten": sum(counts.values()),
               "rewrites": {k: v for k, v in sorted(counts.items())}, "not_edited_references": {"files": nrefs, "first": refs}, "applied": False}
+    report["projects_not_edited"] = {p: n for p in g.projects if (n := G.project_links(vault, p, old))}
     if do_apply:
         touched = {old} | {o["src"] for o in ops}
         dirty = git_dirty(vault, touched)
@@ -322,6 +341,8 @@ def main(argv=None) -> int:
         print(f"# {report['links_rewritten']} link(s) in {report['files_rewritten']} file(s)")
         if nrefs:
             print(f"# not edited: {nrefs} file(s) still mention the old path or name, first: " + ", ".join(f"{r} ({n})" for r, n in refs))
+        print("".join(f"# {n} link(s) in project {p} not edited (its own repository)\n"
+                      for p, n in report["projects_not_edited"].items()), end="")
     return 0
 
 

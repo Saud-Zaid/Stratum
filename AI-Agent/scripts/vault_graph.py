@@ -8,7 +8,8 @@ usage:
   vault_graph.py out NOTE [--depth N]        notes NOTE links to (zk --linked-by); unresolved targets are listed as "? target"
   vault_graph.py orphans [--scope PREFIX]    notes no other note links to (zk --orphan)
   vault_graph.py unreciprocated NOTE         notes NOTE links to that do not link back (zk --missing-backlink)
-  any command: --json for one JSON object; NOTE is a path or a note name (case-insensitive, with or without .md)
+  any command: --json for one JSON object; NOTE is a path or a note name (case-insensitive, with or without .md);
+  --include-projects also reads the folders holding a .stratum-project marker (project repositories, skipped by default)
 
 Links counted, as Obsidian's graph does: [[wikilinks]] and ![[embeds]] of notes (alias, #heading and #^block parts ignored, a path
 form is matched by its path), links in the frontmatter (area: "[[X]]"), and inline Markdown links `[t](path.md)` to a note
@@ -22,6 +23,7 @@ import os
 import re
 import sys
 import urllib.parse
+from collections.abc import Iterator
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -35,6 +37,7 @@ except ModuleNotFoundError as _e:   # a fresh machine without the pinned librari
     class V:   # the three things it takes from _vaultlib (a test keeps them equal to _vaultlib's)
         VAULT = Path(os.environ.get("VAULT") or Path(__file__).resolve().parents[2])
         SKIP_DIRS = {".git", ".obsidian", ".trash", "node_modules", ".venv", ".vault-release"}
+        PROJECT_MARKER = ".stratum-project"
 
         @staticmethod
         def force_utf8_stdio():
@@ -69,12 +72,51 @@ def split_note(text: str):
     return fm, n, body
 
 
+LINK_TARGET = re.compile(r"\[\[([^\]|#\n]+)|\]\(<?([^)#\s>]+)")
+
+
+def walk(vault: Path, include_projects: bool = False, projects: list | None = None) -> Iterator[tuple[str, list, list]]:
+    """os.walk of the vault without SKIP_DIRS and __pycache__, folders sorted. A folder holding the project marker is
+    its own git repository (S16): not entered, and its path appended to `projects`, unless include_projects. Not
+    _vaultlib.walk_vault: this tool runs on the standard library alone, and it names the projects it skips."""
+    vault = Path(vault)
+    for dp, dn, fn in os.walk(vault):
+        keep = []
+        for d in sorted(dn):
+            if d in V.SKIP_DIRS or d == "__pycache__":
+                continue
+            if not include_projects and (Path(dp) / d / V.PROJECT_MARKER).is_file():
+                if projects is not None:
+                    projects.append((Path(dp) / d).relative_to(vault).as_posix())
+                continue
+            keep.append(d)
+        dn[:] = keep
+        yield dp, dn, fn
+
+
+def project_links(vault: Path, proj: str, old: str) -> int:
+    """Links in the project folder `proj` whose target names the vault path `old` (a note by its name or path, a folder
+    by its path): what a move leaves unedited there, since the vault never writes into a project repository (S16 P3)."""
+    name = old.rstrip("/").rsplit("/", 1)[-1]
+    name = (name[:-3] if name.endswith(".md") else name).casefold()
+    n = 0
+    for dp, dn, fn in os.walk(Path(vault) / proj):
+        dn[:] = [d for d in dn if d != ".git"]
+        for f in (x for x in fn if x.endswith(".md")):
+            text = (Path(dp) / f).read_text(encoding="utf-8", errors="replace")
+            for m in LINK_TARGET.finditer(text):
+                t = urllib.parse.unquote(m.group(1) or m.group(2)).strip().rstrip("/")
+                last = t.rsplit("/", 1)[-1]
+                n += (last[:-3] if last.endswith(".md") else last).casefold() == name or old.rstrip("/") in t
+    return n
+
+
 class Graph:
-    def __init__(self, vault: Path | None = None):
+    def __init__(self, vault: Path | None = None, include_projects: bool = False) -> None:
         self.vault = Path(vault) if vault else V.VAULT
-        self.files = []
-        for dp, dn, fn in os.walk(self.vault):
-            dn[:] = sorted(d for d in dn if d not in V.SKIP_DIRS and d != "__pycache__")
+        self.include_projects = include_projects
+        self.files, self.projects = [], []
+        for dp, _dn, fn in walk(self.vault, include_projects, self.projects):
             for f in sorted(fn):
                 if f.endswith(".md"):
                     self.files.append((Path(dp) / f).relative_to(self.vault).as_posix())
@@ -117,8 +159,7 @@ class Graph:
         """A target that names an existing file that is not a note (an image, a script): a link, but not an edge and not broken."""
         if self._assets is None:
             self._assets = set()
-            for dp, dn, fn in os.walk(self.vault):
-                dn[:] = [d for d in dn if d not in V.SKIP_DIRS and d != "__pycache__"]
+            for _dp, _dn, fn in walk(self.vault, self.include_projects):
                 self._assets.update(f.casefold() for f in fn if not f.endswith(".md"))
         return t.rsplit("/", 1)[-1].casefold() in self._assets
 
@@ -225,8 +266,8 @@ def main(argv=None) -> int:
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if a else 2
-    as_json = "--json" in a
-    a = [x for x in a if x != "--json"]
+    as_json, include = "--json" in a, "--include-projects" in a
+    a = [x for x in a if x not in ("--json", "--include-projects")]
 
     def opt(name, default=None):
         if name in a:
@@ -245,7 +286,7 @@ def main(argv=None) -> int:
     if cmd not in ("in", "out", "orphans", "unreciprocated"):
         print(f"ERROR: unknown command {cmd!r}", file=sys.stderr)
         return 2
-    g = Graph()
+    g = Graph(include_projects=include)
     if cmd == "orphans":
         o = g.orphans(scope)
         print(json.dumps({"orphans": o, "total_notes": len(g.files)}, ensure_ascii=False) if as_json else "\n".join(o + [f"# {len(o)} orphans of {len(g.files)} notes"]))

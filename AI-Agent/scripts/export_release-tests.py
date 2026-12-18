@@ -97,6 +97,23 @@ try:
     ok("E11-a-shipped-file-with-an-arabic-path-is-a-finding", [f[0] for f in E.build_plan(d6)["findings"]] == ["ARABIC-PATH"], E.build_plan(d6)["findings"])
     d7 = fixture([{"id": "c", "action": "drop", "prefix": ""}], ["f" + chr(0x645) + ".md"])
     ok("E12-the-same-file-dropped-is-fine", E.build_plan(d7)["findings"] == [])
+    d7p = fixture([{"id": "c", "action": "copy", "prefix": ""}], ["team/.stratum-project", "team/notes/n.md", "ok.md"])
+    ok("E12b-a-shipped-file-of-a-marked-project-folder-is-a-finding (S16 P10)",
+       sorted((f[0], f[1]) for f in E.build_plan(d7p)["findings"])
+       == [("PROJECT-PATH", "team/.stratum-project"), ("PROJECT-PATH", "team/notes/n.md")],
+       E.build_plan(d7p)["findings"])
+    _bp = ["AI-Agent/blueprints/research/blueprint.json", "AI-Agent/blueprints/travel/blueprint.json"]
+    d7b = fixture([{"id": "c", "action": "copy", "prefix": ""}], [_bp[0], "ok.md"], overlay=[_bp[1]])
+    ok("E12c-a-shipped-blueprint-pack-is-a-finding (S16c BP2: packs are sold one by one, never shipped)",
+       sorted((f[0], f[1]) for f in E.build_plan(d7b)["findings"]) == [("BLUEPRINT-SHIPPED", p) for p in _bp],
+       E.build_plan(d7b)["findings"])
+    _bt = Path(tempfile.mkdtemp(prefix="export-bp-tree-"))
+    tmps.append(_bt)
+    (_bt / "AI-Agent/blueprints/research").mkdir(parents=True)
+    (_bt / "AI-Agent/blueprints/research/blueprint.json").write_text("{}\n", encoding="utf-8")
+    ok("E12d-a-built-tree-holding-a-pack-is-refused (S16c BP2)",
+       ("zero-leak", "AI-Agent/blueprints/research/blueprint.json") in [(g, p) for g, p, _ in E.check_tree(_bt)],
+       E.check_tree(_bt))
 
     for name, body in (("E13-duplicate-ids", [{"id": "a", "action": "drop", "prefix": ""}, {"id": "a", "action": "drop", "path": "x"}]),
                        ("E13b-unknown-action", [{"id": "a", "action": "shred", "prefix": ""}]), ("E13c-sanitize-without-via", [{"id": "a", "action": "sanitize", "prefix": ""}])):
@@ -123,8 +140,19 @@ try:
 
     def cli(root, *a):
         return subprocess.run([sys.executable, str(HERE / "export_release.py"), *a], capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(os.environ, VAULT=str(root)), timeout=120)
+    import readme_check as RC
+
+    _ov2 = d2 / E.OVERLAY  # S14 R: the plan checks the overlay README, so the complete fixture carries a passing one
+    _good2 = "# S\n\nA vault.\n\n" + "\n\n".join(f"## {s}\n\nx" for s in RC.SECTIONS) + "\n"
+    (_ov2 / "CITATION.cff").write_text('abstract: "A vault."\n', encoding="utf-8")
+    (_ov2 / "README.md").write_text(_good2, encoding="utf-8")
     c1, c2, c3 = cli(d, "--plan"), cli(d2, "--plan"), cli(d, "--plan", "--json")
     ok("E16-cli-exit-1-when-blocked-and-0-when-complete", c1.returncode == 1 and "EXPORT-PLAN blocked" in c1.stdout and c2.returncode == 0 and "EXPORT-PLAN complete" in c2.stdout, (c1.returncode, c2.returncode))
+    (_ov2 / "README.md").write_text(_good2.replace("## Maintainer", "## Owner"), encoding="utf-8")
+    c16b = cli(d2, "--plan")
+    ok("E16b-a-readme-that-fails-readme-check-blocks-the-plan",
+       c16b.returncode == 1 and "README" in c16b.stdout and "Maintainer" in c16b.stdout, c16b.stdout[-300:])
+    (_ov2 / "README.md").write_text(_good2, encoding="utf-8")
     ok("E17-json-output-is-valid-and-has-the-counts", json.loads(c3.stdout.split("EXPORT-PLAN")[0])["counts"]["drop"] == 4, c3.stdout[:200])
     ok("E18-write-without-out-is-rc2", cli(d2, "--write").returncode == 2)
     o18 = Path(tempfile.mkdtemp(prefix="export-out-"))
@@ -184,14 +212,16 @@ try:
 
     t31 = Path(tempfile.mkdtemp(prefix="export-exec-"))
     tmps.append(t31)
-    for rel in E.EXECUTABLE_FILES:
+    _execs31 = (*E.EXECUTABLE_FILES, ".githooks/commit-msg")
+    for rel in (*_execs31, "notes/plain.sh"):
         ep = t31 / rel
         ep.parent.mkdir(parents=True, exist_ok=True)
         ep.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
     E.init_repo(t31)
     _st31 = subprocess.run(["git", "ls-files", "--stage"], cwd=t31, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.splitlines()
     _modes31 = {ln.split("\t", 1)[1]: ln.split(" ", 1)[0] for ln in _st31 if "\t" in ln}
-    ok("E31-init-repo-marks-executable-files-100755", all(_modes31.get(r) == "100755" for r in E.EXECUTABLE_FILES), _modes31)
+    ok("E31-init-repo-stages-every-755-path-100755-and-nothing-else",
+       all(_modes31.get(r) == "100755" for r in _execs31) and _modes31.get("notes/plain.sh") == "100644", _modes31)
 
     ok("E19-help-rc0-unknown-flag-rc2-and-no-mode-rc2", cli(d2, "--help").returncode == 0 and cli(d2, "--bogus").returncode == 2 and cli(d2).returncode == 2)
 
@@ -200,7 +230,21 @@ try:
        E.policy_of(".obsidian/community-plugins.json"), E.policy_of(".obsidian/app.json"), E.policy_of("Templates/Area.md"), E.policy_of("02-Areas/Mine.md"))
        == ("replace", "merge", "add-only", "union", "json-merge", "merge", "add-only"))
     _own = E.policy_of("AI-Agent/owner.md")
-    ok("E20b-owner-settings-are-add-only-so-an-update-keeps-the-answers", _own == "add-only", _own)
+    ok("E20b-owner-settings-merge-by-keys-so-an-update-keeps-the-answers-and-adds-new-questions", _own == "keys", _own)
+    p20b = Path(tempfile.mkdtemp(prefix="export-keys-"))
+    tmps.append(p20b)
+    for rel, body in {"VERSION": "1.2.3\n", "AI-Agent/owner.md": "# Owner\n\n- name (what?): (ask)\n"}.items():
+        (p20b / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p20b / rel).write_text(body, encoding="utf-8")
+    _e20b = E.build_manifest(p20b)["files"]["AI-Agent/owner.md"]
+    ok(  # an engine from before S18 reads only policy: add-only, so it leaves the member's file as it is
+        "E20d-keys-travels-as-add-only-with-add-keys-and-seeds-as-keys",
+        {k: v for k, v in _e20b.items() if k != "sha256"} == {"policy": "add-only", "add_keys": True}
+        and E._policy(_e20b) == "keys",
+        _e20b,
+    )
+    _reg = E.policy_of("AI-Agent/config/instruction-files.yaml")
+    ok("E20c-the-register-merges-by-lines-so-a-pack-skill-row-survives-an-update", _reg == "lines", _reg)
     p20 = Path(tempfile.mkdtemp(prefix="export-pkg-"))
     tmps.append(p20)
     for rel, body in {"VERSION": "1.2.3\n", "AI-Agent/scripts/audit.py": "x = 1\n", "AI-Agent/handoff.md": "# h\n", "notes/mine.md": "# n\n"}.items():
@@ -236,6 +280,27 @@ try:
         all(n.startswith(root23) for n in base_names + full_names) and root23 + "notes/mine.md" in full_names,
         (base_names[:3], full_names[:3]),
     )
+    _seeds23 = sorted(n.removeprefix(root23) for n in full_names if ".vault-release/" in n)
+    ok("E23c-full-zip-seeds-the-merge-base-of-every-merge-file-and-base-zip-none",
+       _seeds23 == [".vault-release/base/AI-Agent/handoff.md"] and not any(".vault-release/" in n for n in base_names),
+       _seeds23)
+    # S18 O2: a member the manifest marks 755 (mode_of) is 0755 in the zips even when its tree file is 0644: a hook at
+    # 0644 in the overlay made a fresh install show a mode change after setup
+    p23 = Path(tempfile.mkdtemp(prefix="export-mode-"))
+    tmps.append(p23)
+    for rel, body in {"VERSION": "1.2.3\n", ".githooks/stratum-hooklib.sh": "x=1\n", "notes/a.md": "# a\n"}.items():
+        (p23 / rel).parent.mkdir(parents=True, exist_ok=True)
+        (p23 / rel).write_text(body, encoding="utf-8")
+    (p23 / ".githooks/stratum-hooklib.sh").chmod(0o644)
+    man23 = E.write_manifest(p23)
+    a3 = Path(tempfile.mkdtemp(prefix="export-dist-"))
+    tmps.append(a3)
+    E.build_archives(p23, a3)
+    with _zf.ZipFile(a3 / "full.zip") as z:
+        modes23 = {i.filename.removeprefix(root23): i.external_attr >> 16 for i in z.infolist()}
+    ok("E23d-zip-modes-follow-the-manifest-for-a-0644-hook",
+       man23["files"][".githooks/stratum-hooklib.sh"].get("mode") == "755"
+       and modes23.get(".githooks/stratum-hooklib.sh") == 0o755 and modes23.get("notes/a.md") == 0o644, modes23)
     c23 = cli(p20, "--package", "--dist", str(a1 / "again"))
     ok("E24-package-mode-packs-a-matching-tree", c23.returncode == 0 and (a1 / "again" / "base.zip").is_file(), c23.stderr[-200:])
     (p20 / "AI-Agent/handoff.md").write_text("# edited\n", encoding="utf-8")
@@ -398,7 +463,7 @@ try:
     real = E.build_plan(REAL)
     ok("R01-every-tracked-file-of-the-vault-is-classified", real["findings"] == [] and not [f for f in real["findings"] if f[0] == "UNCLASSIFIED"], real["findings"][:3])
     ok("R02-the-counts-add-up-to-the-total", sum(real["counts"].values()) == real["total"] and set(real["counts"]) <= set(E.ACTIONS))
-    ok("R03-nothing-private-ships-by-copy", not [p for p, (a, rid, _) in real["files"].items() if a == "copy" and (p.startswith(("01-Projects/", "02-Areas/", "04-Archive/", "AI-Agent/handoff/", "AI-Agent/state/")) or 0x600 <= ord(max(p)) <= 0x6FF)])
+    ok("R03-nothing-private-ships-by-copy", not [p for p, (a, rid, _) in real["files"].items() if a == "copy" and (p.startswith(("01-Projects/", "02-Areas/", "04-Archive/", "04-Archive/agent-research-2026-10/", "AI-Agent/state/")) or 0x600 <= ord(max(p)) <= 0x6FF)])
     ok("R04-no-stale-rule-remains", E.classify(REAL)["unused_rules"] == [], E.classify(REAL)["unused_rules"])
     copied = {p for p, (a, _, _) in real["files"].items() if a == "copy"}
     ok("R05-the-packaging-files-are-copied", {"pyproject.toml", "uv.lock", "setup.sh", "src/stratum_cli/main.py"} <= copied)
@@ -409,7 +474,9 @@ try:
     kept = {p for p, (a, rid, _) in real["files"].items() if rid in ("scripts-keep", "schema-keep")}
     ok("R07-no-mother-only-tool-is-kept", not [p for p in kept if p.rsplit("/", 1)[1][:-3] in ("arch_rules", "club_rules", "impact", "radar_state", "cost", "norm_v1", "claim_gate", "system_architect_engine")])
     ok("R08-the-dropped-skills-are-dropped", all(real["files"][p][0] == "drop" for p in real["files"] if p.startswith(("AI-Agent/skills/arch-", "AI-Agent/skills/card-forge", "AI-Agent/skills/club-radar", "AI-Agent/skills/contest-sprint")) and not p.startswith(E.OVERLAY)))
-    ok("R09-the-sixteen-skills-ship-from-the-overlay", sum(1 for p, (a, _, _) in real["files"].items() if a == "overlay" and p.startswith("AI-Agent/skills/") and p.endswith("SKILL.md")) == 16)
+    _ov_skills = [p for p, (a, _, _) in real["files"].items()
+                  if a == "overlay" and p.startswith("AI-Agent/skills/") and p.endswith("SKILL.md")]
+    ok("R09-the-eighteen-skills-ship-from-the-overlay", len(_ov_skills) == 18, len(_ov_skills))
     ok("R10-secrets-and-local-state-never-ship", not [p for p, (a, _, _) in real["files"].items() if a != "drop" and any(x in p for x in ("workspace", "diagnostic.log", "mcp-tools-istefox/data.json", "vault-index.sqlite3", "askpass", ".trash"))
                                                       and a not in ("derive",)])
     # ---- the whole build, end to end (mother vault only)
@@ -477,7 +544,22 @@ try:
 
     _st19 = subprocess.run(["git", "ls-files", "--stage"], cwd=e2e / "tree", capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.splitlines()
     _m19 = {ln.split("\t", 1)[1]: ln.split(" ", 1)[0] for ln in _st19 if "\t" in ln}
-    ok("R19-git-index-has-100755-for-executables", all(_m19.get(r) == "100755" for r in E.EXECUTABLE_FILES), {r: _m19.get(r) for r in E.EXECUTABLE_FILES})
+    _x19 = sorted(r for r, e in man["files"].items() if e.get("mode") == "755")
+    ok("R19-every-manifest-755-file-is-100755-in-the-index-and-the-hook-is-among-them",
+       ".githooks/pre-commit" in _x19 and set(_x19) >= set(E.EXECUTABLE_FILES)
+       and all(_m19.get(r) == "100755" for r in _x19),
+       {r: _m19.get(r) for r in _x19})
+    _ins19 = json.loads((e2e / "tree/.vault-release/installed.json").read_text(encoding="utf-8"))
+    ok("R19b-gitignore-ships-as-a-lines-merge-with-its-policy-recorded-and-a-base-copy",
+       {k: man["files"][".gitignore"].get(k) for k in ("policy", "merge")} == {"policy": "merge", "merge": "lines"}
+       and _ins19["policies"].get(".gitignore") == "lines" and (e2e / "tree/.vault-release/base/.gitignore").is_file(),
+       (man["files"].get(".gitignore"), _ins19.get("policies", {}).get(".gitignore")))
+    _tracked19 = set(_m19)
+    ok("R19c-the-release-repository-tracks-installed-json-and-every-base-copy-though-gitignore-ignores-them",
+       ".vault-release/installed.json" in _tracked19
+       and all(f".vault-release/base/{r}" in _tracked19
+               for r, p in _ins19["policies"].items() if p in ("merge", "lines")),
+       sorted(r for r in _tracked19 if r.startswith(".vault-release/"))[:5])
 
     _deny20 = E.load_manifest(REAL).get("privacy_denylist") or []
     _p20d = Path(tempfile.mkdtemp(prefix="export-deny-"))
@@ -485,6 +567,22 @@ try:
     (_p20d / "leak.txt").write_text(f"leaked {_deny20[0]}\n", encoding="utf-8")
     _f20 = E.check_tree(_p20d, privacy_patterns=_deny20)
     ok("R20-manifest-privacy-denylist-catches-planted-leak", bool(_deny20) and any(g == "privacy" for g, _, _ in _f20), (_deny20[:3], _f20))
+
+    # S14 F0: a member's first commit stages every file, so the built tree's own hook runs every suite the tree maps
+    # (R14 above runs the audit alone). On a copy, so the tree the other rows read stays uncommitted.
+    _c14 = e2e / "first-commit"
+    shutil.copytree(e2e / "tree", _c14, symlinks=True)
+    _env14 = {k: v for k, v in os.environ.items() if k != "VAULT" and not k.startswith("GIT_")}
+    _fc14 = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "install"],
+        cwd=_c14, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env14, check=False,
+    )
+    _out14 = (_fc14.stdout + _fc14.stderr).splitlines()
+    _passed14 = {ln.split()[1] for ln in _out14 if ln.startswith("PASS ") and len(ln.split()) > 1}
+    _bad14 = [ln[:160] for ln in _out14 if ln.startswith(("FAIL ", "MISSING ", "TIMEOUT ", "COMPILE FAIL ", "BLOCK"))]
+    ok("R14b-the-built-tree-first-commit-runs-every-suite-and-passes",
+       _fc14.returncode == 0 and not _bad14 and len(_passed14) >= 40 and "large_attachments-tests" in _passed14,
+       (_fc14.returncode, len(_passed14), _bad14[:6]))
 
 finally:
     for t in tmps:

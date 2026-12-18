@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _vaultlib import VAULT, force_utf8_stdio, standard_parser
+from _vaultlib import VAULT, force_utf8_stdio, is_project_dir, standard_parser, walk_vault
 from review_list import uuid7
 
 TEMPLATE = "AI-Agent/templates/project-template"
@@ -42,7 +42,10 @@ def area_exists(root: Path, area: str) -> bool:
     """True when a note named <area>.md exists in 02-Areas/ or anywhere else in the vault."""
     if (root / "02-Areas" / f"{area}.md").is_file():
         return True
-    return any(p.is_file() for p in root.glob(f"0[0-6]-*/**/{area}.md"))
+    for top in sorted(p.name for p in root.glob("0[0-6]-*") if p.is_dir()):   # S16: project repositories not walked
+        if any(f"{area}.md" in fs and (Path(dp) / f"{area}.md").is_file() for dp, _, fs in walk_vault(root, top)):
+            return True
+    return False
 
 
 def fill(text: str, name: str, area: str, today: str) -> str:
@@ -60,6 +63,10 @@ def make(root: Path, name: str, area: str, parent: str) -> dict:
         return {"refused": f"{name!r} is not an English kebab-case name (letters, digits, single hyphens, no -vN)"}
     if not area_exists(root, area):
         return {"refused": f"no note named {area}.md: --area must name an existing area note"}
+    inside = [d for d in (root / parent, *(root / parent).parents) if root in d.parents and is_project_dir(d)]
+    if inside:
+        return {"refused": f"{inside[0].relative_to(root).as_posix()} is a project repository (.stratum-project): "
+                "a vault project cannot go inside it"}
     src, dest = root / TEMPLATE, root / parent / name
     if not (src / "project.md").is_file():
         return {"refused": f"no template at {TEMPLATE}/"}

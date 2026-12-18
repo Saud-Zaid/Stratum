@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-17",
+  "created": "2026-12-18",
   "project": "Stratum",
   "method": "tiktoken o200k_base first-party measurement",
   "metrics": {
@@ -19,11 +19,11 @@
     "session_ceiling_scope": "live payload of a standard session: dynamic injection plus session context",
     "s13_max_seconds": 5,
     "hit_rate_cadence_days": 14,
-    "schedule_established": "2026-12-17",
+    "schedule_established": "2026-12-18",
     "s16_max_log_lines": 200
   },
   "notes": "Release baseline: measured on the shipped files. The detached signature of a vault owner is not part of a release.",
   "version": "1.0.0",
-  "last_measured": "2026-12-17",
-  "content_hash": "af6c083f4351e69ac670175c522d98100bc9c277c707ef58f98657de4093a775"
+  "last_measured": "2026-12-18",
+  "content_hash": "f80e64bb072bfd1f0f632e0fabcdb01f5bae38bd74e23ec1eeef0ad91055a1dd"
 }

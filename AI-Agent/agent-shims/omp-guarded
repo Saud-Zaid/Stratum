@@ -1,0 +1,9 @@
+#!/bin/sh
+# omp-guarded (S16c C2): start omp with one home repository per session. The home is the repository of the folder it
+# starts in (or STRATUM_HOME_REPO), and the git shim of this folder comes first on PATH, so every git call of the
+# session passes AI-Agent/scripts/repo_guard.py. Arguments go to omp unchanged.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+STRATUM_HOME_REPO=${STRATUM_HOME_REPO:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
+PATH="$here:$PATH"
+export STRATUM_HOME_REPO PATH
+exec omp "$@"

@@ -2,6 +2,12 @@
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
+# The vault is a git repository: without git, setup would finish and every later command would fail (S18 O2).
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Write-Error "setup: git is required (https://git-scm.com/downloads)"
+    exit 1
+}
+
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     foreach ($d in @((Join-Path $HOME ".local\bin"), (Join-Path $HOME ".cargo\bin"), (Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $HOME }) "Programs\uv"))) {
         if (Test-Path -LiteralPath (Join-Path $d "uv.exe")) { $env:PATH = "$d;$env:PATH"; break }
@@ -12,8 +18,12 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+# The first setup downloads Python and the packages; a later one works offline from uv's cache (S18 O2).
 uv sync --locked --no-dev --no-editable
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) {
+    [Console]::Error.WriteLine("setup: uv could not install the runtime (see above). The first setup downloads Python and the packages: if you are offline, run setup.ps1 again when you are online.")
+    exit $LASTEXITCODE
+}
 
 # .venv\.stratum-lock-sha256 lets vault-python.ps1 and state.py notice a lock that moved after setup.
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "uv.lock").Hash.ToLower()

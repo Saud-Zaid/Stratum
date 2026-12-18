@@ -47,7 +47,9 @@ AI-Agent/state/tool-matrix.md
 AI-Agent/state/net-preflight.log
 AI-Agent/state/spool/
 
-# agent scratch space and the upgrade engine's working folders (installed.json and base/ ARE tracked: upgrades need them)
+# agent scratch space and the upgrade engine's working folders. installed.json and base/ are ignored here, so an
+# update's rewrite of them stays out of a zip install's git status; the release repository force-adds its first
+# copies, so a clone install keeps its merge base
 AI-Agent/scratch/
 # the data store: run outputs and downloads kept in the vault folder but out of Git and out of the Obsidian index
 stratum-data/
@@ -55,6 +57,8 @@ stratum-data/
 .vault-release/backups/
 .vault-release/staging/
 .vault-release/conflicts/
+.vault-release/base/
+.vault-release/installed.json
 
 # OS metadata and temporary credential prompts
 .DS_Store

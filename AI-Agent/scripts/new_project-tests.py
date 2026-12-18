@@ -118,6 +118,11 @@ if OVERLAY.is_dir():  # the owner's vault only: a member vault has no overlay, i
     )
     ok("T9-overlay-template-equals-the-owner-template", same, OVERLAY)
 
+(root / "01-Projects/Team").mkdir(parents=True, exist_ok=True)
+(root / "01-Projects/Team/.stratum-project").write_text("name: team\n", encoding="utf-8")
+rc, out = run(root, "inner", "--area", "Ops", "--parent", "01-Projects/Team/sub")
+ok("S16-refuses-a-folder-inside-a-project-repository", rc == 2 and "project repository" in out.get("refused", ""), out)
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"NEW-PROJECT-TESTS {P}/{len(R)}")
 for name, c, got in R:

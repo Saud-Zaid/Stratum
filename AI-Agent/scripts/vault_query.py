@@ -6,6 +6,7 @@
 usage:
   vault_query.py "<query>" [--this NOTE] [--json]     run one query; `this` is a note path relative to the vault
   vault_query.py --note NOTE [--block N] [--json]      run the dataview blocks of a note (this = that note)
+  any form: --include-projects also reads folders holding .stratum-project (project repositories, skipped by default)
   vault_query.py --coverage                            run every dataview block in the vault, report what is supported
 
 Supported: LIST [expr] and TABLE [WITHOUT ID] cols [AS alias]; FROM "folder", #tag, - and ( ) with AND/OR;
@@ -29,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _vaultlib as V  # noqa: E402
 
+INCLUDE_PROJECTS = False  # S16: --include-projects also reads marked project folders (their own repositories)
 CLAUSES = {"TABLE", "LIST", "TASK", "FROM", "WHERE", "SORT", "LIMIT", "FLATTEN", "GROUP"}
 FUNCS = {"date", "link", "contains", "icontains", "startswith", "endswith", "lower", "upper", "length", "default",
          "choice", "any", "all", "map", "filter"}
@@ -554,10 +556,13 @@ def walk_md(vault: Path, folders):
     seen = set()
     for f in folders if folders is not None else [""]:
         base = vault / f
+        if not INCLUDE_PROJECTS and any(V.is_project_dir(x) for x in (base, *base.parents) if vault in x.parents):
+            continue
         if base.is_dir():
             cands = []
             for dirpath, dirnames, filenames in os.walk(base):
-                dirnames[:] = sorted(d for d in dirnames if d not in V.SKIP_DIRS)
+                dirnames[:] = sorted(d for d in dirnames if d not in V.SKIP_DIRS
+                                     and (INCLUDE_PROJECTS or not V.is_project_dir(Path(dirpath) / d)))
                 cands += [Path(dirpath) / n for n in sorted(filenames) if n.endswith(".md")]
         else:
             one = base if f.endswith(".md") else vault / (f + ".md")
@@ -700,8 +705,9 @@ def coverage(vault: Path | None = None) -> dict:
 def main(argv=None) -> int:
     V.force_utf8_stdio()
     a = list(sys.argv[1:] if argv is None else argv)
-    as_json = "--json" in a
-    a = [x for x in a if x != "--json"]
+    global INCLUDE_PROJECTS
+    as_json, INCLUDE_PROJECTS = "--json" in a, "--include-projects" in a
+    a = [x for x in a if x not in ("--json", "--include-projects")]
 
     def opt(name):
         if name in a:

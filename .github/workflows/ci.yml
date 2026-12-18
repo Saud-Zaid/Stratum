@@ -54,12 +54,16 @@ jobs:
           git config user.name ci
           git config user.email ci@example.invalid
           sh .githooks/pre-commit
+      - name: Check the README (blocking here; warn-only in the commit hook)
+        run: uv run --no-project python AI-Agent/scripts/readme_check.py
       - name: Audit the dependencies
         run: uvx pip-audit
 
-  # The update between two real builds, as a member runs it: the last published release is installed and committed,
-  # this checkout is packed with the shipped exporter, the vault is updated with the new engine, the update is
-  # committed through the member's own hook, and the framework backup restores the bytes from before the update.
+  # The update a member runs, between two builds of this checkout (S14 D19): this checkout is packed as release N and
+  # installed as a member does, notes are edited and committed through the vault's hook, a next version N+1 is packed
+  # from the same tree with one changed note, and the vault updates with its OWN engine (the installed
+  # AI-Agent/scripts/upgrade_core.py). The update must keep the member's lines, raise no conflict, keep the hook
+  # executable, commit through the member's hook, and the framework backup must restore the bytes from before it.
   update-from-last-release:
     strategy:
       fail-fast: false
@@ -76,34 +80,56 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - name: Pack this checkout as the new release
-        run: uv run python AI-Agent/scripts/export_release.py --package --dist "$RUNNER_TEMP/new"
-      - name: Download the last published release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Pack this checkout as release N
+        run: uv run python AI-Agent/scripts/export_release.py --package --dist "$RUNNER_TEMP/n"
+      - name: Pack a next version N+1 from the same tree, with one changed note
         run: |
-          tag="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
-          echo "previous release: $tag"
-          gh release download "$tag" --pattern full.zip --dir "$RUNNER_TEMP/old"
-      - name: Install the last release as a member does
+          mkdir -p "$RUNNER_TEMP/next" && git archive HEAD | (cd "$RUNNER_TEMP/next" && tar -x)
+          uv run python - "$RUNNER_TEMP/next" "$RUNNER_TEMP/n1" <<'PY'
+          import re, sys
+          from pathlib import Path
+          tree, dist = Path(sys.argv[1]), Path(sys.argv[2])
+          sys.path.insert(0, str(tree / "AI-Agent/scripts"))
+          import export_release as E
+          head, n = re.match(r"^(.*?)(\d+)$", (tree / "VERSION").read_text(encoding="utf-8").strip()).groups()
+          (tree / "VERSION").write_text(f"{head}{int(n) + 1}\n", encoding="utf-8", newline="")
+          note = tree / "GETTING-STARTED.md"
+          note.write_text(note.read_text(encoding="utf-8") + "\nA line the next release adds.\n", encoding="utf-8", newline="")
+          E.write_manifest(tree)
+          E.build_archives(tree, dist)
+          PY
+      - name: Install release N as a member does, and edit notes
         run: |
           # python -m zipfile, not unzip (not assumed on Windows); it drops the 0755 bits, which setup gives back
-          uv run --no-project python -m zipfile -e "$RUNNER_TEMP/old/full.zip" "$RUNNER_TEMP/old-x"
-          root="$RUNNER_TEMP/old-x"
-          if [ ! -f "$root/VERSION" ]; then root="$(echo "$RUNNER_TEMP"/old-x/stratum-*)"; fi   # one root folder from beta.7 on
-          mv "$root" "$RUNNER_TEMP/vault" && cd "$RUNNER_TEMP/vault"
+          uv run --no-project python -m zipfile -e "$RUNNER_TEMP/n/full.zip" "$RUNNER_TEMP/n-x"
+          mv "$RUNNER_TEMP"/n-x/stratum-* "$RUNNER_TEMP/vault" && cd "$RUNNER_TEMP/vault"
           git init -q && git config user.name ci && git config user.email ci@example.invalid
-          git add -A && git commit -q -m "last release as installed"
+          git add -A && git commit -q -m "release N as installed"
           if [ "$RUNNER_OS" = "Windows" ]; then pwsh -File setup.ps1; else sh ./setup.sh; fi
           tr -d '\r\n' < VERSION > "$RUNNER_TEMP/old-version"
-      - name: Update with the new engine
+          # S16 P12 (the P0 case): a project repository with its own git, marked and ignored, whose note breaks the
+          # vault's note rules; the member's commit must still pass the hook and the update must change none of its files
+          if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.invalid GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.invalid
+          "$py" AI-Agent/scripts/project_repo.py new 01-Projects/team-site
+          printf '# Meeting\nNo frontmatter: the vault rules do not apply here.\n' > 01-Projects/team-site/meeting.md
+          git -C 01-Projects/team-site add -A && git -C 01-Projects/team-site commit -q -m meeting
+          printf '\nA line the member adds.\n' >> README.md
+          printf '\nmy-private/\n' >> .gitignore
+          git add -A && git commit -q -m "member notes" 2>&1 | tee "$RUNNER_TEMP/member.log"
+          grep -q "GATE CLEAR blocking=0" "$RUNNER_TEMP/member.log"
+      - name: Update to N+1 with the vault's own engine
         run: |
           cd "$RUNNER_TEMP/vault"
           if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
-          VAULT="$PWD" "$py" -B "$GITHUB_WORKSPACE/AI-Agent/scripts/upgrade_core.py" --from "$RUNNER_TEMP/new/full.zip" --yes | tee "$RUNNER_TEMP/update.log"
+          VAULT="$PWD" "$py" -B AI-Agent/scripts/upgrade_core.py --from "$RUNNER_TEMP/n1/full.zip" --yes | tee "$RUNNER_TEMP/update.log"
           grep -q "UPGRADE verify: GATE CLEAR" "$RUNNER_TEMP/update.log"
-          # the update leaves an unchanged hook at its old mode: the new setup gives the bits back
-          if [ "$RUNNER_OS" = "Windows" ]; then pwsh -File setup.ps1; else sh ./setup.sh; fi
+          if grep -q "CONFLICT" "$RUNNER_TEMP/update.log"; then echo "the update raised a conflict" >&2; exit 1; fi
+          grep -q "A line the member adds." README.md && grep -qx "my-private/" .gitignore
+          grep -q "A line the next release adds." GETTING-STARTED.md
+          if [ "$RUNNER_OS" != "Windows" ]; then test -x .githooks/pre-commit; fi
+          test -z "$(git -C 01-Projects/team-site status --porcelain)"   # S16: the update changes no project file
+          grep -qx "01-Projects/team-site/" .gitignore && test -z "$(git ls-files 01-Projects/team-site)"
       - name: Commit the update through the member's own hook
         run: |
           cd "$RUNNER_TEMP/vault"

@@ -7,19 +7,34 @@ Usage:
   python AI-Agent/scripts/upgrade_core.py --from <release.zip | release-dir | https://...zip --sha256 HEX>
                                            [--dry-run] [--yes] [--ack] [--no-sync] [--skip-verify]
 
-A release carries `release_manifest.json` (format_version 1, 2, or 3 when it ships note migrations, which engines from
-before S4 refuse): every file with its SHA-256 and a policy.
+A release carries `release_manifest.json` (format_version 1, 2, or 3 when it ships note migrations, which older engines
+refuse): every file with its SHA-256, a policy and, for an executable file, `"mode": "755"` (the engine writes the bit).
+The `lines` policy travels as `"policy": "merge", "merge": "lines"`, so an older engine (one that reads only sha256 and
+policy) applies the same release as a plain merge instead of refusing it.
   replace   core file: updated when the local copy is unmodified; a modified one is kept and the upstream copy is
             parked in .vault-release/conflicts/ (a modified `critical` file stops the upgrade: HIGH conflict-skew)
   merge     text file: three-way merge (base = what the last install/upgrade wrote, local, upstream); overlaps go to
             .vault-release/conflicts/ with markers and the local file is kept
+  lines     line list (.gitignore): the local lines in their order, less the lines the release took out since the base,
+            then the release's new lines; never a conflict, and a line only the member wrote is never removed
   union     JSON list: local items, then upstream items that are missing
   json-merge JSON object: upstream keys that are missing are added; local values win
+  keys      settings file (AI-Agent/owner.md): the local file as it is, plus each release `- key (hint): value` line
+            whose key it lacks, placed after the local line of the release's previous key. The key is the text before
+            ` (` or `: `, so an answer under an older hint stays. It travels as `"policy": "add-only", "add_keys":
+            true`, so an engine from before S18 leaves the file as it is
   add-only  created when missing, never overwritten        keep    never touched
+A file the new release no longer lists is deleted only when the installed release shipped it as replace, merge, lines,
+union or json-merge and it is unmodified; a modified one is kept and reported, and an add-only or keep file (state, the
+member's own folders) is kept without a word of conflict (KEEP). Migration rename steps are part of the plan, and a
+step moves a file only when it is unmodified (its hash is the installed one): it is then planned at its new path, so
+it is never also planned as removed. A file the member edited is never moved: it stays at its path, the
+release's copy is added at the new path, and the run prints KEPT-OLD-PATH <old> -> <new>. A delete step is planned
+like a file the release no longer lists.
 Nothing is written before the whole plan is known; before the first write the files it will change are saved in
 .vault-release/backups/ (restore with restore_pre_upgrade.py). Breaking changes write .vault-release/pending-review.json
 and need --ack. Source members are read in memory and never extracted (no Zip Slip). Standard library only.
-Note migrations (S3): the release's AI-Agent/scripts/migrations/notes/ are planned by note_migrate.py before any write
+Note migrations: the release's AI-Agent/scripts/migrations/notes/ are planned by note_migrate.py before any write
 and shown with the framework plan (counts, skip list, diff, the sync warning); a note that would lose or change a line
 stops the upgrade with nothing written. After the framework is written (or when the vault is already at this release,
 never over a newer one) they are applied with their own backup. Two restores then return to the tree before the
@@ -30,6 +45,8 @@ release_files.py.
 Exit code: 0 done (or nothing to do), 1 stopped (review needed, HIGH conflict-skew, conflicts left, verification failed,
 a refused note migration), 2 bad arguments, a bad release or a bad note migration file.
 """
+# The maintainer's stage labels, kept out of --help: engines from before S4 refuse format_version 3; an engine from
+# before S14 reads only sha256 and policy; note migrations came with S3; a member-edited file is never moved (rule 2).
 from __future__ import annotations
 
 import argparse
@@ -37,6 +54,7 @@ import difflib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +62,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -61,8 +80,11 @@ from release_files import (  # noqa: E402  # the shared file primitives; names k
 )
 
 MANIFEST_NAME = "release_manifest.json"
-EXECUTABLE_FILES = frozenset({".githooks/pre-commit", "setup.sh", "AI-Agent/vault-python"})
-POLICIES = {"replace", "merge", "union", "json-merge", "add-only", "keep"}
+EXECUTABLE_FILES = frozenset({".githooks/pre-commit", "setup.sh", "AI-Agent/vault-python"})  # even with no mode
+POLICIES = {"replace", "merge", "lines", "union", "json-merge", "keys", "add-only", "keep"}
+WIRE_ONLY = {"lines", "keys"}   # never a manifest's policy word: lines travels as merge, keys as add-only
+DELETABLE = {"replace", "merge", "lines", "union", "json-merge"}   # what an update may delete when a release drops it
+SETTING_KEY = re.compile(r"^- (.+?)(?= \(|: )")  # an owner.md setting's key: the text before its hint or «: »
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 MAX_ZIP = 256 * 1024 * 1024
 NOTE_MIGRATIONS = "AI-Agent/scripts/migrations/notes/"
@@ -135,6 +157,21 @@ class Source:
         raise UpgradeError(f"not a release directory or zip archive: {spec}")
 
 
+def _entry(rel: str, e: dict) -> dict:
+    """One manifest entry, checked: {sha256, policy, mode}. `"policy": "merge", "merge": "lines"` reads as lines,
+    `"policy": "add-only", "add_keys": true` as keys."""
+    pol, how, mode = e.get("policy", "replace"), e.get("merge", "text"), e.get("mode", "644")
+    if pol not in POLICIES - WIRE_ONLY or how not in ("text", "lines") or mode not in ("644", "755"):
+        raise UpgradeError(f"bad manifest entry for {rel}")
+    if len(e["sha256"]) != 64:
+        raise UpgradeError(f"bad manifest entry for {rel}")
+    if (pol, how) == ("merge", "lines"):
+        pol = "lines"
+    elif pol == "add-only" and e.get("add_keys") is True:
+        pol = "keys"
+    return {"sha256": e["sha256"], "policy": pol, "mode": mode}
+
+
 def load_manifest(raw: bytes) -> dict:
     try:
         m = json.loads(raw.decode("utf-8"))
@@ -144,10 +181,7 @@ def load_manifest(raw: bytes) -> dict:
         vtuple(m["version"])
         files = {}
         for rel, e in m["files"].items():
-            rel = safe_rel(rel)
-            if e.get("policy", "replace") not in POLICIES or len(e["sha256"]) != 64:
-                raise UpgradeError(f"bad manifest entry for {rel}")
-            files[rel] = {"sha256": e["sha256"], "policy": e.get("policy", "replace")}
+            files[safe_rel(rel)] = _entry(safe_rel(rel), e)
         out = {
             "format_version": fv,
             "version": m["version"],
@@ -261,59 +295,163 @@ def _json_merge(local: bytes, up: bytes) -> bytes:
     return (json.dumps(_json_deep(json.loads(local), json.loads(up)), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _lines_merge(base: bytes | None, local: bytes, up: bytes) -> bytes:
+    """The `lines` policy: the local lines in their order, less the lines the release took out since the base, then the
+    release's lines that are new since the base and not there yet. Without a base nothing is taken out. The local
+    file's line endings are kept."""
+    b = set(base.decode("utf-8").splitlines()) if base is not None else set()
+    u = up.decode("utf-8").splitlines()
+    dropped = b - set(u)
+    kept = [x for x in local.decode("utf-8").splitlines() if x not in dropped]
+    have = set(kept)
+    nl = "\r\n" if b"\r\n" in local else "\n"
+    return (nl.join(kept + [x for x in u if x not in have and x not in b]) + nl).encode("utf-8")
+
+
+def _setting_key(line: str) -> str | None:
+    m = SETTING_KEY.match(line)
+    return m.group(1) if m else None
+
+
+def _keys_merge(local: bytes, up: bytes) -> bytes:
+    """The `keys` policy: the local file unchanged, plus each release setting line whose key it lacks, after the local
+    line of the release's previous key (else after the last local setting line, else at the end). A complete local
+    file comes back byte for byte; the local line endings are kept."""
+    loc = local.decode("utf-8").splitlines()
+    keys = [_setting_key(x) for x in loc]
+    added, prev = False, None
+    for line in up.decode("utf-8").splitlines():
+        k = _setting_key(line)
+        if k is None:
+            continue
+        if k not in keys:
+            last = max((i for i, x in enumerate(keys) if x is not None), default=len(loc) - 1)
+            at = keys.index(prev) + 1 if prev is not None and prev in keys else last + 1
+            loc.insert(at, line)
+            keys.insert(at, k)
+            added = True
+        prev = k
+    if not added:
+        return local
+    nl = "\r\n" if b"\r\n" in local else "\n"
+    return (nl.join(loc) + nl).encode("utf-8")
+
+
+def _renames(root: Path, man: dict, from_v: str, base_files: dict) -> tuple[dict, dict]:
+    """The rename steps that will run, followed through several hops: ({new path: the file there now}, {old path: new
+    path}). A source moves only when its bytes are the installed ones and the target is free; a source the member
+    edited goes to the second dict and stays where it is."""
+    moved: dict[str, str] = {}
+    kept: dict[str, str] = {}
+    for st in (s for m in chain(man, from_v) for s in m["steps"] if s["op"] == "rename"):
+        for old, new in kept.items():  # a later hop renames the path an edited file would have had
+            if new == st["from"]:
+                kept[old] = st["to"]
+        on_disk = (root / st["from"]).is_file() and st["from"] not in moved.values()
+        fr = moved.get(st["from"]) or (st["from"] if on_disk else None)
+        if not fr or st["to"] in moved or (root / st["to"]).exists():
+            continue
+        moved.pop(st["from"], None)
+        if sha256((root / fr).read_bytes()) != base_files.get(fr):
+            kept[fr] = st["to"]
+        else:
+            moved[st["to"]] = fr
+    return moved, kept
+
+
 # ---------------------------------------------------------------- plan
+def _merge(rel: str, base: bytes | None, local: bytes, new: bytes) -> tuple:
+    """A modified merge file: ("update", rel, merged, info), or ("conflict", rel, why, bytes to park)."""
+    if base is None:
+        return ("conflict", rel, "local-modified-no-base", new)
+    text, n, engine = merge3(base.decode("utf-8"), local.decode("utf-8"), new.decode("utf-8"))
+    if n:
+        return ("conflict", rel, f"merge-conflict x{n} ({engine})", text.encode("utf-8"))
+    return ("update", rel, text.encode("utf-8"), f"merged ({engine})")
+
+
+def _decide(rel: str, pol: str, local: bytes | None, new: bytes, base_hash: str | None, base: bytes | None) -> tuple:
+    """One file the release lists: ("add" | "update", rel, bytes, info), ("conflict", rel, why, bytes) or () when
+    nothing changes. `base_hash` is what the installed release wrote there, `base` its bytes (merge and lines)."""
+    if local is None:
+        return ("add", rel, new, "")
+    if pol == "add-only" or sha256(local) == sha256(new):
+        return ()
+    if pol == "keys":
+        merged = _keys_merge(local, new)
+        return ("update", rel, merged, "keys") if merged != local else ()
+    if pol == "union":
+        return ("update", rel, _json_union(local, new), "union")
+    if pol == "json-merge":
+        return ("update", rel, _json_merge(local, new), "json-merge")
+    if base_hash == sha256(local):
+        return ("update", rel, new, "")
+    if pol == "lines":
+        return ("update", rel, _lines_merge(base, local, new), "lines")
+    if pol == "replace":
+        return ("conflict", rel, "local-modified", new)
+    return _merge(rel, base, local, new)
+
+
+def _mode_repairs(root: Path, man: dict, moved: dict, touched: set) -> list:
+    """("mode", rel, None, info) for each manifest-755 file the plan does not write that lacks its exec bit (an
+    extractor that drops modes, or a chmod by hand). Never on Windows, where the bit means nothing."""
+    if os.name == "nt":
+        return []
+    files = ((rel, root / moved.get(rel, rel)) for rel, e in sorted(man["files"].items()) if e["mode"] == "755")
+    lacking = [rel for rel, f in files if rel not in touched and f.is_file() and not os.access(f, os.X_OK)]
+    return [("mode", rel, None, "executable") for rel in lacking]
+
+
+def _dropped(root: Path, man: dict, base_files: dict, old_pol: dict, skip: set) -> tuple[list, list]:
+    """(acts, conflicts) for the files the installed release wrote and the new one no longer lists: deleted when the
+    installed release shipped them deletable and they are unmodified, kept and reported when modified, kept quietly
+    (KEEP) when it shipped them add-only or keep."""
+    acts, conflicts = [], []
+    for rel, h in sorted(base_files.items()):
+        f = root / rel
+        if rel in man["files"] or rel in skip or not f.is_file():
+            continue
+        if old_pol.get(rel) not in DELETABLE:
+            why = f"removed upstream; the installed release shipped it {old_pol.get(rel, 'with no policy')}"
+            acts.append(("keep", rel, None, why))
+        elif sha256(f.read_bytes()) == h:
+            acts.append(("delete", rel, None, "removed upstream"))
+        else:
+            conflicts.append((rel, "orphan-kept: removed upstream but modified locally", None))
+    return acts, conflicts
+
+
 def plan(root: Path, src: Source, installed: dict | None) -> dict:
-    """Decide every file; writes nothing. Entries: (kind, rel, bytes|None, info)."""
+    """Decide every file; writes nothing. Entries: (kind, rel, bytes|None, info). The migrations' renames come first:
+    an unmodified file moves and is decided at its new path on its old bytes, hash and base, and its old path is never
+    planned as removed; an edited one stays (kept-old-path) and the release's copy is added at the new path."""
     man = src.manifest
-    base_files = (installed or {}).get("files", {})
-    acts, conflicts, critical_hit = [], [], []
+    inst = installed or {}
+    base_files, old_pol = dict(inst.get("files", {})), dict(inst.get("policies", {}))
+    moved, kept = _renames(root, man, inst.get("version", "0.0.0"), base_files)
+    for to, fr in moved.items():
+        base_files[to], old_pol[to] = base_files[fr], old_pol.get(fr)
+    acts = [("kept-old-path", old, None, new) for old, new in kept.items()]
+    conflicts, critical_hit = [], []
     for rel, e in sorted(man["files"].items()):
         new = src.read(rel)
         if sha256(new) != e["sha256"]:
             raise UpgradeError(f"the release is damaged or tampered: {rel} does not match its manifest hash")
-        pol, dest = e["policy"], root / rel
-        local = dest.read_bytes() if dest.is_file() else None
-        if pol == "keep":
-            continue
-        if local is None:
-            acts.append(("add", rel, new, ""))
-            continue
-        if pol == "add-only" or sha256(local) == e["sha256"]:
-            continue
-        if pol == "union":
-            acts.append(("update", rel, _json_union(local, new), "union"))
-        elif pol == "json-merge":
-            acts.append(("update", rel, _json_merge(local, new), "json-merge"))
-        elif pol == "replace":
-            if base_files.get(rel) == sha256(local):
-                acts.append(("update", rel, new, ""))
-            else:
-                conflicts.append((rel, "local-modified", new))
-                if rel in man["critical"]:
-                    critical_hit.append(rel)
-        else:  # merge
-            base_f = root / RELEASE_DIR / "base" / rel
-            if base_files.get(rel) == sha256(local):
-                acts.append(("update", rel, new, ""))
-            elif base_f.is_file():
-                text, n, engine = merge3(base_f.read_text(encoding="utf-8"), local.decode("utf-8"), new.decode("utf-8"))
-                if n == 0:
-                    acts.append(("update", rel, text.encode("utf-8"), f"merged ({engine})"))
-                else:
-                    conflicts.append((rel, f"merge-conflict x{n} ({engine})", text.encode("utf-8")))
-                    if rel in man["critical"]:
-                        critical_hit.append(rel)
-            else:
-                conflicts.append((rel, "local-modified-no-base", new))
-                if rel in man["critical"]:
-                    critical_hit.append(rel)
-    for rel, h in sorted(base_files.items()):          # files the new release no longer has
-        if rel not in man["files"] and (root / rel).is_file():
-            if sha256((root / rel).read_bytes()) == h:
-                acts.append(("delete", rel, None, "removed upstream"))
-            else:
-                conflicts.append((rel, "orphan-kept: removed upstream but modified locally", None))
-    return {"acts": acts, "conflicts": conflicts, "critical": critical_hit}
+        at = moved.get(rel, rel)
+        local = (root / at).read_bytes() if (root / at).is_file() and (at != rel or rel not in moved.values()) else None
+        base_f = root / RELEASE_DIR / "base" / at
+        base = base_f.read_bytes() if e["policy"] in ("merge", "lines") and base_f.is_file() else None
+        act = () if e["policy"] == "keep" else _decide(rel, e["policy"], local, new, base_files.get(rel), base)
+        if act[:1] == ("conflict",):
+            conflicts.append(act[1:])
+            critical_hit += [rel] if rel in man["critical"] else []
+        elif act:
+            acts.append(act)
+    acts += _mode_repairs(root, man, moved, {a[1] for a in acts} | {c[0] for c in conflicts})
+    gone, orphans = _dropped(root, man, base_files, old_pol, set(moved) | set(moved.values()) | set(kept))
+    return {"acts": acts + gone, "conflicts": conflicts + orphans, "critical": critical_hit, "moved": moved,
+            "base_files": base_files}
 
 
 def chain(man: dict, installed_version: str) -> list:
@@ -338,6 +476,27 @@ def _prune_empty_parents(root: Path, rel: str) -> None:
         d = d.parent
 
 
+def _print_plan(p: dict, out: Callable[[str], object]) -> None:
+    """The plan as a run prints it: one line per act, then one per conflict."""
+    for kind, rel, _, info in p["acts"]:
+        if kind == "kept-old-path":
+            out(f"  KEPT-OLD-PATH {rel} -> {info}  (you edited it, so it stays where it is and the release's copy"
+                " is added at the new path; compare the two, and move yours with AI-Agent/scripts/vault_move.py)")
+        else:
+            out(f"  {kind.upper():7} {rel}" + (f"  ({info})" if info else ""))
+    for rel, why, _ in p["conflicts"]:
+        out(f"  CONFLICT {rel}: {why}")
+
+
+def _installed_record(man: dict, p: dict, installed: dict | None) -> dict:
+    """installed.json after a run: each file's hash and policy. A file kept locally after a conflict stays on its old
+    base hash, so the next upgrade still sees it as modified."""
+    files = {r: e["sha256"] for r, e in man["files"].items() if e["policy"] != "keep"}
+    if installed:
+        files |= {rel: p["base_files"].get(rel, files[rel]) for rel, _, _ in p["conflicts"] if rel in files}
+    return {"version": man["version"], "files": files, "policies": {r: e["policy"] for r, e in man["files"].items()}}
+
+
 def run_upgrade(root: Path, src: Source, dry_run=False, ack=False, no_sync=True, skip_verify=True, out=print) -> int:
     man = src.manifest
     installed = read_installed(root)
@@ -347,10 +506,7 @@ def run_upgrade(root: Path, src: Source, dry_run=False, ack=False, no_sync=True,
     p = plan(root, src, installed)
     from_v = installed["version"] if installed else "0.0.0"
     out(f"UPGRADE {from_v} -> {man['version']}  source={src.label}")
-    for kind, rel, _, info in p["acts"]:
-        out(f"  {kind.upper():7} {rel}" + (f"  ({info})" if info else ""))
-    for rel, why, _ in p["conflicts"]:
-        out(f"  CONFLICT {rel}: {why}")
+    _print_plan(p, out)
     items = review_items(man)
     if p["critical"]:
         out(f"UPGRADE stopped: HIGH conflict-skew on critical files {p['critical']}; nothing was written. Resolve them or take the release's copy from {RELEASE_DIR}/conflicts after a dry run.")
@@ -364,51 +520,44 @@ def run_upgrade(root: Path, src: Source, dry_run=False, ack=False, no_sync=True,
         write_atomic(root / RELEASE_DIR / "pending-review.json", (json.dumps({"version": man["version"], "items": items}, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         out(f"UPGRADE stopped: {len(items)} breaking change(s) to review in {RELEASE_DIR}/pending-review.json; run again with --ack")
         return 1
-    changed = [r for k, r, _, _ in p["acts"] if k in ("update", "delete")]
+    acts = [a for a in p["acts"] if a[0] not in ("keep", "kept-old-path")]
+    moved = p["moved"]
+    changed = [r for k, r, _, _ in acts if k in ("update", "delete")] + list(moved.values())
     if (root / MANIFEST_NAME).is_file():
         changed.append(MANIFEST_NAME)                   # the installed copy of the manifest moves with the files: back it up too
-    added = [r for k, r, _, _ in p["acts"] if k == "add"]
-    renames = [st for m in chain(man, from_v) for st in m["steps"]]
-    changed += [st["from"] for st in renames if st["op"] == "rename"] + [st["path"] for st in renames if st["op"] == "delete"]
+    added = [r for k, r, _, _ in acts if k == "add"]
     backup = None
     if installed:                                   # a first install has nothing to go back to
-        bases = [f"{RELEASE_DIR}/base/{r}" for r, e in man["files"].items() if e["policy"] == "merge"]   # the next merge's base moves with the files
-        backup = make_backup(root, changed + [b for b in bases if (root / b).is_file()],
-                             added + [b for b in bases if not (root / b).is_file()] + [st["to"] for st in renames if st["op"] == "rename"], from_v)
+        bases = [f"{RELEASE_DIR}/base/{r}" for r, e in man["files"].items() if e["policy"] in ("merge", "lines")]
+        have = [b for b in bases if (root / b).is_file()]  # the next merge's base moves with the files
+        backup = make_backup(root, changed + have, added + [b for b in bases if b not in have] + list(moved), from_v)
         out(f"UPGRADE backup {backup.relative_to(root).as_posix()}")
-    for st in renames:                                           # migrations first: the new layout, then the new content
-        if st["op"] == "rename" and (root / st["from"]).is_file() and not (root / st["to"]).exists():
-            data = (root / st["from"]).read_bytes()
-            write_atomic(root / st["to"], data, executable=(st["to"] in EXECUTABLE_FILES))
-            (root / st["from"]).unlink()
-            out(f"  MIGRATE rename {st['from']} -> {st['to']}")
-        elif st["op"] == "delete" and (root / st["path"]).is_file():
-            (root / st["path"]).unlink()
-            out(f"  MIGRATE delete {st['path']}")
-    for kind, rel, data, _ in p["acts"]:
+    for to, fr in moved.items():  # migrations first: the new layout, then the new content
+        (root / to).parent.mkdir(parents=True, exist_ok=True)
+        os.replace(root / fr, root / to)
+        _prune_empty_parents(root, fr)
+        out(f"  MIGRATE rename {fr} -> {to}")
+    for kind, rel, data, _ in acts:
         if kind == "delete":
             (root / rel).unlink()
             _prune_empty_parents(root, rel)
+        elif kind == "mode":
+            (root / rel).chmod((root / rel).stat().st_mode | 0o111)
         else:
-            write_atomic(root / rel, data, executable=(rel in EXECUTABLE_FILES))
+            write_atomic(root / rel, data, executable=man["files"][rel]["mode"] == "755" or rel in EXECUTABLE_FILES)
     _park(root, p)
-    new_installed = {"version": man["version"], "files": {r: e["sha256"] for r, e in man["files"].items() if e["policy"] != "keep"}}
-    # a file kept locally after a conflict stays on its old base hash, so the next upgrade still sees it as modified
-    for rel, _, _ in p["conflicts"]:
-        if rel in new_installed["files"] and installed:
-            new_installed["files"][rel] = installed["files"].get(rel, new_installed["files"][rel])
-    write_atomic(root / INSTALLED, (json.dumps(new_installed, indent=2) + "\n").encode("utf-8"))
+    write_atomic(root / INSTALLED, (json.dumps(_installed_record(man, p, installed), indent=2) + "\n").encode("utf-8"))
     try:
         write_atomic(root / MANIFEST_NAME, src.read(MANIFEST_NAME))   # an upgraded tree must not keep the old release's manifest (stale file list and version)
     except UpgradeError:
         pass
-    for rel, e in man["files"].items():                           # the base of the next three-way merge
-        if e["policy"] == "merge" and (root / rel).is_file() and not any(c[0] == rel for c in p["conflicts"]):
+    for rel, e in man["files"].items():  # the base of the next three-way merge
+        if e["policy"] in ("merge", "lines") and (root / rel).is_file() and all(c[0] != rel for c in p["conflicts"]):
             write_atomic(root / RELEASE_DIR / "base" / rel, src.read(rel))
     pr = root / RELEASE_DIR / "pending-review.json"
     if items and ack and pr.is_file():
         pr.unlink()
-    out(f"UPGRADE applied {len(p['acts'])} change(s); {len(p['conflicts'])} left in {RELEASE_DIR}/conflicts")
+    out(f"UPGRADE applied {len(acts)} change(s); {len(p['conflicts'])} left in {RELEASE_DIR}/conflicts")
     rc = 1 if p["conflicts"] else 0
     if not no_sync:
         rc = max(rc, _sync(root, out))
@@ -569,11 +718,12 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     text = (__doc__ or "").strip()
-    ap = argparse.ArgumentParser(prog="upgrade_core", description=text.splitlines()[0], epilog=text, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="upgrade_core", description=text,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="compare the tree with what the last release wrote")
     ap.add_argument("--from", dest="source", default="", help="release archive, directory or https URL")
     ap.add_argument("--sha256", default="", help="SHA-256 of the archive")
-    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
     ap.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     ap.add_argument("--ack", action="store_true", help="acknowledge the breaking changes listed in pending-review.json")
     ap.add_argument("--no-sync", action="store_true", help="do not run uv sync")
