@@ -1177,11 +1177,11 @@
     },
     "CHANGELOG.md": {
       "policy": "replace",
-      "sha256": "0a0f896fc34b91743141d2f746383a32f4768cddfccc2a2cf36d5b44a8053eb6"
+      "sha256": "81ec8319ab02498cdbc79dc608deaf64d6408be32d20c89d64f0325e55f2799d"
     },
     "CITATION.cff": {
       "policy": "replace",
-      "sha256": "92ec8eb13a428458bcb7b7bc5001cd8d2d48fb58039fe9e1e9f1601e7caf5817"
+      "sha256": "45aeafe0298ce57af7aab35dd31e230f1479ba1208e60ce8ab33581ffbc95ec2"
     },
     "CLAUDE.md": {
       "policy": "merge",
@@ -1229,7 +1229,7 @@
     },
     "README.md": {
       "policy": "merge",
-      "sha256": "5202e8e533b46b69249c6aaf3c7d4f810c350fdaedcd0ce88070c3a371dc4114"
+      "sha256": "bfc022d43e36ab30c27d7270b081d874098c991f33fe3f6cda669c4bc269af51"
     },
     "SECURITY.md": {
       "policy": "replace",
