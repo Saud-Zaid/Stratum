@@ -835,6 +835,7 @@ def only_frontmatter_differs(root: Path, name: str, rel: str) -> bool:
         return False
 
     def body(b: bytes) -> bytes:
+        b = b.replace(b"\r\n", b"\n")  # an editor or Python on Windows writes CRLF; the line ending is no edit
         return b.split(b"\n---\n", 1)[-1] if b.startswith(b"---\n") else b
 
     return body(base.read_bytes()) == body((root / rel).read_bytes())

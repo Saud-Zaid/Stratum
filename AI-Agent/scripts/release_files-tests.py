@@ -86,11 +86,13 @@ rf.write_atomic(exe, b"#!/bin/sh\n", executable=True)
 rf.write_atomic(kept, b"new")
 rf.write_atomic(forced, b"new", mode=0o640)
 modes = {p.name: oct(mode_of(p)) for p in (new, exe, kept, forced)}
+WANT_MODES = {"new.txt": "0o644", "run.sh": "0o755", "kept.txt": "0o600", "forced.txt": "0o640"}
 ok(
     "T5-write-atomic-writes-bytes-with-the-right-mode",
     new.read_bytes() == b"hello\n"
     and kept.read_bytes() == b"new"
-    and modes == {"new.txt": "0o644", "run.sh": "0o755", "kept.txt": "0o600", "forced.txt": "0o640"},
+    # Windows keeps no POSIX modes (every file reads 0o666), so only the bytes are checked there
+    and (os.name == "nt" or modes == WANT_MODES),
     modes,
 )
 left = sorted(p.name for p in d.rglob(".upgrade-*"))

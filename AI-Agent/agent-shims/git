@@ -13,8 +13,15 @@ for d in $PATH; do
 done
 IFS=$old_ifs
 [ -n "$real" ] || { echo "git shim: no git on PATH besides $here" >&2; exit 127; }
+# the vault's own Python first: on Windows python3 is often missing, and a missing Python must not skip the guard
+py=${STRATUM_PYTHON:-}
+for c in "$here/../../.venv/bin/python" "$here/../../.venv/Scripts/python.exe" python3 python; do
+  [ -n "$py" ] && break
+  case $c in /*) [ -x "$c" ] && py=$c ;; *) command -v "$c" >/dev/null 2>&1 && py=$c ;; esac
+done
 if [ -z "$STRATUM_GUARD_ACTIVE" ] && [ -f "$here/../scripts/repo_guard.py" ]; then
-  STRATUM_GUARD_ACTIVE=1 "${STRATUM_PYTHON:-python3}" "$here/../scripts/repo_guard.py" argv --cwd "$PWD" -- "$@" >&2
+  [ -n "$py" ] || { echo "git shim: no Python found, so repo_guard did not run" >&2; py=python3; }
+  STRATUM_GUARD_ACTIVE=1 "$py" "$here/../scripts/repo_guard.py" argv --cwd "$PWD" -- "$@" >&2
   [ $? -eq 2 ] && exit 2
 fi
 exec "$real" "$@"

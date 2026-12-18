@@ -30,7 +30,8 @@ sys.path.insert(0, str(HERE))
 from _vaultlib import scrub_git_env  # noqa: E402
 
 scrub_git_env()  # a hook's GIT_DIR / GIT_INDEX_FILE must not reach the scratch repositories
-TMP = Path(tempfile.mkdtemp(prefix="nested-"))
+# resolve: Windows hands out a short 8.3 temp path (RUNNER~1) and macOS a /var link; the code reports the real one
+TMP = Path(tempfile.mkdtemp(prefix="nested-")).resolve()
 
 
 def ok(name: str, cond: object, got: object = "") -> None:

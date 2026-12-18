@@ -256,7 +256,7 @@
     "AI-Agent/agent-shims/git": {
       "mode": "755",
       "policy": "replace",
-      "sha256": "00c000656f75ec70d60ef578ca49683a6ff72beb38aa4fdd7a50fe1f63a7f748"
+      "sha256": "244c2ea818dce80bacbb4d2289c409f37c0900259ca1187130e1f3d411ddfa0d"
     },
     "AI-Agent/agent-shims/goose-guarded": {
       "mode": "755",
@@ -504,11 +504,11 @@
     },
     "AI-Agent/scripts/blueprint-tests.py": {
       "policy": "replace",
-      "sha256": "d0605b85726e7eead608faeb8ed89c2f5a24aca2bd23453a106a5ae61102f524"
+      "sha256": "cc60b5937e45a4b96addce00c07b1eaf1c639eace516456aef1fa1b9563fb99f"
     },
     "AI-Agent/scripts/blueprint.py": {
       "policy": "replace",
-      "sha256": "f2edfcb8a1af94184add2ca71c5aebf54aa3e2c51a5ed33944a1fc2c349cdc7f"
+      "sha256": "69e0d832a0d0c4dc825962658982e3f0cc028cd56d37c114b2012b95527704de"
     },
     "AI-Agent/scripts/cli_contract-tests.py": {
       "policy": "replace",
@@ -680,7 +680,7 @@
     },
     "AI-Agent/scripts/nested-tests.py": {
       "policy": "replace",
-      "sha256": "30ba76ee17279edd1fefdaaaf7bdb6123bda5f1a403cdb0f52f786aa8bf6a2bf"
+      "sha256": "ff58dd3b309d32fb78959edb66a19a749c792e2cb956a3361444212314bb1e52"
     },
     "AI-Agent/scripts/new_project-tests.py": {
       "policy": "replace",
@@ -716,7 +716,7 @@
     },
     "AI-Agent/scripts/project_repo-tests.py": {
       "policy": "replace",
-      "sha256": "66a5fc5feba51a1336b5b5576563b3b72e20443a3b86bf87f1ffcf9bb52c0edb"
+      "sha256": "bb1f9364acf0184741635c36deed04840aee6424300ebfa0b16c10bbfee1acd4"
     },
     "AI-Agent/scripts/project_repo.py": {
       "policy": "replace",
@@ -732,7 +732,7 @@
     },
     "AI-Agent/scripts/release_files-tests.py": {
       "policy": "replace",
-      "sha256": "d846e8172bd8270367207e00d2dd86911c927e7645d38fd749372720196e2030"
+      "sha256": "4598c9786edd36726952f0a26469e5de5dc60f91c2263b18fe0cdd40c105cb73"
     },
     "AI-Agent/scripts/release_files.py": {
       "policy": "replace",
@@ -740,7 +740,7 @@
     },
     "AI-Agent/scripts/repo_guard-tests.py": {
       "policy": "replace",
-      "sha256": "dbb56e2a9c9f34beb0d6a7e5bf09cc6ad39e60e9151225e7ca65132316b9ca79"
+      "sha256": "eafd9bd28b003bbfb2eba0892e7adba25164e4862a4a0c5512daceaa0fc1bb37"
     },
     "AI-Agent/scripts/repo_guard.py": {
       "policy": "replace",
@@ -1177,7 +1177,7 @@
     },
     "CHANGELOG.md": {
       "policy": "replace",
-      "sha256": "96f9340da77d192783aeee8cbfddf58d947b48c2b866e62d5e5412cd82ec456d"
+      "sha256": "e9d87f6a98a08ba0f2bdcb9e4a0eb248966b802d5835fff084fac3f3167b78cc"
     },
     "CITATION.cff": {
       "policy": "replace",
