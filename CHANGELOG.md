@@ -4,6 +4,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+- The README shows a real blocked commit, lists the supported agents and the features new in beta.10, says what leaves your machine, gives the Windows commands and explains the license in one plain sentence. Three statements that did not match `AGENTS.md` are corrected.
+
 ## [1.0.0-beta.11] - 2026-12-18
 
 ### Fixed
