@@ -137,11 +137,15 @@ guarded = ast.parse(
 ok("T3-a-walk-that-prunes-the-marker-passes", walks(guarded) == [], walks(guarded))
 scoped = ast.parse("def skills(root):\n    return list((root / 'AI-Agent/skills').rglob('*.md'))\n")
 ok("T4-a-walk-of-a-fixed-sub-folder-passes", walks(scoped) == [], walks(scoped))
+# a release tree drops the mother-vault scripts, so their allow rows have no file there
+IN_RELEASE = not (HERE.parent / "release-overlay").is_dir()
 stale = sorted(
     f"{f}:{fn}"
     for f, fn in ALLOW
     if not (HERE / f).is_file()
-    or fn
+    and not IN_RELEASE
+    or (HERE / f).is_file()
+    and fn
     not in {
         n.name
         for n in ast.walk(ast.parse((HERE / f).read_text(encoding="utf-8")))

@@ -20,7 +20,10 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# the member hooks: the overlay in the mother vault, the root .githooks in a release tree
 OVERLAY_HOOKS = HERE.parent / "release-overlay/.githooks"
+if not OVERLAY_HOOKS.is_dir():
+    OVERLAY_HOOKS = HERE.parent.parent / ".githooks"
 PY = sys.executable
 R: list = []
 sys.path.insert(0, str(HERE))

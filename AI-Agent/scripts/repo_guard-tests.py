@@ -149,6 +149,16 @@ r = subprocess.run(["git", "-C", str(st), "status"], **run, check=False)
 ok("S1 the git shim stops a call into another level in block mode", r.returncode == 2 and "other-repo" in r.stderr, r)
 r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **run, check=False)
 ok("S2 the git shim runs the real git for the home repository", r.returncode == 0 and r.stdout == real, r)
+# macOS: /var is a link to /private/var, so the home path and git's path differ only by a link
+link = v.parent / "v-link"
+try:
+    link.symlink_to(v, target_is_directory=True)
+except OSError:
+    link = None
+if link is not None:
+    env3 = dict(env, STRATUM_HOME_REPO=str(link))
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **dict(run, env=env3, cwd=link), check=False)
+    ok("S2b the git shim takes a home path reached through a link as the home repository", r.returncode == 0, r)
 
 F = [n for n, c, _ in R if not c]
 print(f"REPO-GUARD-TESTS {len(R) - len(F)}/{len(R)}")

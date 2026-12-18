@@ -680,7 +680,7 @@
     },
     "AI-Agent/scripts/nested-tests.py": {
       "policy": "replace",
-      "sha256": "b3265e4c3305877829c8e7c45f4f6c9c014f0a5b9b5d74d6814d70f128d04f79"
+      "sha256": "30ba76ee17279edd1fefdaaaf7bdb6123bda5f1a403cdb0f52f786aa8bf6a2bf"
     },
     "AI-Agent/scripts/new_project-tests.py": {
       "policy": "replace",
@@ -740,11 +740,11 @@
     },
     "AI-Agent/scripts/repo_guard-tests.py": {
       "policy": "replace",
-      "sha256": "bee84054f53cc8122d5d4226ba4ab0d7e70a605a2d8a752d7394210635042ab2"
+      "sha256": "dbb56e2a9c9f34beb0d6a7e5bf09cc6ad39e60e9151225e7ca65132316b9ca79"
     },
     "AI-Agent/scripts/repo_guard.py": {
       "policy": "replace",
-      "sha256": "cb22d1cb7799e39edbd4d0cb2c7fc3b535178d0a82a162e1ef32c3813c044627"
+      "sha256": "29308452327a4f8acf91881bc3af0930148fad1373e9dc7bc72e4259668df60b"
     },
     "AI-Agent/scripts/restore_pre_upgrade.py": {
       "policy": "replace",
@@ -892,7 +892,7 @@
     },
     "AI-Agent/scripts/walk_guard-tests.py": {
       "policy": "replace",
-      "sha256": "cd2b60a60d44182ba117f96a535124d080b1fe8a0419892089bf476982bcc0b6"
+      "sha256": "7be8fcdae0a81e707401c369e7342f3ae0177aeff937316113bc1d6749b6c246"
     },
     "AI-Agent/skills/README.md": {
       "policy": "replace",

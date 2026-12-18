@@ -156,7 +156,8 @@ class Guard:
             self.add("unresolved", f"git {sub}: the repository is known only when the command runs")
             return
         repo = (gd.parent if gd.name == ".git" else gd) if gd is not None else self.located(where, sub)
-        if self.home is not None and repo is not None and repo != self.home:
+        # realpath: on macOS /var is a link to /private/var, and git reports the resolved path
+        if self.home is not None and repo is not None and os.path.realpath(repo) != os.path.realpath(self.home):
             self.add("other-repo", f"git {sub} runs on {repo}, not on this session's home repository {self.home}")
         if sub == "clean" and _forces(rest) >= 2:
             self.add("clean-ff", f"git clean {' '.join(rest)} in {repo}: force given twice deletes nested repositories")
