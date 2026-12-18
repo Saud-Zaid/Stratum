@@ -129,9 +129,10 @@ def read_installed(root: Path) -> dict | None:
 
 
 def _installed_from_manifest(root: Path) -> dict | None:
-    """A `git clone` install has no .vault-release/installed.json but ships release_manifest.json: what the manifest
-    lists (minus the keep-policy files) is exactly what was installed. The result carries source=release_manifest so
-    callers can say so."""
+    """A `git clone` or zip install has no .vault-release/installed.json but ships release_manifest.json: what the
+    manifest lists (minus the keep-policy files) is exactly what was installed, with each file's policy (an update
+    never deletes a file the installed release marked add-only or keep). The result carries source=release_manifest
+    so callers can say so."""
     f = root / "release_manifest.json"
     if not f.is_file():
         return None
@@ -139,9 +140,20 @@ def _installed_from_manifest(root: Path) -> dict | None:
         man = json.loads(f.read_text(encoding="utf-8"))
         vtuple(man["version"])
         files = {r: e["sha256"] for r, e in man["files"].items() if e.get("policy", "replace") != "keep"}
+        policies = {r: e.get("policy", "replace") for r, e in man["files"].items()}
     except (ValueError, KeyError, TypeError, AttributeError, UpgradeError):
         return None
-    return {"version": man["version"], "files": files, "source": "release_manifest"}
+    return {"version": man["version"], "files": files, "policies": policies, "source": "release_manifest"}
+
+
+def listed_paths(root: Path) -> set[str] | None:
+    """Every path the vault's release_manifest.json lists, None when there is none or it does not read. The live
+    counters of an installed release count only these (S17 D11): a member's own skill or script is not the release's."""
+    try:
+        files = json.loads((root / "release_manifest.json").read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return set(files) if isinstance(files, dict) else None
 
 
 def make_backup(root: Path, paths: list[str], added: list[str], version_before: str) -> Path:

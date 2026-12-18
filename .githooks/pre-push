@@ -1,0 +1,25 @@
+#!/bin/sh
+# pre-push guard (S16c A3, warn-only by default): a push to a remote that is not on the remotes: list of the
+# .stratum-project file at this repository's root prints one warning. AI-Agent/owner.md project_push_guard:
+# warn | block | off. Git gives the remote's name and URL as $1 and $2.
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+cd "$ROOT" || exit 1
+[ -f .stratum-project ] || exit 0
+[ -f AI-Agent/scripts/project_repo.py ] || exit 0
+PYTHONUTF8=1
+export PYTHONUTF8
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH
+if [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+  PY=.venv/Scripts/python.exe
+else
+  PY=AI-Agent/vault-python
+fi
+# S16d K1: the check exits 3 only to block; any other nonzero exit (a crash) warns and the push goes on.
+"$PY" AI-Agent/scripts/project_repo.py --vault "$ROOT" push-check "$1" "$2"
+rc=$?
+[ "$rc" -eq 3 ] && exit 1
+[ "$rc" -eq 0 ] || echo "warning: AI-Agent/scripts/project_repo.py push-check failed (exit $rc); the push goes on without the remote check." >&2
+exit 0

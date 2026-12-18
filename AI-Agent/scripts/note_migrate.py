@@ -47,6 +47,7 @@ FILE_NAME = re.compile(r"^\d{4}-[a-z0-9][a-z0-9-]*\.py$")
 KEY = re.compile(r"^[A-Za-z_][\w-]*:(\s|$)")
 ID_LINE = re.compile(r"^id:(\s|$)")
 FREE_MARGIN = 50_000_000
+PROJECT_MARKER = ".stratum-project"  # S16: _vaultlib.PROJECT_MARKER (this file is standard library only, so a copy)
 SHOW = 20  # skip and refusal lines printed; the rest are in the files
 SHOW_DIFF = 200  # diff lines a rehearsal prints; the whole diff is in diff.patch
 TRANSFORM_ERRORS = (ArithmeticError, AttributeError, LookupError, NameError, RuntimeError, TypeError, ValueError)
@@ -147,13 +148,24 @@ def _keys(block: list[str]) -> tuple[str, bool]:
     return "", has_id
 
 
-def notes(root: Path, prefixes: tuple) -> list[str]:
-    """The .md files under the prefixes, as vault-relative paths (a symlinked folder is not entered)."""
+def notes(root: Path, prefixes: tuple, projects: set | None = None) -> list[str]:
+    """The .md files under the prefixes, as vault-relative paths (a symlinked folder is not entered). A folder holding
+    the project marker is its own git repository (S16): it is not entered, and its path is added to `projects`."""
     found = set()
     for pre in prefixes:
         base = root / pre
-        if base.is_dir() and not base.is_symlink():
-            found.update(p.relative_to(root).as_posix() for p in base.rglob("*.md") if p.is_symlink() or p.is_file())
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            d = Path(dirpath)
+            if PROJECT_MARKER in filenames:
+                dirnames[:] = []
+                if projects is not None:
+                    projects.add(d.relative_to(root).as_posix())
+                continue
+            for f in filenames:
+                if f.endswith(".md") and ((d / f).is_symlink() or (d / f).is_file()):
+                    found.add((d / f).relative_to(root).as_posix())
     return sorted(found)
 
 
@@ -218,9 +230,9 @@ def _plan_note(root: Path, m: dict, rel: str, texts: dict, p: dict) -> None:
 def plan(root: Path, migs: list[dict], ledger: dict) -> dict:
     """Pending migrations over their notes, and applied ones over their reverted notes; nothing is written.
 
-    Returns {pending, again, changes {rel: [old, new]}, steps [{id, rel, before, after}], skips, refused}."""
+    Returns {pending, again, changes {rel: [old, new]}, steps [{id, rel, before, after}], skips, refused, projects}."""
     done = {e["id"]: e for e in ledger["applied"]}
-    p: dict = {"pending": [], "again": [], "changes": {}, "steps": [], "skips": [], "refused": []}
+    p: dict = {"pending": [], "again": [], "changes": {}, "steps": [], "skips": [], "refused": [], "projects": set()}
     texts: dict = {}
     for m in migs:
         if m["id"] in done:
@@ -228,7 +240,7 @@ def plan(root: Path, migs: list[dict], ledger: dict) -> dict:
             p["again"] += rels
         else:
             p["pending"].append(m["id"])
-            rels = notes(root, m["prefixes"])
+            rels = notes(root, m["prefixes"], p["projects"])
         for rel in rels:
             _plan_note(root, m, rel, texts, p)
     return p
@@ -244,6 +256,8 @@ def report(p: dict, out: Callable) -> None:
         f" ({len(p['again'])} changed back since, applied again); {len(p['skips'])} skipped {reasons};"
         f" {len(p['refused'])} refused"
     )
+    for prj in sorted(p.get("projects", ())):
+        out(f"  PROJECT {prj}: not migrated (a project repository with its own git, {PROJECT_MARKER})")
     for mid, rel, why in p["skips"][:SHOW]:
         out(f"  SKIP    {mid} {rel}: {why}")
     for mid, rel, why in p["refused"][:SHOW]:
@@ -409,8 +423,7 @@ def _args(argv: list[str] | None) -> argparse.Namespace:
     text = (__doc__ or "").strip()
     ap = argparse.ArgumentParser(
         prog="note_migrate",
-        description=text.splitlines()[0],
-        epilog=text,
+        description=text,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )

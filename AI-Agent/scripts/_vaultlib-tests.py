@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import unicodedata
 from datetime import date
 from pathlib import Path
 
@@ -123,6 +124,38 @@ try:
     # T7: iter_md(include_readme=True) adds README.md, still skips system dirs
     got = {L.rel(p) for p in L.iter_md(include_readme=True)}
     ok("T7-iter_md-readme", got == {"a.md", "README.md", "sub/c.md"}, str(sorted(got)))
+
+    # T7b-T7g (S16 P1): a folder holding .stratum-project is a project repository; vault walks prune it
+    PV = TMP / "s16-projects"
+    for _rel in ("n.md", "01-Projects/team/.stratum-project", "01-Projects/team/notes/m.md",
+                 "01-Projects/team/README.md", "01-Projects/plain/p.md", "01-Projects/team/deep/.stratum-project",
+                 "01-Projects/root-marker-like/.stratum-project-not"):
+        (PV / _rel).parent.mkdir(parents=True, exist_ok=True)
+        (PV / _rel).write_text("x", encoding="utf-8")
+    (PV / "01-Projects/team/gone.md").symlink_to(PV / "missing.md")
+    (PV / ".stratum-project").write_text("x", encoding="utf-8")   # a marker at the vault root does not hide the vault
+    L.VAULT = PV
+    got = {L.rel(p) for p in L.iter_md(include_readme=True)}
+    ok("T7b-iter_md-skips-a-marked-project", got == {"n.md", "01-Projects/plain/p.md"}, str(sorted(got)))
+    ok("T7c-iter_md-prefix-inside-a-project-yields-nothing",
+       list(L.iter_md("01-Projects/team/notes")) == [] and list(L.iter_md("01-Projects/team")) == [])
+    ok("T7d-is_project_dir", L.is_project_dir(PV / "01-Projects/team")
+       and not L.is_project_dir(PV / "01-Projects/plain")
+       and not L.is_project_dir(PV / "01-Projects/root-marker-like") and not L.is_project_dir(PV / "n.md"))
+    seen = [Path(d).relative_to(PV).as_posix() for d, _, _ in L.walk_vault(PV)]
+    ok("T7e-walk_vault-never-yields-a-project-folder",
+       seen and not any(s.startswith("01-Projects/team") for s in seen), str(seen))
+    ok("T7f-broken_md_symlinks-skips-a-project", L.broken_md_symlinks() == [], str(L.broken_md_symlinks()))
+    _nfd = unicodedata.normalize("NFD", _U(r"\u0622-proj"))   # an Arabic name that decomposes, as macOS may list it
+    (PV / _nfd).mkdir()
+    (PV / _nfd / "a.md").write_text("x", encoding="utf-8")
+    (PV / _nfd / ".stratum-project").write_text("x", encoding="utf-8")
+    (PV / _U(r"\u0622-open")).mkdir()
+    (PV / _U(r"\u0622-open") / "b.md").write_text("x", encoding="utf-8")
+    got = {L.rel(p) for p in L.iter_md()}
+    ok("T7g-arabic-names-walk-and-open",
+       got == {"n.md", "01-Projects/plain/p.md", _U(r"\u0622-open/b.md")}, str(sorted(got)))
+    L.VAULT = TMP
 
     # T8: rel() gives vault-relative paths
     ok("T8-rel-basic", L.rel(TMP / "x.md") == "x.md"

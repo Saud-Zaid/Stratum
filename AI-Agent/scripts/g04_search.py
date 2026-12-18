@@ -25,7 +25,7 @@ import os
 import re
 import sys
 
-from _vaultlib import VAULT, force_utf8_stdio, leaf_sections, locale_value, normalize_ar, read, standard_parser
+from _vaultlib import VAULT, force_utf8_stdio, iter_md, leaf_sections, locale_value, normalize_ar, read, standard_parser
 
 SCOPES = {
     "agent": ["AI-Agent"],
@@ -52,7 +52,7 @@ def iter_files(scope: str = "all") -> list:
         base = VAULT / d
         if not base.is_dir():
             continue
-        for p in base.rglob("*.md"):
+        for p in iter_md(d, include_readme=True):   # S16: no system folder, no marked project folder
             if any(s in p.as_posix() for s in SKIP):
                 continue
             out.append(p)

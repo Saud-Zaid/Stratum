@@ -3,6 +3,12 @@
 set -eu
 cd "$(dirname "$0")"
 
+# The vault is a git repository: without git, setup would finish and every later command would fail (S18 O2).
+if ! command -v git >/dev/null 2>&1; then
+  echo "setup: git is required (https://git-scm.com/downloads)" >&2
+  exit 1
+fi
+
 if ! command -v uv >/dev/null 2>&1; then
   for d in "$HOME/.local/bin" "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
     if [ -x "$d/uv" ]; then PATH="$d:$PATH"; export PATH; break; fi
@@ -13,7 +19,12 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-uv sync --locked --no-dev --no-editable
+# The first setup downloads Python and the packages; a later one works offline from uv's cache (S18 O2).
+if ! uv sync --locked --no-dev --no-editable; then
+  echo "setup: uv could not install the runtime (see above). The first setup downloads Python and the packages:" \
+    "if you are offline, run sh setup.sh again when you are online." >&2
+  exit 1
+fi
 
 # .venv/.stratum-lock-sha256 lets vault-python and state.py notice a lock that moved after setup (U-49).
 if command -v sha256sum >/dev/null 2>&1; then
@@ -29,9 +40,13 @@ PYTHONPATH="AI-Agent/scripts" .venv/bin/python -c "from _vaultlib import ensure_
 PYTHONUTF8=1 .venv/bin/python -c "import stratum_cli.main" || { echo "setup: stratum_cli failed to import" >&2; exit 1; }
 PYTHONUTF8=1 .venv/bin/stratum-state --help >/dev/null 2>&1 || echo "setup: warning: stratum-state --help did not run" >&2
 
-# An extractor that drops file modes (Python's zipfile, some unzip tools) leaves these at 0644, and git then skips the
-# hook without a word: give them back their executable bits before the hook is switched on.
-for f in .githooks/pre-commit AI-Agent/vault-python setup.sh; do
+# An extractor that drops file modes (Python's zipfile, some unzip tools) leaves executables at 0644, and git then skips
+# a hook without a word: give the bit back to the four below and to every file release_manifest.json marks 755,
+# before the hook is switched on.
+{
+  printf '%s\n' .githooks/pre-commit .githooks/pre-push AI-Agent/vault-python setup.sh
+  [ -f release_manifest.json ] && PYTHONUTF8=1 .venv/bin/python -c "import json; m = json.load(open('release_manifest.json', encoding='utf-8')); print('\n'.join(r for r, e in m['files'].items() if e.get('mode') == '755'))"
+} | while IFS= read -r f; do
   if [ -f "$f" ]; then chmod +x "$f"; fi
 done
 

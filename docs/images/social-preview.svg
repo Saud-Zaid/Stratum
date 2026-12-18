@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1280" height="640" fill="#0d1117"/>
+<rect x="0" y="600" width="1280" height="40" fill="#7c3aed"/>
+<text x="96" y="250" font-size="112" font-weight="700" fill="#f0f6fc">Stratum</text>
+<text x="96" y="340" font-size="38" fill="#c9d1d9">An Obsidian vault for AI agents:</text>
+<text x="96" y="392" font-size="38" fill="#c9d1d9">PARA and Zettelkasten notes, checked by</text>
+<text x="96" y="444" font-size="38" fill="#c9d1d9">a commit gate instead of trust.</text>
+<text x="96" y="540" font-size="26" fill="#a78bfa">github.com/Saud-Zaid/Stratum</text>
+</svg>

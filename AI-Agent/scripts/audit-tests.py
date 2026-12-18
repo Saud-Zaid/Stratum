@@ -549,7 +549,7 @@ ok("R19: an escaped pipe inside a table cell still names the note", len(finds("A
 ok("R19: placeholders and empty targets are not flagged", finds("A.md", "x [[<% tp.file.title %>]] [[...]] [[{{name}}]]\n", "R19-missing-note") == [])
 ok("R19: code spans and fenced code are not flagged", finds("A.md", f"`[[{NOPE}]]`\n\n```\n[[{NOPE}]]\n```\n", "R19-missing-note") == [])
 ok("R19: templates, fixtures and raw research are skipped", all(finds(pth, f"x [[{NOPE}]]\n", "R19-missing-note") == []
-   for pth in ("Templates/x.md", "AI-Agent/fixtures/x.md", "AI-Agent/handoff/research/x.md", "card-template/x.md")))
+   for pth in ("Templates/x.md", "AI-Agent/fixtures/x.md", "04-Archive/agent-research-2026-10/research/x.md", "card-template/x.md")))
 ok("R19: the archive is info, not warn", [f[0] for f in finds("04-Archive/x.md", f"x [[{NOPE}]]\n", "R19-missing-note")] == ["info"])
 ok("R19: a missing image embed is flagged, the line number is right", [f[3] for f in finds("A.md", f"a\n\n![[{NOPE}.png]]\n", "R19-missing-note")] == [3])
 aok("R19: the vault owner is never a missing note", finds("A.md", "x [[" + audit._profile_cached()["owner"]["name"] + "]]\n", "R19-missing-note") == [])

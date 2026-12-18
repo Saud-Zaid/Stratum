@@ -42,7 +42,9 @@ def release(version, files, critical=(), migrations=(), breaking=(), cli=(), fv=
     for rel, (text, pol) in files.items():
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         (d / rel).write_bytes(text.encode("utf-8"))   # bytes, so Windows does not turn \n into \r\n and break the hash
-        entries[rel] = {"sha256": U.sha256(text.encode("utf-8")), "policy": pol}
+        wire = {"policy": "merge", "merge": "lines"} if pol == "lines" else {"policy": pol}  # lines travels as merge
+        wire = {"policy": "add-only", "add_keys": True} if pol == "keys" else wire  # keys travels as add-only
+        entries[rel] = {"sha256": U.sha256(text.encode("utf-8")), **wire}
     man = {"format_version": fv, "version": version, "files": entries, "critical": list(critical), "migrations": list(migrations),
            "breaking_changes": list(breaking), "cli_migrations": list(cli)}
     (d / "release_manifest.json").write_text(json.dumps(man), encoding="utf-8", newline="")
@@ -164,7 +166,11 @@ try:
     mig = [{"from": "1.1.0", "to": "1.2.0", "steps": [{"op": "rename", "from": "AI-Agent/core.py", "to": "lib/old_core.py"}, {"op": "delete", "path": "cfg/app.json"}]}]
     s120, _ = release("1.2.0", v120, migrations=mig)
     rc, out = up(root, s120)
-    ok("H01-second-hop-applies-the-migration-then-the-content", (root / "lib/old_core.py").is_file() and not (root / "cfg/app.json").exists() and read(root, "lib/moved.py") == "core v3 moved\n", out)
+    ok("H01-second-hop-applies-the-migration-then-the-content",
+       (root / "lib/old_core.py").is_file() and read(root, "AI-Agent/core.py") == "core v3\n"
+       and read(root, "lib/moved.py") == "core v3 moved\n", out)
+    ok("H01b-a-delete-step-keeps-a-locally-merged-file-and-reports-it",
+       (root / "cfg/app.json").is_file() and "CONFLICT cfg/app.json: orphan-kept" in out, out)
     ok("H02-a-locally-edited-replace-file-is-kept-and-the-upstream-copy-is-parked", read(root, "AI-Agent/new.py") == "new, edited locally\n" and read(root, ".vault-release/conflicts/AI-Agent/new.py.upstream") == "new v2\n" and rc == 1, out)
     (root / "orphan.txt").write_text("x\n", encoding="utf-8", newline="")
     r7 = tmp()
@@ -175,6 +181,50 @@ try:
     rc7, out7 = up(r7, so2)
     ok("H03-a-removed-upstream-file-that-was-modified-locally-is-kept-and-reported", read(r7, "keep_me.txt") == "edited locally\n" and "orphan-kept" in out7 and rc7 == 1, out7)
     ok("H04-installed-version-is-the-new-one-and-the-conflicted-file-stays-modified-against-its-base", json.loads(read(root, U.INSTALLED))["version"] == "1.2.0" and U.check(root, out=lambda *_: None) == 1)
+
+    # ---- S14 M41: renames against deletes, manifest modes, state never deleted, .gitignore lines
+    def with_modes(src_dir: Path, modes: dict) -> object:
+        m = json.loads((src_dir / "release_manifest.json").read_text(encoding="utf-8"))
+        for rel, mode in modes.items():
+            m["files"][rel]["mode"] = mode
+        (src_dir / "release_manifest.json").write_text(json.dumps(m), encoding="utf-8", newline="")
+        return U.Source.from_dir(src_dir)
+
+    rm = tmp()
+    v1 = {"T/Project.md": ("# P\nl1\nl2\nl3\n", "merge"), "T/Area.md": ("# A\n", "merge"),
+          "state/log.jsonl": ("{}\n", "add-only"), ".gitignore": ("# r\n.venv/\n", "lines"),
+          "keep.txt": ("k\n", "replace")}
+    up(rm, release("1.0.0", v1)[0])
+    (rm / "T/Project.md").write_text("# P\nl1\nl2\nl3\nmine\n", encoding="utf-8", newline="")
+    (rm / ".gitignore").write_text("# r\n.venv/\nmy-private/\n", encoding="utf-8", newline="")
+    v2 = {"T/Project-Note.md": ("# P\nl1 theirs\nl2\nl3\n", "merge"), "T/Area-Note.md": ("# A\n", "merge"),
+          ".githooks/commit-msg": ("#!/bin/sh\nexit 0\n", "replace"), "keep.txt": ("k\n", "replace"),
+          ".gitignore": ("# r\n.venv/\n07-Team/*/\n", "lines")}
+    steps2 = [{"op": "rename", "from": "T/Project.md", "to": "T/Project-Note.md"},
+              {"op": "rename", "from": "T/Area.md", "to": "T/Area-Note.md"}]
+    _s2, _d2 = release("1.1.0", v2, migrations=[{"from": "1.0.0", "to": "1.1.0", "steps": steps2}])
+    rcm, outm = up(rm, with_modes(_d2, {".githooks/commit-msg": "755"}))
+    ok("M41a-an-unedited-renamed-file-moves-and-is-never-planned-as-removed",
+       rcm == 0 and read(rm, "T/Area-Note.md") == "# A\n" and not (rm / "T/Area.md").exists()
+       and "MIGRATE rename T/Area.md -> T/Area-Note.md" in outm and "DELETE  T/" not in outm, outm)
+    ok("M41g-an-edited-renamed-file-stays-the-new-path-is-added-and-KEPT-OLD-PATH-is-printed",
+       read(rm, "T/Project.md") == "# P\nl1\nl2\nl3\nmine\n"
+       and read(rm, "T/Project-Note.md") == "# P\nl1 theirs\nl2\nl3\n"
+       and "KEPT-OLD-PATH T/Project.md -> T/Project-Note.md" in outm and "CONFLICT" not in outm, outm)
+    ok("M41b-a-new-file-gets-its-manifest-mode",
+       os.name == "nt" or os.access(rm / ".githooks/commit-msg", os.X_OK), outm)
+    ok("M41c-an-add-only-file-the-release-drops-is-kept-without-a-conflict",
+       read(rm, "state/log.jsonl") == "{}\n" and "KEEP    state/log.jsonl" in outm, outm)
+    ok("M41d-gitignore-lines-keep-the-member-line-and-take-the-release-line",
+       read(rm, ".gitignore") == "# r\n.venv/\nmy-private/\n07-Team/*/\n", read(rm, ".gitignore"))
+    (rm / ".githooks/commit-msg").chmod(0o644)
+    _s3, _d3 = release("1.2.0", v2 | {"x.txt": ("x\n", "replace")})
+    rc3m, out3m = up(rm, with_modes(_d3, {".githooks/commit-msg": "755"}))
+    ok("M41e-an-unchanged-executable-without-its-bit-gets-it-back",
+       os.name == "nt" or (os.access(rm / ".githooks/commit-msg", os.X_OK) and "MODE    .githooks/commit-msg" in out3m),
+       out3m)
+    ok("M41f-lines-keep-the-member-line-endings-and-drop-what-the-release-took-out",
+       U._lines_merge(b"a\nold\n", b"a\r\nold\r\nmine\r\n", b"a\nnew\n") == b"a\r\nmine\r\nnew\r\n")
 
     # ---- critical conflict: HIGH conflict-skew writes nothing
     r2 = tmp()
@@ -553,8 +603,9 @@ ok("S4a-no-installed-and-no-manifest-is-None", U.read_installed(_fr) is None)
 (_fr / "release_manifest.json").write_text(json.dumps({"version": "1.0.0-beta.1", "files": {
     "a.md": {"sha256": "aa", "policy": "replace"}, "k.md": {"sha256": "kk", "policy": "keep"}}}), encoding="utf-8")
 _got = U.read_installed(_fr)
-ok("S4b-manifest-fallback-reports-version-source-and-skips-keep-files",
-   _got == {"version": "1.0.0-beta.1", "files": {"a.md": "aa"}, "source": "release_manifest"}, _got)
+ok("S4b-manifest-fallback-reports-version-source-policies-and-skips-keep-files",
+   _got == {"version": "1.0.0-beta.1", "files": {"a.md": "aa"}, "policies": {"a.md": "replace", "k.md": "keep"},
+            "source": "release_manifest"}, _got)
 (_fr / "release_manifest.json").write_text("{not json", encoding="utf-8")
 ok("S4c-a-broken-manifest-is-None-not-a-crash", U.read_installed(_fr) is None)
 
@@ -582,6 +633,52 @@ _rc, _o = up(_o_root, _n_src)
 ok("S4f-removed-upstream-files-leave-no-empty-folders", _rc == 0 and not (_o_root / "gone").exists() and not (_o_root / "deep").exists(), (_rc, _o[-200:], sorted(p.name for p in _o_root.iterdir())))
 ok("S4g-a-folder-holding-a-local-file-is-kept", (_o_root / "mixed" / "mine.md").is_file() and not (_o_root / "mixed" / "c.md").exists())
 ok("S4h-the-installed-manifest-becomes-the-new-release-manifest", json.loads((_o_root / "release_manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.0-beta.2", (_o_root / "release_manifest.json").read_text(encoding="utf-8")[:80])
+
+# S18 H3: the owner's settings merge by keys. A key is the text before its bracket hint, so a member's answer under the
+# old hint stays; a new question arrives as `(ask)` after the release's previous key; a present key is never touched.
+OWN_OLD = (
+    "---\ntags:\n  - ai-agent\n---\n# Owner\n\n- name (what should I call you?): Sam\n- reply language: English\n"
+    "- push without asking (yes or no): no\n- update check (once a day at session start, yes or no): no\n"
+)
+OWN_NEW = (
+    "---\ntags:\n  - ai-agent\n---\n# Owner\n\n- name (what should I call you?): (ask)\n"
+    "- reply language (and dialect, for example: English; Arabic, Najdi dialect): (ask)\n"
+    "- humanizer (agents rewrite their text to read as written by a person, yes or no): (ask)\n"
+    "- push without asking (yes or no): (ask)\n- update check (once a day at session start, yes or no): yes\n"
+    "- web fetcher (the command that reads a URL, or none): none\n"
+)
+OWN_HZ = "- humanizer (agents rewrite their text to read as written by a person, yes or no): (ask)"
+_km = U._keys_merge(OWN_OLD.encode(), OWN_NEW.encode()).decode()
+_kl = _km.splitlines()
+ok("H3a-keys-keep-the-answer-under-the-old-hint-and-add-no-second-reply-language-line",
+   "- reply language: English" in _kl and sum(x.startswith("- reply language") for x in _kl) == 1, _km)
+ok("H3b-keys-add-the-new-question-as-ask-right-after-the-release-previous-key",
+   _kl[_kl.index("- reply language: English") + 1] == OWN_HZ and _kl[-1].startswith("- web fetcher"), _km)
+ok("H3c-keys-never-touch-a-present-key-even-when-the-release-value-differs",
+   "- update check (once a day at session start, yes or no): no" in _kl
+   and "- push without asking (yes or no): no" in _kl
+   and [x for x in OWN_OLD.splitlines() if x not in _kl] == [], _km)
+ok("H3d-keys-merge-is-idempotent-and-a-complete-file-is-returned-byte-for-byte",
+   U._keys_merge(_km.encode(), OWN_NEW.encode()) == _km.encode()
+   and U._keys_merge(b"- reply language: x", b"- reply language (h): (ask)\n") == b"- reply language: x", _km)
+ok("H3e-keys-keep-crlf-line-ends-and-append-when-no-setting-line-matches",
+   U._keys_merge(b"# Owner\r\n- a: 1\r\n", b"- b (hint: x): (ask)\n")
+   == b"# Owner\r\n- a: 1\r\n- b (hint: x): (ask)\r\n")
+ok("H3f-an-add-only-entry-with-add-keys-reads-as-keys-and-a-plain-add-only-entry-stays-add-only",
+   U._entry("o.md", {"sha256": "a" * 64, "policy": "add-only", "add_keys": True})["policy"] == "keys"
+   and U._entry("o.md", {"sha256": "a" * 64, "policy": "add-only"})["policy"] == "add-only", "")
+_ko_src, _ko_dir = release("1.0.0", {"AI-Agent/owner.md": (OWN_NEW.replace(OWN_HZ + "\n", ""), "add-only")})
+_ko = tmp()
+up(_ko, _ko_src)
+(_ko / "AI-Agent/owner.md").write_text(OWN_OLD, encoding="utf-8", newline="")  # the member's beta.9 answers
+_kn_src, _ = release("1.1.0", {"AI-Agent/owner.md": (OWN_NEW, "keys")})
+_rc, _o = up(_ko, _kn_src)
+_inst = json.loads((_ko / U.INSTALLED).read_text(encoding="utf-8"))
+ok("H3g-an-update-keeps-the-member-answers-adds-the-humanizer-ask-line-and-reports-no-conflict",
+   _rc == 0 and "CONFLICT" not in _o and read(_ko, "AI-Agent/owner.md") == _km
+   and _inst["policies"]["AI-Agent/owner.md"] == "keys", (_rc, _o[-300:]))
+_rc2, _o2 = up(_ko, _kn_src)
+ok("H3h-a-second-run-changes-nothing", _rc2 == 0 and read(_ko, "AI-Agent/owner.md") == _km, (_rc2, _o2[-200:]))
 
 failed = [r for r in R if not r[1]]
 for name, passed, got in R:

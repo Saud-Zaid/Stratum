@@ -583,12 +583,12 @@ unclassed_ok:
 - 00-Inbox/
 - Dashboard.md
 - AGENTS.md
+- CLAUDE.md
 - README.md
 - GETTING-STARTED.md
 - CHANGELOG.md
 - LICENSES/
 - THIRD-PARTY-NOTICES.md
-- CLAUDE.md
 checks:
   FM-required:
     severity: error

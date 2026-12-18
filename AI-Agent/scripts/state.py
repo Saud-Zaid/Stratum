@@ -16,7 +16,7 @@ import unicodedata
 from pathlib import Path
 
 from _vaultlib import force_utf8_stdio, locale_value, standard_parser, VAULT, Pause, load_profile, frontmatter, iter_md, normalize_ar, parse, pause_window, read, rel as vrel, sections
-from _vaultlib import run_git
+from _vaultlib import is_project_dir, run_git
 
 DAYS = 7
 TODAY = datetime.date.today()
@@ -154,7 +154,8 @@ def hubs() -> list[Path]:
         except ImportError:
             homes = []
     for top in dict.fromkeys([VAULT / "01-Projects"] + [VAULT / h for h in homes]):
-        for d in sorted(x for x in top.iterdir() if x.is_dir()) if top.is_dir() else []:
+        subs = [x for x in top.iterdir() if x.is_dir() and not is_project_dir(x)] if top.is_dir() else []
+        for d in sorted(subs):   # S16: a marked project folder is its own repository, not a vault system
             note = d / f"{d.name}.md"
             if note.is_file():
                 found.append(note)
@@ -375,8 +376,16 @@ def store_backup_alert(vault: Path = VAULT, today: datetime.date | None = None) 
             "run `datastore.py backup <folder outside the vault>`"]
 
 
+def backup_remote_alert(vault: Path = VAULT) -> list[str]:
+    """One WARN row when owner.md says push without asking: yes and the vault has no git remote (S18 O1); the same
+    warning as `project_repo.py doctor`. It blocks nothing."""
+    import project_repo
+    warning = project_repo.backup_warning(vault)
+    return [f"WARN\tbackup-remote\t{warning}"] if warning else []
+
+
 def run_default(days: int = 7, full: bool = False):
-    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert() + store_backup_alert()
+    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert() + store_backup_alert() + backup_remote_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
@@ -394,6 +403,8 @@ def run_default(days: int = 7, full: bool = False):
         print(f"changed\t{n}\t{f}")
     dirty = [l[3:] for l in git("status", "--short", "--", ".", ":(exclude).obsidian").splitlines()]
     print(f"uncommitted\t{len(dirty)}\t{', '.join(dirty[:6])}")
+    import project_repo   # S16 P7/P8: a project repository at risk of loss, body links out of projects
+    print("".join(f"{line}\n" for line in project_repo.state_lines(VAULT)), end="")
 
     # 2. Gate: will the next commit pass?
     # N1 net-preflight (ledger 304, A_adopt_mechanical): probe-based liveness BEFORE audit.py,
@@ -429,7 +440,7 @@ def run_default(days: int = 7, full: bool = False):
 
     # 4. Due dates within a week
     print("\n## due (<= 7 days)")
-    for p in sorted(VAULT.rglob("*.md")):
+    for p in sorted(iter_md(include_readme=True)):   # S16: no system folder, no marked project folder
         if ".obsidian" in p.parts or "fixtures" in p.parts or vrel(p).startswith("export/") or not p.is_file():   # not a file: a dangling symlink (read() raised)
             continue
         due = (frontmatter(read(p)) or {}).get("due")
@@ -440,7 +451,7 @@ def run_default(days: int = 7, full: bool = False):
 
     # 4b. Deferrals due for attention (package Y): dated within a week, snoozed twice, or a computable state met
     print("\n## deferrals (package Y)")
-    notes = [p for p in VAULT.rglob("*.md") if ".obsidian" not in p.parts and "fixtures" not in p.parts and not vrel(p).startswith("export/") and p.is_file()]
+    notes = [p for p in iter_md(include_readme=True) if "fixtures" not in p.parts and not vrel(p).startswith("export/")]
     tag_n = {}
     for p in notes:
         tags = (frontmatter(read(p)) or {}).get("tags") or []

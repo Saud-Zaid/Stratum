@@ -99,6 +99,13 @@ ok("T8 no self-loop", "skill_args-tests-tests" not in suites, suites)
 cfg2 = CS.load_config()
 ok("T9 real map loads", bool(cfg2["fallback"]) and len(cfg2["prefixes"]) >= 3, cfg2["fallback"])
 
+# T9b (S16d K2, S16c critique 1): a new script selects the release-wide suites. A release ships neither
+# release_schema-tests nor this map line, so the row runs only where that suite exists.
+if CS.suite_file("release_schema"):
+    new_suites, _ = CS.plan(["AI-Agent/scripts/zz_new_tool.py"], cfg2)
+    ok("T9b a new script selects release_schema, walk_guard, independence_proof",
+       {"release_schema", "walk_guard", "independence_proof"} <= set(new_suites), new_suites)
+
 # T10: help exits 0 (archmap convention, C17)
 import subprocess
 r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "consumer_suites.py"), "-h"],

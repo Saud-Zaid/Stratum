@@ -25,6 +25,15 @@ Stratum is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). I
 
 The license identifiers come from each repository's license file as reported by GitHub when the lock was written (2026-11-12); the copyright lines are copied from those files.
 
+## Text adapted from MIT-licensed works
+
+`AI-Agent/skills/humanizer/SKILL.md` is written in this project's own words from two MIT-licensed skills. The skill file carries both copyright lines and the MIT license terms.
+
+| Work | Version read | Upstream | License (SPDX) | Copyright notice |
+|---|---|---|---|---|
+| `humanizer` | v5.0.0 (`SKILL.md`, read 2026-12-17) | [blader/humanizer](https://github.com/blader/humanizer) | MIT | Copyright (c) 2025 Siqi Chen |
+| `humanizer-skill` | branch `main` (`skills/humanizer/SKILL.md`, read 2026-12-17) | [Aboudjem/humanizer-skill](https://github.com/Aboudjem/humanizer-skill) | MIT | Copyright (c) 2026 Adam Boudjemaa |
+
 ## License texts shipped in `LICENSES/`
 
 | File | Used by |

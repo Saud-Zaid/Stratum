@@ -28,7 +28,7 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from _vaultlib import VAULT, load_profile, normalize_ar, read, sections, standard_parser
+from _vaultlib import VAULT, iter_md, load_profile, read, sections, standard_parser
 
 READ_CAP_LINES = 200
 
@@ -229,8 +229,8 @@ def get_vault_read_stats() -> dict:
     max_lines = 0
     largest_file = ""
 
-    for p in VAULT.rglob("*.md"):
-        if ".git" in p.parts or ".smart-env" in p.parts or ".trash" in p.parts:
+    for p in iter_md(include_readme=True):   # S16: no system folder, no marked project folder
+        if ".smart-env" in p.parts:
             continue
         try:
             cnt = len(read(p).splitlines())

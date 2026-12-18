@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Saud Zaid
 """vault_mv-tests.py - AD13 F4: rename or move a note and keep its links.
 
-Fixture vaults (a git repo each) with every link shape; the oracle is the link graph itself: edges before, mapped through the
-renaming, must equal the edges after (vault_graph, an independent module). A copy of the real vault gets a real move."""
+Fixture vaults (a git repo each) with every link shape; the oracle is the link graph itself:
+edges before, mapped through the renaming, must equal the edges after (vault_graph, an independent module). A
+copy of the real vault gets a real move."""
 from __future__ import annotations
 
 
@@ -191,7 +192,8 @@ ok("percent-encoded link stays encoded, plain link with a space is angle-wrapped
 vault = REAL_VAULT
 real = Path(tempfile.mkdtemp(prefix="vmv-real-"))
 # the runtime state folder holds SQLite files that another test (a parallel audit) may have open; Windows cannot copy a locked file, and the move test never reads them
-shutil.copytree(vault, real / "v", ignore=shutil.ignore_patterns(".git", ".obsidian", "node_modules", ".venv", ".vault-release", "export", "state"))
+shutil.copytree(vault, real / "v", ignore=shutil.ignore_patterns(
+    ".git", ".obsidian", "node_modules", ".venv", ".vault-release", "export", "state", "scratch"))
 rv = real / "v"
 sh = lambda *c: subprocess.run(["git", "-C", str(rv)] + list(c), capture_output=True, text=True, encoding="utf-8", errors="replace")
 sh("init", "-q"); sh("config", "user.email", "t@t"); sh("config", "user.name", "t"); sh("add", "-A"); sh("commit", "-q", "-m", "copy")
@@ -230,6 +232,12 @@ d = make(FILES)
 g0 = G.Graph(d)
 _ra = _blocked("vault_mv.py", d, "Target", "Renamed2", "--apply")
 ok("no pinned libraries: vault_mv --apply moves and keeps the graph", _ra.returncode == 0 and edges_ok(d, g0, "Target.md", "Renamed2.md"), (_ra.returncode, _ra.stderr[-300:]))
+
+# S16c N3: a target inside a project repository (a folder with .stratum-project) is refused, nothing written
+d = make({**FILES, "proj/.stratum-project": "name: proj\n", "proj/a.md": "# a\n"})
+rc, out, err = mv(d, "Target", "proj/Target", "--apply")
+ok("a target in a project repository is refused", rc == 1 and "project repository proj" in err
+   and not (d / "proj/Target.md").exists() and (d / "Target.md").exists(), (rc, err[-300:]))
 
 bad = [n for n, c, _ in R if not c]
 print(f"\n{len(R) - len(bad)}/{len(R)} passed")

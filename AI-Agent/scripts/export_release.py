@@ -193,6 +193,28 @@ def _variant_and_key_problems(root: Path, core: dict) -> list[tuple[str, str, st
     return out
 
 
+def readme_problems(root: Path) -> list[tuple[str, str, str]]:
+    """readme_check's findings on the overlay README (S14 step R): a release does not build with a README that fails.
+    Relative links may name the overlay or the vault root, which together become the release."""
+    import readme_check
+
+    ov = root / OVERLAY
+    if not (ov / "README.md").is_file():
+        return []
+    return [("README", "README.md", f) for f in readme_check.check(ov, [root])]
+
+
+def blueprint_paths(shipping: set[str]) -> list[tuple[str, str, str]]:
+    """S16c BP2: blueprint packs are sold one by one as pack files (blueprint.py pack), never shipped; a release that
+    would ship any path under AI-Agent/blueprints/ does not build. The packs stay in the owner's vault as author
+    sources."""
+    return [
+        ("BLUEPRINT-SHIPPED", p, "a blueprint pack never ships in a release; make a pack file with blueprint.py pack")
+        for p in sorted(shipping)
+        if p.startswith("AI-Agent/blueprints/")
+    ]
+
+
 def core_problems(root: Path, manifest: dict, classified: dict) -> list[tuple[str, str, str]]:
     """The R4 checks of the manifest's `core:` key against the classified plan: [(gate, path, why)]."""
     core = core_lists(manifest)
@@ -354,6 +376,19 @@ def plugin_problems(root: Path, overlay: list[str]) -> list[tuple[str, str, str]
     return out
 
 
+def project_paths(root: Path, paths: list[str]) -> list[str]:
+    """S16 P10: the paths under a folder of the source vault holding .stratum-project (a project repository with its own
+    git and remote): no part of a project ships in a release."""
+    seen: dict[str, bool] = {}
+
+    def marked(d: str) -> bool:
+        if d not in seen:
+            seen[d] = bool(d) and ((root / d / ".stratum-project").is_file() or marked(d.rpartition("/")[0]))
+        return seen[d]
+
+    return [p for p in paths if marked(p.rpartition("/")[0])]
+
+
 def build_plan(root: Path) -> dict:
     manifest = load_manifest(root)
     cl = classify(root, manifest)
@@ -379,6 +414,10 @@ def build_plan(root: Path) -> dict:
             findings.append(("OVERLAY-DROPPED-SKILL", p, "the overlay ships a skill the release drops"))
     findings += plugin_problems(root, overlay_files(root))
     findings += core_problems(root, manifest, cl["files"])
+    findings += readme_problems(root)
+    findings += blueprint_paths({p for p, (a, _, _) in cl["files"].items() if a != "drop"})
+    findings += [("PROJECT-PATH", p, "a file of a project repository (.stratum-project) never ships")
+                 for p in project_paths(root, sorted(p for p, (a, _, _) in cl["files"].items() if a != "drop"))]
     for p, (a, rid, via) in sorted(cl["files"].items()):
         if a != "drop" and any(0x0600 <= ord(ch) <= 0x06FF for ch in p):
             findings.append(("ARABIC-PATH", p, "a file that ships must have an English path"))
@@ -397,10 +436,21 @@ def build_plan(root: Path) -> dict:
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *{f"com{i}" for i in range(1, 10)}, *{f"lpt{i}" for i in range(1, 10)}}
 FORBIDDEN_SHIPPED = ("workspace", "diagnostic.log", "vault-index.sqlite3", "obsidian_askpass", "/.trash/", "isolation-report.json", "telemetry-latest", "net-preflight.log",
                      "session-memory.jsonl", "task-key.json", "throttle-state.json", "mcp-tools-istefox/data.json", "update-time-on-edit", "/handoff/", "/AI-Agent/fixtures/", "card-template",
-                     "/.DS_Store", "/._", "/Thumbs.db", "/desktop.ini", "/.git_credentials_input")
+                     "/.DS_Store", "/._", "/Thumbs.db", "/desktop.ini", "/.git_credentials_input",
+                     "/AI-Agent/blueprints/")
 TEXT_EXT = {".md", ".py", ".json", ".yaml", ".yml", ".base", ".canvas", ".js", ".css", ".html", ".sh", ".ps1", ".cmd", ".toml", ".txt", ".cff", ".mdc", ".lock"}
-TEXT_NAMES = ("VERSION", "LICENSE", ".gitignore", ".gitattributes", "vault-python", "pre-commit", ".python-version")
-EXECUTABLE_FILES = (".githooks/pre-commit", "setup.sh", "AI-Agent/vault-python")
+TEXT_NAMES = (
+    "VERSION", "LICENSE", ".gitignore", ".gitattributes", "vault-python", "pre-commit", "pre-push", ".python-version"
+)
+EXECUTABLE_FILES = (".githooks/pre-commit", ".githooks/pre-push", "setup.sh", "AI-Agent/vault-python")
+
+
+def mode_of(rel: str) -> str:
+    """A shipped file's mode, from its path alone so a manifest is the same on every system and checkout (S14 M41):
+    the executables above, every hook under .githooks/ and every agent shim under AI-Agent/agent-shims/ are 755."""
+    return "755" if rel in EXECUTABLE_FILES or rel.startswith((".githooks/", "AI-Agent/agent-shims/")) else "644"
+
+
 BASE_ZIP_MAX_BYTES = 1024 * 1024
 STATE_RAW_MAX_BYTES = 256 * 1024
 
@@ -632,7 +682,6 @@ CRITICAL_FILES = ["AI-Agent/scripts/audit.py", "AI-Agent/scripts/_vaultlib.py", 
 BASE_PREFIXES = ("AI-Agent/", ".githooks/", ".github/", ".cursor/", ".agents/", "LICENSES/")
 BASE_FILES = {"LICENSE", "VERSION", "AGENTS.md", "CLAUDE.md", "THIRD-PARTY-NOTICES.md", "CITATION.cff", "release_manifest.json", ".gitignore"}
 ADD_ONLY_FILES = {
-    "AI-Agent/owner.md",
     "AI-Agent/operations.md",
     "AI-Agent/last-runs.md",
     "AI-Agent/g06_baseline.json",
@@ -642,6 +691,11 @@ ADD_ONLY_FILES = {
 }
 MERGE_FILES = {"AI-Agent/handoff.md", "AI-Agent/rules.md", "AI-Agent/permanent-layer.md", "AGENTS.md", "CLAUDE.md", "AI-Agent/config/release_profile.yaml", "AI-Agent/config/limits.yaml",
                "README.md", "GETTING-STARTED.md"}
+# S18 T2: blueprint.py adds a pack skill's row to the register, so a member's copy differs from the release's; by lines,
+# an update keeps that row and adds the release's new rows without a conflict (as replace it would stop on it).
+LINES_FILES = {".gitignore", "AI-Agent/config/instruction-files.yaml"}
+# S18 H3: the owner's settings merge by keys: an update keeps every answer and adds a new question as `(ask)`.
+KEYS_FILES = {"AI-Agent/owner.md"}
 
 
 def policy_of(rel: str) -> str:
@@ -653,10 +707,14 @@ def policy_of(rel: str) -> str:
         if rel.endswith(".json") and rel != ".obsidian/plugins.lock.json":
             return "json-merge"
         return "replace"
+    if rel in KEYS_FILES:
+        return "keys"
     if rel.startswith(("AI-Agent/state/", "02-Areas/", "00-Inbox/", "01-Projects/", "04-Archive/", "05-Zettelkasten/")) or rel in ADD_ONLY_FILES:
         return "add-only"
     if rel in MERGE_FILES or rel.startswith(("Templates/", ".cursor/", "03-Resources/", "06-MOCs/")):
         return "merge"
+    if rel in LINES_FILES:
+        return "lines"  # the member's own lines stay, the release's are added (S14 M41)
     return "replace"
 
 
@@ -712,7 +770,12 @@ def build_manifest(out: Path) -> dict:
         f = out / rel
         if rel.split("/")[0] in (".git", ".vault-release") or rel == "release_manifest.json":
             continue
-        files[rel] = {"sha256": hashlib.sha256(f.read_bytes()).hexdigest(), "policy": policy_of(rel)}
+        pol = policy_of(rel)
+        wire = {"policy": "merge", "merge": "lines"} if pol == "lines" else {"policy": pol}  # lines travels as merge
+        wire = {"policy": "add-only", "add_keys": True} if pol == "keys" else wire  # an older engine reads add-only
+        files[rel] = {"sha256": hashlib.sha256(f.read_bytes()).hexdigest(), **wire}
+        if mode_of(rel) == "755":
+            files[rel]["mode"] = "755"  # the update engine and setup set the bit from here
     fv = (
         3 if note_migration_ids(files) else 2
     )  # M13: an engine from before S4 refuses 3, so it cannot skip the notes silently
@@ -733,25 +796,40 @@ def write_manifest(out: Path) -> dict:
     return man
 
 
-def _zip(tree: Path, names: list[str], dest: Path, root: str) -> int:
+def _zip(tree: Path, names: list[str], dest: Path, root: str, seeds: dict[str, str] | None = None) -> int:
     """A deterministic archive: sorted members under one root folder, fixed timestamp, fixed permissions, so one
-    tree always gives one hash."""
+    tree always gives one hash. A member is 0755 when the manifest says so (mode_of) or its tree file is executable:
+    a hook at 0644 in the overlay showed as a mode change on a fresh install after setup (S18 O2). `seeds` adds
+    members {member: tree file it copies}."""
+    members = {rel: rel for rel in names} | (seeds or {})
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for rel in sorted(names):
-            src = tree / rel
+        for rel in sorted(members):
+            src = tree / members[rel]
             zi = zipfile.ZipInfo(root + rel, date_time=(1980, 1, 1, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = (0o755 if src.stat().st_mode & stat.S_IXUSR else 0o644) << 16
+            exe = mode_of(rel) == "755" or src.stat().st_mode & stat.S_IXUSR
+            zi.external_attr = (0o755 if exe else 0o644) << 16
             z.writestr(zi, src.read_bytes())
     return dest.stat().st_size
+
+
+def _zip_seeds(tree: Path, names: list[str]) -> dict[str, str]:
+    """full.zip's extra members (S14 M42): the first update's merge base, .vault-release/base/<file> for every merge
+    and lines file, and the note ledger when the release has one, so a zip install merges a member's edits instead of
+    parking them as local-modified-no-base."""
+    seeds = {f".vault-release/base/{n}": n for n in names if policy_of(n) in ("merge", "lines")}
+    if (tree / NOTE_LEDGER).is_file():
+        seeds[NOTE_LEDGER] = NOTE_LEDGER
+    return seeds
 
 
 def build_archives(tree: Path, dist: Path) -> dict:
     """base.zip (the core an upgrade reads, at most 1 MB), full.zip (the whole vault) and SHA256SUMS. Every member
     sits under one root folder stratum-<version>/ (S6 D6), so an unzip never spills the vault into the folder it runs
-    in; the update engines strip a single root that holds release_manifest.json."""
+    in; the update engines strip a single root that holds release_manifest.json. full.zip also carries _zip_seeds."""
     dist.mkdir(parents=True, exist_ok=True)
     names = [n for n in tree_files(tree) if n.split("/")[0] not in (".git", ".vault-release")]
+    seeds = _zip_seeds(tree, [n for n in names if n != "release_manifest.json"])
     base = [n for n in names if n in BASE_FILES or n.startswith(BASE_PREFIXES)]
     dir_bytes = {
         prefix.rstrip("/"): sum((tree / n).stat().st_size for n in base if n.startswith(prefix))
@@ -760,14 +838,15 @@ def build_archives(tree: Path, dist: Path) -> dict:
     root = f"stratum-{(tree / 'VERSION').read_text(encoding='utf-8').strip()}/"
     sizes = {
         "base.zip": _zip(tree, base, dist / "base.zip", root),
-        "full.zip": _zip(tree, names, dist / "full.zip", root),
+        "full.zip": _zip(tree, names, dist / "full.zip", root, seeds),
     }
     (dist / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((dist / n).read_bytes()).hexdigest()}  {n}\n" for n in sorted(sizes)), encoding="utf-8")
     if sizes["base.zip"] > BASE_ZIP_MAX_BYTES:
         raise ExportError(f"base.zip is {sizes['base.zip']} bytes, over the {BASE_ZIP_MAX_BYTES} B limit")
     if dir_bytes["AI-Agent/state"] > STATE_RAW_MAX_BYTES:
         raise ExportError(f"AI-Agent/state is {dir_bytes['AI-Agent/state']} bytes, over the {STATE_RAW_MAX_BYTES} B limit")
-    return {"members": {"base.zip": len(base), "full.zip": len(names)}, "bytes": sizes, "dir_bytes": dir_bytes}
+    members = {"base.zip": len(base), "full.zip": len(names) + len(seeds)}
+    return {"members": members, "bytes": sizes, "dir_bytes": dir_bytes}
 
 
 def seed_upgrade_state(out: Path, man: dict) -> list[str]:
@@ -777,11 +856,12 @@ def seed_upgrade_state(out: Path, man: dict) -> list[str]:
     installed = {
         "version": man["version"],
         "files": {r: e["sha256"] for r, e in sorted(man["files"].items()) if e["policy"] != "keep"},
+        "policies": {r: _policy(e) for r, e in sorted(man["files"].items())},
     }
     (rel_dir / "installed.json").write_text(json.dumps(installed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     made = [".vault-release/installed.json"]
     for rel, e in sorted(man["files"].items()):
-        if e["policy"] == "merge" and (out / rel).is_file():
+        if _policy(e) in ("merge", "lines") and (out / rel).is_file():
             dest = rel_dir / "base" / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((out / rel).read_bytes())
@@ -789,17 +869,30 @@ def seed_upgrade_state(out: Path, man: dict) -> list[str]:
     return made + seed_note_ledger(out, man)
 
 
+def _policy(e: dict) -> str:
+    """A manifest entry's policy as the update engine reads it: `"merge": "lines"` is lines, `"add_keys": true` keys."""
+    return "lines" if e.get("merge") == "lines" else "keys" if e.get("add_keys") is True else e["policy"]
+
+
 def init_repo(out: Path) -> None:
-    """A fresh git repository with the pre-commit hook wired and every file staged; the first commit is the owner's."""
+    """A fresh git repository with the pre-commit hook wired and every file staged; the first commit is the owner's.
+    Every 755 file (mode_of) is staged 100755, on Windows too."""
     for args in (["init", "-q"], ["config", "core.hooksPath", ".githooks"], ["add", "-A"]):
         r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=out, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_tree_env())
         if r.returncode != 0:
             raise ExportError(f"git {args[0]} failed: {r.stderr.strip()[:200]}")
-    execs = [rel for rel in EXECUTABLE_FILES if (out / rel).is_file()]
+    execs = sorted(rel for rel in tree_files(out) if mode_of(rel) == "755")
     if execs:
         r = subprocess.run(["git", "-c", "core.quotepath=off", "update-index", "--chmod=+x", *execs], cwd=out, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_tree_env())
         if r.returncode != 0:
             raise ExportError(f"git update-index failed: {r.stderr.strip()[:200]}")
+    seeded = [p for p in (".vault-release/installed.json", ".vault-release/base") if (out / p).exists()]
+    if seeded:  # the tree's .gitignore ignores both; tracked here so a clone install keeps its merge base (S14 M42)
+        r = subprocess.run(["git", "-c", "core.quotepath=off", "add", "-f", "--", *seeded], cwd=out,
+                           capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", env=_tree_env(), check=False)
+        if r.returncode != 0:
+            raise ExportError(f"git add -f failed: {r.stderr.strip()[:200]}")
 
 
 def write_release(root: Path, out: Path, plan: dict | None = None) -> dict:

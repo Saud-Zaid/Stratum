@@ -311,3 +311,53 @@ stratum_core:
   lane: parallel
   t05_actions: []
   note: S11 M29 - the project template tool on a temporary vault holding the real template; no network.
+- path: AI-Agent/scripts/archive_candidates-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S13 M27 - archive candidates by status on a temporary vault; read-only, every git call without GIT_*.
+- path: AI-Agent/scripts/vault_move-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S13 M27/M34 - the vault mover on temporary repositories (commit, revert, roll-back, refusals); no GIT_*.
+- path: AI-Agent/scripts/large_attachments-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S13 M27 - the warn-only check for new attachments over 5 MB through the overlay hook line; no GIT_*.
+- path: AI-Agent/scripts/readme_check-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S14 R - the README checks on temporary trees, one fault at a time, and the shipped README; no network.
+- path: AI-Agent/scripts/release_files-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S13 M32 - the release file library on temporary folders; no network, no owner paths.
+- path: AI-Agent/scripts/project_repo-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S16 P6-P9 - project repositories on temporary vaults (new, adopt, status, doctor, staged); no network, no GIT_*.
+- path: AI-Agent/scripts/blueprint-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S17 B0-B1 - blueprint packs on temporary vaults (install, update, remove, refusals, lint); no network, no GIT_*.
+- path: AI-Agent/scripts/walk_guard-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S16 P5 - no script walks the vault into a marked project folder; a syntax-tree scan, runs nothing.
+- path: AI-Agent/scripts/repo_guard-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S16c N4 - the agent command guard on a table of command shapes, its modes, the hook and the git shim; runs none of them.
+- path: AI-Agent/scripts/nested-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: S16c N0 - the nested-repository failures F2-F10 on three scratch levels, each with its guard; no network, no GIT_*.

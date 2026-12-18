@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Saud Zaid
+"""project_repo-tests -- project repositories inside the vault (S16 P6-P8; the R6 cases of the plan).
+
+Each case builds a throwaway vault with git under the system temp folder; nothing outside it is read or written. The
+Arabic folder name is written with escapes (the shipped tree holds no Arabic literal).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import project_repo as PR  # noqa: E402
+
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+ENV.update(
+    GIT_AUTHOR_NAME="t",
+    GIT_AUTHOR_EMAIL="t@example.invalid",
+    GIT_COMMITTER_NAME="t",
+    GIT_COMMITTER_EMAIL="t@example.invalid",
+    GIT_CONFIG_NOSYSTEM="1",
+    LC_ALL="C.UTF-8",
+)
+os.environ.update(ENV)
+for k in [k for k in os.environ if k.startswith("GIT_") and k not in ENV]:
+    os.environ.pop(k)
+R: list = []
+TMP: list = []
+
+
+def _U(s: str) -> str:  # noqa: N802
+    """ASCII-escaped test data: the shipped sources hold no Arabic literal."""
+    return s.encode("ascii").decode("unicode_escape")
+
+
+AR = "01-Projects/" + _U(r"\u0625\u062f\u0627\u0631\u0629-\u0645\u0634\u0631\u0648\u0639")  # decomposes under NFD
+
+
+def ok(name: str, cond: object, got: object = "") -> None:
+    R.append((name, bool(cond), got))
+
+
+def git(root: Path, *a: str) -> str:
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", "-C", str(root), *a],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=ENV,
+        check=False,
+    ).stdout
+
+
+def cli(vault: Path, *a: str, stdin: str | None = None) -> tuple:
+    r = subprocess.run(
+        [sys.executable, str(HERE / "project_repo.py"), "--vault", str(vault), *a],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=ENV,
+        input=stdin,
+        check=False,
+    )
+    return r.returncode, r.stdout + r.stderr
+
+
+def vault() -> Path:
+    root = Path(tempfile.mkdtemp(prefix="pr-"))
+    TMP.append(root)
+    files = {
+        "Home.md": "# Home\n",
+        "02-Areas/People/Rakan.md": "# Rakan\n",
+        "02-Areas/Ops.md": "# Ops\n",
+        "AI-Agent/owner.md": "# Owner\n",
+        "AI-Agent/config/instruction-files.yaml": "files:\n  - {path: AGENTS.md, owner: o, review_by: 2027-01-01}\n"
+        "  - {path: 01-Projects/Urban/AGENTS.md, owner: o, review_by: 2027-01-01}\n",
+        "01-Projects/Urban/AGENTS.md": "# rules\n",
+        "01-Projects/Urban/notes/plan.md": '---\narea: "[[Ops]]"\n---\n# Plan\n'
+        "with [[Rakan]] and [[Ops]] and [[site]]\nsee [ops](../../../02-Areas/Ops.md)\n",
+        "01-Projects/Urban/notes/site.md": "# Site\n",
+        "01-Projects/Urban/data/a.json": "{}\n",
+        ".gitignore": ".obsidian/workspace.json\r\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        with open(root / rel, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    (root / "01-Projects/Urban/notes/site.md").write_text("# Site\nsecond\n", encoding="utf-8")
+    git(root, "commit", "-q", "-am", "vault work on the project")
+    return root
+
+
+# T1-T3: new, the ignore block, list with a readable Arabic name, check-ignore on the NFD spelling (R6)
+v = vault()
+rc, out = cli(v, "new", AR, "--remote", "https://example.invalid/p.git")
+proj = v / AR
+ok(
+    "T4-new-prints-the-push-and-runs-none",
+    "push -u origin HEAD" in out
+    and "gh repo create" not in out
+    and git(proj, "rev-list", "--count", "HEAD", "--not", "--remotes").strip() == "1",
+    out,
+)
+ok(
+    "T1-new-makes-a-marked-repository",
+    rc == 0
+    and (proj / PR.PROJECT_MARKER).is_file()
+    and (proj / ".git").is_dir()
+    and git(proj, "log", "--oneline").count("\n") == 1,
+    out,
+)
+tracked = git(proj, "ls-files").split()
+ok(
+    "T1b-new-commits-the-level's-own-AGENTS.md",
+    "AGENTS.md" in tracked and "One home repository" in (proj / "AGENTS.md").read_text(encoding="utf-8"),
+    tracked,
+)
+with open(v / ".gitignore", encoding="utf-8", newline="") as _f:
+    gi = _f.read()
+ok(
+    "T2-ignore-block-kept-and-crlf-line-kept",
+    gi.startswith(".obsidian/workspace.json\r\n")
+    and f"{PR.BEGIN}\n{AR}/\n{PR.END}\n" in gi
+    and "gh repo create" not in gi,
+    gi,
+)
+rc, out = cli(v, "list")
+ok("T3-list-prints-the-readable-name", rc == 0 and AR in out and "\\3" not in out, out)
+nfd = unicodedata.normalize("NFD", AR)
+ok(
+    "T3b-the-ignore-line-matches-the-nfd-spelling-too",
+    subprocess.run(["git", "-C", str(v), "check-ignore", "-q", AR + "/README.md"], env=ENV, check=False).returncode == 0
+    and git(v, "status", "--porcelain").strip() == "M .gitignore",
+    (nfd != AR, git(v, "status", "--porcelain")),
+)
+rc, out = cli(v, "new", AR + "/inner")
+ok("T5-new-refuses-a-folder-inside-a-project", rc == 2 and "inside the project repository" in out, out)
+
+# T6-T8: status and state lines (P8): unpushed + dirty -> one line; clean -> none; cost per project
+bare = Path(tempfile.mkdtemp(prefix="pr-remote-"))
+TMP.append(bare)
+git(bare, "init", "-q", "--bare")
+git(proj, "remote", "set-url", "origin", str(bare))
+git(proj, "push", "-q", "origin", "HEAD")
+lines = PR.state_lines(v)
+ok("T6-a-clean-pushed-project-prints-nothing", lines == [], lines)
+(proj / "x.md").write_text("x\n", encoding="utf-8")
+git(proj, "add", "x.md")
+git(proj, "commit", "-q", "-m", "x")
+(proj / "README.md").write_text("changed\n", encoding="utf-8")
+lines = PR.state_lines(v)
+ok(
+    "T7-unpushed-and-dirty-print-one-line",
+    lines == [f"project\t{AR}\t1 unpushed commit(s), 1 uncommitted file(s)"],
+    lines,
+)
+t0 = time.perf_counter()
+for _ in range(5):
+    PR.status(proj)
+per = (time.perf_counter() - t0) / 5
+ok("T8-status-under-100-ms-per-project", per < 0.1, f"{per * 1000:.1f} ms")
+rc, out = cli(v, "status")
+ok("T8b-status-table", rc == 0 and f"{AR}\t" in out and "\t1\t1\t" in out, out)
+
+# T9-T12: adopt (P6): dry run, refused without the typed name, apply keeps the disk, the vault untracks, row optional
+rc, out = cli(v, "adopt", "01-Projects/Urban")
+ok(
+    "T9-dry-run-lists-untrack-and-no-change",
+    rc == 0
+    and "4 file(s) to untrack in the vault, 0 to change on disk" in out
+    and "optional\t01-Projects/Urban/AGENTS.md" in out
+    and git(v, "ls-files", "01-Projects/Urban").count("\n") == 4,
+    out,
+)
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--apply", stdin="")
+ok(
+    "T10-apply-refused-without-the-typed-name",
+    rc == 2 and "--confirm" in out and not (v / "01-Projects/Urban/.git").exists(),
+    out,
+)
+git(v, "commit", "-q", "-am", "keep the vault clean before adopt")
+before = PR.tree_hash(v / "01-Projects/Urban")
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--apply", "--confirm", "Urban")
+u = v / "01-Projects/Urban"
+ok(
+    "T11-apply-untracks-and-keeps-the-disk",
+    rc == 0
+    and "disk hash unchanged" in out
+    and PR.tree_hash(u) == before
+    and git(v, "ls-files", "01-Projects/Urban") == ""
+    and git(u, "ls-files").count("\n") == 5
+    and git(u, "rev-list", "--count", "HEAD").strip() == "1",
+    out,
+)
+yaml = (v / PR.INSTRUCTION_FILES).read_text(encoding="utf-8")
+ok(
+    "T12-instruction-row-optional",
+    "01-Projects/Urban/AGENTS.md, owner: o, review_by: 2027-01-01, optional: true}" in yaml
+    and "{path: AGENTS.md, owner: o, review_by: 2027-01-01}" in yaml,
+    yaml,
+)
+st = git(v, "status", "--porcelain", "--untracked-files=all")
+ok("T12b-vault-status-shows-no-project-file", "Urban/" not in st.replace("D  01-Projects/Urban/", ""), st)
+
+# T13: --keep-history splits the vault's commits of the folder
+w = vault()
+rc, out = cli(w, "adopt", "01-Projects/Urban", "--keep-history", "--apply", "--confirm", "Urban")
+ok(
+    "T13-keep-history-carries-the-vault-commits",
+    rc == 0
+    and "disk hash unchanged" in out
+    and git(w / "01-Projects/Urban", "rev-list", "--count", "HEAD").strip() == "3",
+    (out, git(w / "01-Projects/Urban", "log")),
+)
+
+# T14-T16: doctor (P6/P7): an unmarked nested .git, the link guard, people named apart, frontmatter not counted, off
+(v / "03-Resources/clone").mkdir(parents=True)
+git(v / "03-Resources/clone", "init", "-q")
+rc, out = cli(v, "doctor")
+links = [x for x in out.splitlines() if x.startswith("link\t")]
+ok("T14-doctor-names-an-unmarked-nested-repository", rc == 0 and "unmarked\t03-Resources/clone" in out, out)
+ok(
+    "T15-link-guard-body-links-people-apart",
+    sorted(links)
+    == sorted(
+        [
+            "link\t01-Projects/Urban/notes/plan.md:5\t02-Areas/People/Rakan.md\tperson",
+            "link\t01-Projects/Urban/notes/plan.md:5\t02-Areas/Ops.md",
+            "link\t01-Projects/Urban/notes/plan.md:6\t02-Areas/Ops.md",
+        ]
+    ),
+    links,
+)
+ok(
+    "T15b-state-counts-the-links",
+    any(x.startswith("project-links\t3 body link(s)") and "(1 to people notes)" in x for x in PR.state_lines(v)),
+    PR.state_lines(v),
+)
+m = u / PR.PROJECT_MARKER
+m.write_text(m.read_text(encoding="utf-8").replace("links: warn", "links: off"), encoding="utf-8")
+rc, out = cli(v, "doctor")
+ok("T16-links-off-in-the-marker-silences-the-guard", "link\t" not in out, out)
+m.write_text(m.read_text(encoding="utf-8").replace("links: off", "links: warn"), encoding="utf-8")
+(v / "AI-Agent/owner.md").write_text("# Owner\n- project_link_guard (S16): off\n", encoding="utf-8")
+rc, out = cli(v, "doctor")
+ok("T16b-owner-switch-off-silences-the-guard", "link\t" not in out, out)
+
+# T17: case-insensitive name: the line is written from the folder's real name (R6)
+(v / "01-Projects/Team-Site").mkdir()
+rc, out = cli(v, "new", "01-Projects/team-site")
+ok(
+    "T17-ignore-line-uses-the-name-on-disk",
+    rc == 0 and "01-Projects/Team-Site/\n" in (v / ".gitignore").read_text(encoding="utf-8"),
+    out,
+)
+
+# T18-T19: the pre-commit warning (P9): a project file forced into the vault's index, a gitlink; the switch off
+(v / "01-Projects/Bare").mkdir()
+(v / "01-Projects/Bare" / PR.PROJECT_MARKER).write_text("name: Bare\n", encoding="utf-8")
+(v / "01-Projects/Bare/n.md").write_text("n\n", encoding="utf-8")
+git(v, "add", "-f", "--", "01-Projects/Bare")
+(v / "03-Resources/clone/c.md").write_text("c\n", encoding="utf-8")
+git(v / "03-Resources/clone", "add", "c.md")
+git(v / "03-Resources/clone", "commit", "-q", "-m", "c")
+git(v, "add", "03-Resources/clone")
+rc, out = cli(v, "staged")
+warn = [x for x in out.splitlines() if x.startswith("warning (S16)")]
+ok(
+    "T18-staged-project-file-and-gitlink-warn",
+    rc == 0
+    and len(warn) == 2
+    and "01-Projects/Bare:" in warn[0]
+    and any("gitlink" in x and "03-Resources/clone" in x for x in warn),
+    out,
+)
+with open(v / "AI-Agent/owner.md", "a", encoding="utf-8") as _f:
+    _f.write("- project_stage_check: off\n")
+rc, out = cli(v, "staged")
+ok("T19-switch-off-is-quiet", rc == 0 and out == "", out)
+
+# T20: an error in the project lines never stops state.py: it becomes one line
+_orig = PR.projects
+PR.projects = lambda vault: (_ for _ in ()).throw(OSError("boom"))
+lines = PR.state_lines(v)
+PR.projects = _orig
+ok("T20-an-error-becomes-one-unavailable-line", lines == ["projects\tunavailable: OSError: boom"], lines)
+
+# T21-T23 (S16c N1): the marker fields, their defaults, and the nearest marker winning in three levels
+v = vault()
+lvl = v / "01-Projects/Stack"
+(lvl / "code/src").mkdir(parents=True)
+(v / ".stratum-project").write_text("name: v\nlevel: 1\nvisibility: private\nremotes: git@a:me/v.git\n", "utf-8")
+(lvl / ".stratum-project").write_text(
+    "# a Stratum copy\nname: stack\nlevel: 2\nvisibility: Public\nremotes: https://h/x.git, git@h:x.git\n",
+    encoding="utf-8",
+)
+(lvl / "code/.stratum-project").write_text("name: code\nlinks: off\n", encoding="utf-8")
+f2, f3 = PR.marker_fields(lvl), PR.marker_fields(lvl / "code")
+want2 = {"name": "stack", "links": "warn", "visibility": "public", "remotes": ["https://h/x.git", "git@h:x.git"]}
+ok("T21-marker-fields-are-read", f2 == {**want2, "level": 2}, f2)
+want3 = {"name": "code", "links": "off", "visibility": "", "remotes": [], "level": None}
+ok("T21b-absent-fields-take-their-defaults", f3 == want3, f3)
+near = [PR.nearest_marker(p) for p in (lvl / "code/src", lvl / "notes", v / "02-Areas", lvl / "code")]
+ok("T22-the-nearest-marker-wins", near == [lvl / "code", lvl, v, lvl / "code"], near)
+(lvl / ".stratum-project").write_text("name: stack\nlevel: two\nvisibility: secret\n", encoding="utf-8")
+rc, out = cli(v, "doctor")
+ok("T23-doctor-names-unreadable-fields", rc == 0 and "level 'two'" in out and "visibility 'secret'" in out, out)
+# T24 (S16c N5): doctor warns when a marked folder is registered as an Obsidian vault; the vault itself is fine
+cfg = v / "obsidian.json"
+cfg.write_text(json.dumps({"vaults": {"a": {"path": str(v), "ts": 1}, "b": {"path": str(lvl), "open": True}}}), "utf-8")
+ENV["STRATUM_OBSIDIAN_CONFIG"] = str(cfg)
+rc, out = cli(v, "doctor")
+ENV.pop("STRATUM_OBSIDIAN_CONFIG")
+obs = [x.split("\t")[1] for x in out.splitlines() if x.startswith("obsidian\t")]
+ok("T24-doctor-names-a-project-registered-in-obsidian", rc == 0 and obs == ["01-Projects/Stack"], out)
+# T25 (S16d K3, S16c critique 9): a trailing ` # comment` is not part of a value; a '#' inside a value stays
+(lvl / ".stratum-project").write_text(
+    "name: stack # the copy\nvisibility: private  # only me\nlevel: 3\t# code\n"
+    "remotes: https://h/a.git#keep, git@h:b.git # the mirror\n",
+    encoding="utf-8",
+)
+f25 = PR.marker_fields(lvl)
+want25 = {"name": "stack", "links": "warn", "visibility": "private", "remotes": ["https://h/a.git#keep", "git@h:b.git"]}
+ok(
+    "T25-a-trailing-comment-is-stripped-from-marker-values",
+    f25 == {**want25, "level": 3} and PR.marker_problems(lvl) == [],
+    (f25, PR.marker_problems(lvl)),
+)
+
+# T26-T31 (S18 O1): push without asking is yes and the vault has no git remote: doctor prints one warning that names
+# the fix, and blocks nothing. A member owner.md without the backup remote line works as before.
+OWN = (
+    "# Owner\n\n- name (what should I call you?): Sam\n- push without asking (yes or no): {push}\n"
+    "- backup remote (the private repository your vault pushes to, or none): {backup}\n"
+)
+
+
+def backup_lines(vault_dir: Path, owner: str) -> tuple:
+    (vault_dir / "AI-Agent/owner.md").write_text(owner, encoding="utf-8")
+    rc, out = cli(vault_dir, "doctor")
+    return rc, [x for x in out.splitlines() if x.startswith("backup\t")]
+
+
+v = vault()
+rc, bl = backup_lines(v, OWN.format(push="yes", backup="none"))
+ok(
+    "T26-doctor-warns-once-when-push-is-yes-and-there-is-no-remote",
+    rc == 0 and len(bl) == 1 and "git remote add origin" in bl[0] and "push without asking" in bl[0]
+    and " no " in bl[0],
+    (rc, bl),
+)
+rc, bl = backup_lines(v, OWN.format(push="yes", backup="git@example.invalid:sam/vault.git"))
+ok("T27-the-fix-names-the-backup-remote-of-owner-md", len(bl) == 1 and "git@example.invalid:sam/vault.git" in bl[0], bl)
+rc, bl = backup_lines(v, OWN.format(push="no", backup="none"))
+rc2, bl2 = backup_lines(v, OWN.format(push="(ask)", backup="(ask)"))
+ok("T28-silent-when-push-is-not-yes", rc == rc2 == 0 and bl == bl2 == [], (bl, bl2))
+old = "# Owner\n\n- name (what should I call you?): Sam\n- push without asking (yes or no): yes\n"
+rc, bl = backup_lines(v, old)
+ok("T29-an-owner-md-without-the-backup-line-still-gets-the-warning", rc == 0 and len(bl) == 1, (rc, bl))
+git(v, "remote", "add", "origin", "https://example.invalid/vault.git")
+rc, bl = backup_lines(v, old)
+rc2, bl2 = backup_lines(v, OWN.format(push="yes", backup="https://example.invalid/vault.git"))
+ok("T30-silent-with-a-remote", rc == rc2 == 0 and bl == bl2 == [], (bl, bl2))
+nogit = Path(tempfile.mkdtemp(prefix="pr-nogit-"))
+TMP.append(nogit)
+(nogit / "AI-Agent").mkdir()
+(nogit / "AI-Agent/owner.md").write_text(old, encoding="utf-8")
+ok("T31-silent-outside-git", PR.backup_warning(nogit) == "", PR.backup_warning(nogit))
+
+for t in TMP:
+    shutil.rmtree(t, ignore_errors=True)
+F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
+print(f"PROJECT-REPO-TESTS {P}/{len(R)}")
+for name, c, got in R:
+    if not c:
+        print(f"FAIL {name} :: {got}")
+sys.exit(1 if F else 0)

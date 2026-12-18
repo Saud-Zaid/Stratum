@@ -1,125 +1,102 @@
 # Stratum
 
-> **Beta.** This is a beta release (`1.0.0-beta.9`). It is usable and tested, but its commands, file layout and defaults may still change before `1.0.0`; every change is listed in [CHANGELOG.md](CHANGELOG.md). Please report problems in the [issue tracker](https://github.com/Saud-Zaid/Stratum/issues).
+An Obsidian vault for AI agents: PARA and Zettelkasten notes, checked by a commit gate instead of trust.
 
-Stratum is an [Obsidian](https://obsidian.md) vault that works with AI agents. It combines **PARA** (where things go) with **Zettelkasten** (how ideas grow), and puts a commit gate, a frontmatter schema, a trap registry and a set of skills around it, so that an agent can work on your notes and be checked mechanically instead of by trust.
+[![Release](https://img.shields.io/github/v/release/Saud-Zaid/Stratum?include_prereleases&label=release)](https://github.com/Saud-Zaid/Stratum/releases)
+[![CI](https://github.com/Saud-Zaid/Stratum/actions/workflows/ci.yml/badge.svg)](https://github.com/Saud-Zaid/Stratum/actions/workflows/ci.yml)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
+[![Obsidian 1.15.1 or later](https://img.shields.io/badge/Obsidian-%E2%89%A5%201.15.1-7c3aed)](GETTING-STARTED.md)
 
-**Requirements:** Obsidian **>= 1.15.1**, Python 3.13 (installed for you by `uv`), [`uv`](https://docs.astral.sh/uv/), and Git.
+> **Beta.** `1.0.0-beta.10` is usable and tested, but commands, file layout and defaults may still change before `1.0.0`. Every change is listed in [CHANGELOG.md](CHANGELOG.md).
+
+**Contents:** [Why Stratum](#why-stratum) · [What you will see](#what-you-will-see) · [Quickstart](#quickstart) · [What is inside](#what-is-inside) · [Plugins](#plugins) · [Using it with an agent](#using-it-with-an-agent) · [Getting help](#getting-help) · [Contributing and security](#contributing-and-security) · [Maintainer](#maintainer) · [License](#license)
+
+## Why Stratum
+
+An AI agent that edits your notes is fast, and it is also easy to trust too much: it can break links, invent frontmatter, or drop a rule it was given an hour ago. Stratum is for people who keep a second brain in [Obsidian](https://obsidian.md) and want an agent to work in it safely. Every change goes through a commit gate that checks the notes mechanically, so you review what failed instead of re-reading everything the agent touched.
+
+It combines PARA (where things go) with Zettelkasten (how ideas grow), and adds a frontmatter schema, a trap registry, a set of agent skills and an update engine that keeps your edits when a new release arrives.
+
+## What you will see
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/stratum-flow-dark.svg">
+  <img src="docs/images/stratum-flow-light.svg" alt="How Stratum works: you or an agent edit notes in the vault; each commit passes the pre-commit gate (audit ratchet and tests) before it lands, and the update engine merges new releases into your edited vault." width="820">
+</picture>
 
 ## Quickstart
+
+**Requirements:** Obsidian **>= 1.15.1**, Git, and [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.13 for you).
 
 ```sh
 git clone https://github.com/Saud-Zaid/Stratum.git stratum
 cd stratum
-./setup.sh            # macOS / Linux
+./setup.sh
 ```
 
-On Windows use `setup.ps1` (PowerShell) or `setup.cmd` (Command Prompt). The setup scripts are plain ASCII, install the pinned runtime with `uv sync --locked --no-dev --no-editable` (add `--extra jev` for the optional [Jev decision gate](#optional-the-jev-decision-gate)), create `.venv`, stamp the lock hash, fetch the tokenizer vocabulary once (hash-checked and time-bounded), enable the pre-commit hook (giving it its executable bit back if an unzip dropped it), and install the [plugins](#plugins).
+You will see `setup: done. Run: AI-Agent/vault-python AI-Agent/scripts/state.py` at the end. On Windows run `setup.ps1` in PowerShell (or `setup.cmd`) instead. Setup installs the pinned runtime into `.venv` with `uv sync --locked --no-dev --no-editable`, turns on the pre-commit hook and installs the [plugins](#plugins); a plugin it cannot fetch is listed with its retry command, and setup still finishes.
 
-To install from a release's `full.zip` instead of a clone, follow «Installing from the release zip» in [GETTING-STARTED.md](GETTING-STARTED.md): the zip unpacks into one folder, `stratum-<version>/`, which you make a Git repository with a first commit before you run `sh setup.sh`.
+Then open Obsidian, choose **Open folder as vault**, and pick the `stratum` folder. Stratum is its own vault: do not copy it into one you already use. To bring your notes in, copy them into `00-Inbox/`.
 
-Then:
+Two commands tell you where you stand:
 
 ```sh
-.venv/bin/stratum-state         # the current state of the vault, derived from the files
-.venv/bin/stratum-audit --ratchet   # the commit gate: GATE CLEAR means you may commit
+.venv/bin/stratum-state              # prints the vault's current state, derived from the files
+.venv/bin/stratum-audit --ratchet    # prints GATE CLEAR when a commit may go in
 ```
 
-**The repository is the vault.** Clone it, then in Obsidian choose *Open folder as vault* and pick the cloned `stratum` folder. Do not copy it into a vault you already use: Stratum is its own vault, with its own `.obsidian/` settings, plugins, commit gate and agent layer. To bring your existing notes in, copy them into `00-Inbox/` of the new vault. Follow [GETTING-STARTED.md](GETTING-STARTED.md).
+To install from a release's `full.zip` instead of a clone, follow «Installing from the release zip» in [GETTING-STARTED.md](GETTING-STARTED.md).
 
 ## What is inside
 
 | Path | What it is |
 |---|---|
-| `00-Inbox/` … `06-MOCs/` | the PARA + Zettelkasten folders ([guide](03-Resources/Second-Brain-User-Guide.md)) |
-| `AI-Agent/` | the agent layer: handoff, rules, skills, traps, schema, scripts |
-| `AGENTS.md` | the one entry point for any agent (`CLAUDE.md` and `.cursor/rules/` only point to it) |
-| `.githooks/pre-commit` | runs the audit ratchet and the tests of the staged files |
-| `Templates/` | twelve Templater templates |
-| `Active-Work.base`, `Dashboard.md` | an Obsidian Bases view and a Dataview dashboard of active work |
+| `00-Inbox/` … `06-MOCs/` | the PARA and Zettelkasten folders ([user guide](03-Resources/Second-Brain-User-Guide.md)) |
+| `AGENTS.md` | the one entry point for any agent (`CLAUDE.md` and `.cursor/rules/` point to it) |
+| `AI-Agent/` | the agent layer: handoff, rules, skills, traps, schema and scripts |
+| `.githooks/pre-commit` | the commit gate: the audit ratchet, then the tests of the staged files |
+| `Templates/` | twelve Templater templates: projects, areas, people, literature, permanent and fleeting notes, and more |
+| `Active-Work.base`, `Dashboard.md` | a Bases view and a Dataview dashboard of active work |
+
+**Updates keep your edits.** `AI-Agent/scripts/upgrade_core.py` merges a new release into your vault: your own lines in notes and in `.gitignore` stay, a file you edited is never overwritten without a copy, and every update makes a backup that `AI-Agent/scripts/restore_pre_upgrade.py` can undo. See section 8 of [GETTING-STARTED.md](GETTING-STARTED.md).
 
 ## Plugins
 
-Thirteen community plugins are enabled. `mcp-tools-istefox` ships **disabled**: turn it on only when you want an MCP client to reach the vault (see [Agent Capabilities](03-Resources/Agent-Capabilities.md) and `enable_mcp.py`).
+Thirteen community plugins are enabled. Plugin code is not stored in this repository: `AI-Agent/scripts/install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. `mcp-tools-istefox` ships **disabled**: turn it on only when you want an MCP client to reach the vault (see [Agent Capabilities](03-Resources/Agent-Capabilities.md)).
 
 | Plugin | What it does |
 |---|---|
-| `obsidian-git` | backup and sync (no automatic pull or commit by default; schedule it yourself) |
-| `templater-obsidian` | dynamic templates |
-| `dataview` | queries over frontmatter |
-| `quickadd` | five capture shortcuts into the inbox |
+| `obsidian-git` | backup and sync (no automatic pull or commit unless you schedule it) |
+| `templater-obsidian`, `quickadd` | templates and five capture shortcuts into the inbox |
+| `dataview`, `obsidian-tasks-plugin` | queries over frontmatter and tasks |
 | `tag-wrangler`, `colored-tags-wrangler` | tag renaming and colouring |
 | `obsidian-linter` | formatting, YAML lists in block style |
 | `obsidian-excalidraw-plugin` | drawings |
-| `obsidian-tasks-plugin` | task queries |
 | `omnisearch` | full-text search |
-| `advanced-rename-and-delete-handler` | keep links and attachments consistent on rename |
-| `automatic-table-of-contents` | the generated table of contents |
-| `stratum-iso-dates` | dates with ASCII digits (`2026-11-19`) when the interface language prints Arabic-Indic or Persian digits |
-
-Plugin code is not stored in this repository: `install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. Setup runs it; a plugin it cannot fetch is left out whole and listed with its retry command (`retry: AI-Agent/vault-python AI-Agent/scripts/install_plugins.py --only <id>`), and setup still finishes.
+| `advanced-rename-and-delete-handler` | links and attachments stay consistent on rename |
+| `automatic-table-of-contents` | generated tables of contents |
+| `stratum-iso-dates` | dates with ASCII digits whatever the interface language |
 
 ## Using it with an agent
 
-Point your agent at `AGENTS.md`. Before it writes anything it reads `AI-Agent/handoff.md`, runs `.venv/bin/stratum-state`, and checks a tool's `--help` or a skill's `SKILL.md` instead of trusting remembered commands. Every commit passes `audit.py --ratchet` through the pre-commit hook. At session start it also runs `AI-Agent/scripts/update_check.py`, which at most once a day asks you before any update ([GETTING-STARTED.md](GETTING-STARTED.md), section 8).
+Point your agent at `AGENTS.md`. Before it writes anything, it reads `AI-Agent/handoff.md`, runs `.venv/bin/stratum-state`, and checks a tool's `--help` or a skill's `SKILL.md` instead of trusting remembered commands. Every commit passes the pre-commit gate. At session start the agent runs `AI-Agent/scripts/update_check.py`, which looks for a newer release at most once a day and asks you before any update.
 
-## Optional: the Jev decision gate
+**Optional decision gate.** Design decisions end at a gate: a second written critique, or, if you add a key, a typed question to the Jev decision model. Setup, cost and calibration are in [docs/jev.md](docs/jev.md).
 
-The `proposal-critique-gate` skill ends each design decision at a gate. Without Jev, the gate is a second written critique recorded in the decision ledger. With Jev, the agent asks [Jev](https://openrouter.ai/typesafe/jev-1.14), a decision model made by [TypeSafe](https://docs.typesafe.ai), a typed question and records its answer and a `state_hash` fingerprint. Stratum ships both pieces: the client `AI-Agent/scripts/jev_client.py` and the server `AI-Agent/scripts/jev_mcp.py`.
+## Getting help
 
-**You need one key: an OpenRouter API key.** Jev is reached through OpenRouter's Decisions API (`POST https://openrouter.ai/api/alpha/decisions`), billed to your OpenRouter account. There is no separate TypeSafe key.
+- **Questions and ideas:** open an [issue](https://github.com/Saud-Zaid/Stratum/issues/new/choose) with the *Idea* form, or start a [discussion](https://github.com/Saud-Zaid/Stratum/discussions).
+- **Something broke:** use the *Bug report* form, and paste the output of `.venv/bin/stratum-state`.
+- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) walks through install, daily use and updates.
 
-1. Create a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) and add credits to your account.
-2. Install the optional libraries:
+## Contributing and security
 
-   ```sh
-   uv sync --locked --no-dev --no-editable --extra jev
-   ```
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
-3. Put the key in your shell, never in the vault:
+## Maintainer
 
-   ```sh
-   export OPENROUTER_API_KEY="your-key"                # macOS / Linux: add the line to ~/.zshrc or ~/.bashrc
-   ```
-
-   ```powershell
-   setx OPENROUTER_API_KEY "your-key"                  # Windows: then open a new terminal
-   ```
-
-4. Check that it works:
-
-   ```sh
-   .venv/bin/python AI-Agent/scripts/jev_client.py jev_check '{"state":"The file count is 3.","question":"Is the file count greater than 2?","if_true":"count above 2","if_false":"count 2 or less"}'
-   ```
-
-   A working setup prints JSON with `"noul"` close to `1` and a `cost_usd`. On Windows use `.venv\Scripts\python.exe`, and in PowerShell wrap the JSON in single quotes.
-
-**Good to know**
-
-- **Model.** The server is pinned to `typesafe/jev-1.14` so that confidence thresholds stay stable. To try another release, set `JEV_MODEL`, and treat the change as a decision of its own.
-- **Cost.** A question costs about `0.00001` to `0.00003` USD (measured on `jev-1.14`).
-- **What leaves your machine.** Everything in a question (the question, the options and the evidence: file paths, numbers and note text) goes to OpenRouter and to the model provider. Do not put secrets or private notes in the evidence.
-- **The key stays out of the vault.** The commit gate's secret scan rejects a commit that contains an OpenRouter key.
-- **Alpha API.** OpenRouter marks the Decisions API as alpha, so its shape may change.
-- **Another server.** Set `JEV_MCP_PATH` to run a server other than the shipped one.
-
-**Asking Jev well.** One question asks about one thing and fits in one sentence of at most 40 words (the client warns when it does not). Write each option's criterion in terms that can be seen in the evidence, not as an opinion, and never hint at the answer you want. Give a gate at least three pieces of evidence from disk. A refusal or an error from Jev is never a pass.
-
-### Calibrate before you rely on it
-
-A high confidence does not prove that a question tells right from wrong: an empty file can pass a badly worded question at 0.99. Before an agent relies on a question it asks Jev **more than once** (a check that runs on every note, every task or every release), calibrate it on cases from your own work:
-
-1. Write the question's exact wording in `AI-Agent/config/jev-questions.yaml` (the shipped example `evidence_supports_claim` shows the format).
-2. Label cases for it in its case file under `AI-Agent/config/jev-golden/`: passes, fails, and **deceptive** fails that look like passes. Label each case by what is true, not by what you expect Jev to say.
-3. Check the files and see the cost, then run it:
-
-   ```sh
-   .venv/bin/python AI-Agent/scripts/jev_calibrate.py          # checks the files and prints the plan; sends nothing
-   .venv/bin/python AI-Agent/scripts/jev_calibrate.py --run    # asks Jev for every case (paid calls)
-   ```
-
-A question is usable when it has **no false accept** (no fail case passed) and rejects at most 15% of the pass cases. It reports `PROVISIONAL` until it has at least 29 deceptive cases, the number needed to certify that false accepts stay under 10% (Neyman-Pearson umbrella threshold, Tong, Feng and Li 2018). Any change to the wording, the criteria, the threshold or the model makes it a new question, so calibrate it again; the tool refuses a registry whose model differs from the server's. The cases are your own data, and they go to OpenRouter like any other question. A one-off gate (`jev_gate` in the `proposal-critique-gate` skill) is not calibrated this way; it follows the skill's confidence and thin-margin rules.
+Stratum is written and maintained by [Saud Zaid](https://github.com/Saud-Zaid). Releases follow [Semantic Versioning](https://semver.org/); the beta line is tested on Linux, macOS and Windows in CI.
 
 ## License
 
-Stratum is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Third-party components keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Stratum is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Third-party components keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). To cite Stratum, use [CITATION.cff](CITATION.cff).

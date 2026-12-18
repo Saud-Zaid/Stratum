@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS send_log (
 
 # paths that never leave — the pre-check masks them (condition 25-1: sanitising A1/A2)
 DENIED_PATH_FRAGMENTS = (
-    "AI-Agent/state/", "AI-Agent/contracts/", "AI-Agent/handoff/",
+    "AI-Agent/state/", "AI-Agent/contracts/", "04-Archive/agent-research-2026-10/",
     ".config/goose/secrets", "decision-ledger.sqlite3", "mediator-hmac.key",
 )
 

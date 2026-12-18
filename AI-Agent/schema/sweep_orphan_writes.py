@@ -12,6 +12,8 @@ KNOWN_DIRS = ("schema", "scripts", "tests", "traps", "handoff", "skills", "due",
 KNOWN_FILES = ("interface.yaml", "g06_baseline.json", "permanent-layer.md", "requirements.txt", "audit_baseline.json", "handoff.md", "last-runs.md", "operations.md", "reservations.md", "rules.md", "vault-python", "vault-python.ps1", ".gitignore", "c7-golden-set.json", "capabilities.yaml", "g06_baseline.json.sig", "gate_baseline.json")
 KNOWN_FILES += ("owner.md",)  # S7: the owner's settings (R1)
 KNOWN_FILES += ("rules-changelog.md",)  # S9 M10: the rules registry's changelog, a data file beside rules.md
+KNOWN_DIRS += ("blueprints",)  # S17 B3: the blueprint packs blueprint.py installs
+KNOWN_DIRS += ("agent-shims",)  # S16c N4: the git shim and agent launchers that run repo_guard.py
 
 
 def find_orphans(vault: Path | None = None) -> list[str]:

@@ -18,7 +18,7 @@ Windows support is experimental in this beta: the setup scripts and the whole te
 
 ### Installing from the release zip
 
-Download `full.zip` from the project's release page. It unpacks into one folder, `stratum-<version>/`; that folder is the vault. From a terminal in it:
+Download `full.zip` from the project's release page. It unpacks into one folder, `stratum-<version>/`; that folder is the vault. Unpack it outside any other vault: the outer vault's audit would check every note of the new one and block its commits. From a terminal in it:
 
 ```sh
 git init
@@ -27,7 +27,11 @@ git commit -m "Stratum as installed"
 sh setup.sh            # Windows: setup.ps1
 ```
 
-Commit before you run anything else: some tests need a first commit. Run setup with `sh setup.sh`, not `./setup.sh`: an unzip tool that drops file modes leaves the scripts without their executable bit, and setup gives `.githooks/pre-commit`, `AI-Agent/vault-python` and itself their bits back (git skips a hook that is not executable without a word). Those three files then show as changed in `git status` (a mode change only); your next commit records it. Offline, run the tests through the wrapper, which points them at the tokenizer vocabulary setup fetched: `AI-Agent/vault-python AI-Agent/scripts/run_tests.py` (or set `TIKTOKEN_CACHE_DIR` yourself).
+If `git commit` stops with «Please tell me who you are», git has no name and email for you yet: run the two `git config --global` lines it prints, with your own name and email, then commit again. Commit before you run anything else: some tests need a first commit.
+
+Run setup with `sh setup.sh`, not `./setup.sh`. An unzip tool that drops file modes leaves the scripts without their executable bit, and git silently skips a hook that is not executable. Setup gives `.githooks/pre-commit`, `AI-Agent/vault-python` and itself their bits back. Those three files then show as changed in `git status` (a mode change only); your next commit records it.
+
+Offline, run the tests through the wrapper, which points them at the tokenizer vocabulary setup fetched: `AI-Agent/vault-python AI-Agent/scripts/run_tests.py` (or set `TIKTOKEN_CACHE_DIR` yourself). The first setup downloads Python and the packages, so it needs the network; later runs work offline.
 
 ## 2. Check the state
 
@@ -53,6 +57,22 @@ obsidian base:query format=json
 ## 5. Work with an agent
 
 Open the repository with your agent and tell it to read `AGENTS.md`. Ask it to run `.venv/bin/stratum-state` first. To let an MCP client reach the vault, run `.venv/bin/python AI-Agent/scripts/enable_mcp.py`; it turns on the connector plugin, writes a local `.mcp.json` (owner-readable only) for a `streamable-http` server on `127.0.0.1`, and keeps the plugin's own settings in step. Turn it off the same way.
+
+### Your first session with an agent
+
+The first time an agent opens the vault, it reads `AI-Agent/owner.md`. Each setting there that says `(ask)` is a question for you. The agent asks all of them before it does anything else, writes your answers in place of `(ask)`, and commits the file through the hook. To change an answer later, edit its line and commit.
+
+| Question | Why it matters |
+| :--- | :--- |
+| `name` | What the agent calls you. Nothing else depends on it. |
+| `reply language`, with its dialect | Every reply comes in this language, even a short technical one. Add a dialect if you want one, for example «Arabic, Najdi dialect». Agent files stay in English. |
+| `humanizer` (yes or no) | With `yes`, agents check what they write for you against `AI-Agent/skills/humanizer/SKILL.md`, in your reply language and dialect, so it reads as written by a person and keeps every fact. With `no`, or without the line, they do not load it. |
+| `file language` | The language of notes written for you. Files written for agents stay in English, and new file names are English either way. |
+| `push without asking` (yes or no) | With `yes`, the agent commits and pushes after each task that changed a file, without asking. With `no`, it commits and asks before it pushes. Work that is not pushed has no backup. |
+| `backup remote` | The private repository your vault pushes to, or `none`. Your notes go there, so keep it private. While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, add the remote (`git remote add origin <url>`) or answer `no`. |
+| `employer systems` | Systems that hold your employer's data, or `none`. No agent writes to them on its own: it prepares the change and how to undo it, and you carry it out. |
+
+Two settings come answered: `update check` is `yes` (see «The update check» in section 8) and `web fetcher` is `none`. Change them the same way.
 
 ## 6. Commit
 
@@ -85,7 +105,7 @@ An update replaces the framework files you have not changed, merges the ones you
 5. Run setup once more: `sh setup.sh` (Windows: `setup.ps1`). It brings `.venv` in step with the new lock and gives the hook its executable bit back if an earlier unzip left it at 0644; an update does not rewrite a hook that did not change.
 6. To check later whether notes still have a migration to apply (for example after an update made by an older copy of `upgrade_core.py`): `.venv/bin/python AI-Agent/scripts/note_migrate.py --check`. Run the new release's `upgrade_core.py` again to apply them.
 
-**The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 6 of `AGENTS.md`). At most once a day it reads the project's releases feed on GitHub; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
+**The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 2 of `AGENTS.md`). At most once a day it reads the project's releases feed on GitHub; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
 
 - **No:** the agent runs `update_check.py --refuse <version>`. That version is not offered again; a newer one will be.
 - **Yes:** do steps 1 and 2 above first. The agent runs `update_check.py --update <version> --dry-run` to show you the plan, then `update_check.py --update <version>`: it reads the release's `SHA256SUMS` and runs this vault's `upgrade_core.py` on the release's `full.zip` with that checksum. Then run setup once more (step 5).
@@ -105,3 +125,77 @@ An update replaces the framework files you have not changed, merges the ones you
 The first command restores the newest backup, the notes. Running that same command a second time restores the notes again; **it does not undo the framework**. Only the second command, which names the framework backup, does. Do not run the first command again after the second: it would put the new release's `.vault-release/installed.json` back over the restored framework. `restore_pre_upgrade.py --list` shows the backups, oldest first.
 
 On a vault installed from a zip, an undone update cannot be installed again: the undo leaves the release's `.vault-release/installed.json` behind (`git status` shows it as untracked), so the same update then says «nothing to do». This is a known problem, to be fixed in a later release.
+
+## 9. Blueprints
+
+A blueprint is a pack of templates, a start note, a view and the frontmatter keys for one kind of work, for example research papers, code projects or trips. Each one only adds files under its own folders, named after the pack with a capital first letter (for `research`: `Templates/Research/`, `02-Areas/Research/`, `03-Resources/Research/`), so installing one never touches your notes.
+
+The release ships the blueprint tool, `AI-Agent/scripts/blueprint.py`, but no packs. A pack comes to you as one file, `<name>-<version>.stratum-pack.zip`, usually with `<name>-<version>.sha256` beside it.
+
+### Installing a pack file you received
+
+Keep the two files side by side, anywhere outside your vault, then:
+
+```sh
+.venv/bin/python AI-Agent/scripts/blueprint.py install ~/Downloads/research-1.0.0.stratum-pack.zip --dry-run   # what it would write; writes nothing
+.venv/bin/python AI-Agent/scripts/blueprint.py install ~/Downloads/research-1.0.0.stratum-pack.zip
+.venv/bin/python AI-Agent/scripts/blueprint.py status                     # the installed packs and the files you changed
+```
+
+The tool checks the whole file before it writes anything. It refuses the file when its sha256 does not match the `.sha256` beside it (or the value you give with `--sha256 <hex>`), when an entry would land outside the pack (an absolute path, `..`, a link), when an entry is not listed in the pack's `blueprint.json`, or when the file is unusually large. A refused file writes nothing.
+
+You can also ask your agent: «Add this pack file: ~/Downloads/research-1.0.0.stratum-pack.zip». The `blueprints` skill (`AI-Agent/skills/blueprints/`) has it run the same commands, a dry run first, and commit the result. A pack can bring its own skill, `AI-Agent/skills/bp-<name>/`, which tells the agent where that pack's notes go and which templates to use. The install adds that skill to `AI-Agent/config/instruction-files.yaml`, the list of files that instruct agents, and takes it out again when a removal deletes the skill.
+
+Commit after each install, as after any change. What to expect:
+
+- **A file you already have is yours.** When a pack path already holds a file, the install skips it (`SKIP-EXISTS`) and never writes, records or removes it.
+- **Refusals write nothing.** A pack is installed whole or not at all. It is refused when one of its paths belongs to the release or to another pack, when a key it adds already has another type, when a path sits inside a project repository folder, or when it needs a newer Stratum.
+- **Updates merge.** When the author sends a newer file, `blueprint.py update <the new file>` merges your edits with the pack's new version, file by file. When both changed the same lines it stops and writes nothing; `--keep <path>` keeps your file and the pack lets it go. A pack file you deleted stays deleted.
+- **Removing keeps your work.** `blueprint.py remove <name>` (try `--dry-run` first) removes only the files you never edited and nothing links to. It keeps a file you edited (`KEPT-EDITED`), a file your notes link to (`KEPT-LINKED`) and the keys your notes use (`KEPT-KEYS`), so the audit stays green.
+- **The keys.** A pack's keys live in `AI-Agent/schema/blueprints/<name>.yaml`; the audit adds them to the schema without changing any key it already has. To turn that off while you look into a problem, add the line `- blueprint_schema: off` to `AI-Agent/owner.md` (notes that use pack keys then fail the commit until you turn it back on).
+
+### Making a pack file from your own folders
+
+A pack is a folder with a `blueprint.json` and a `files/` folder that holds each file at its vault path, for example `files/Templates/Research/Paper.md`. `blueprint.json` names the pack, its version, its files and its keys; it may also carry `author`, `license` and `homepage`. To share one:
+
+```sh
+.venv/bin/python AI-Agent/scripts/blueprint.py lint path/to/research             # the same checks the pack command runs
+.venv/bin/python AI-Agent/scripts/blueprint.py pack path/to/research --out ~/packs
+```
+
+`pack` first writes each file's sha256 into `blueprint.json` when a file changed, then runs the lint and refuses a pack with a finding. It writes `~/packs/research-1.0.0.stratum-pack.zip` and `~/packs/research-1.0.0.sha256`. The same folder always gives the same bytes, so the sha256 only changes when the pack does. Send both files; the receiver installs the zip as above. For a new version, raise `version` in `blueprint.json` and pack again.
+
+Your own skills (`AI-Agent/skills/<yours>/`) and scripts (`AI-Agent/scripts/<yours>.py`) are yours too: the commit hook counts only the skills and scripts the release lists, so adding one does not block a commit.
+
+## 10. Repositories inside the vault
+
+A folder that holds a `.stratum-project` file is a project repository: it has its own git, and the vault's tools skip it. `AI-Agent/scripts/project_repo.py` makes one (`new`), clones one (`clone`) or turns a folder into one (`adopt`). Repositories can sit inside each other: your vault, a second Stratum copy inside it, and a code project inside that copy. The marker file holds a few `key: value` lines, all optional but `name`:
+
+```text
+name: my-site
+visibility: private
+remotes: git@github.com:me/my-site.git, https://git.example.org/me/my-site.git
+level: 3
+```
+
+`visibility` is `private`, `shared` or `public`. `remotes` is a comma-separated list. `level` is 1 for your vault, 2 for a Stratum copy and 3 for a code project. A comment starts with `#`, on a line of its own or after a value with a space before it; a `#` with no space before it, as in a URL, stays part of the value. The nearest marker above a file decides for it. Your vault may hold one at its root, for example to list the remotes it may be pushed to.
+
+These guards keep each level's work in its own repository. Each one only warns until you switch it to `block` in `AI-Agent/owner.md`:
+
+| Guard | What it reports | Switch line in `AI-Agent/owner.md` |
+| :--- | :--- | :--- |
+| Commit (pre-commit) | a staged nested repository (gitlink), a staged file of a project repository, a commit started inside a project whose `.git` is missing | `- project_stage_check: warn` (or `block`, `off`) |
+| Push (pre-push) | a push to a remote that is not on the `remotes:` line of the marker at the repository's root | `- project_push_guard: warn` |
+| Another level's `VAULT` | a script started with `VAULT` set to the vault above or below its own copy | `- vault_override_guard: warn` |
+| Agent commands | a git command of an agent that reaches another repository, `git clean` forced twice, `git add -A` over a child repository that is not ignored | `- repo_guard: warn` (or `STRATUM_REPO_GUARD`) |
+
+Useful commands:
+
+```sh
+.venv/bin/python AI-Agent/scripts/project_repo.py ignore    # put every project folder of this level into its own .gitignore block
+.venv/bin/python AI-Agent/scripts/project_repo.py doctor    # nested repositories without a marker, missing ignore lines, a project opened as its own Obsidian vault
+```
+
+If you mean to run a script on another level, set `STRATUM_ALLOW_VAULT_OVERRIDE=1` with `VAULT`. To give an agent one home repository, start it from that repository: with the agent's pre-tool hook, run `AI-Agent/scripts/repo_guard.py hook` for each shell command. Without one, start it through a launcher in `AI-Agent/agent-shims/` (`omp-guarded`, or the file named for your agent), which puts a `git` that runs the guard first on its `PATH`.
+
+Each level has its own `AGENTS.md`. The vault's tells an agent to edit and commit only in the repository its session started in. When you ask for a change in another repository, the agent names that repository and asks you to start a session there. `project_repo.py new` writes the same rule into the new project's own `AGENTS.md`.

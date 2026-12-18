@@ -203,12 +203,13 @@ def main(argv=None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     text = (__doc__ or "").strip()
-    ap = argparse.ArgumentParser(prog="install_plugins", description=text.splitlines()[0], epilog=text,
+    ap = argparse.ArgumentParser(prog="install_plugins", description=text,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="verify installed files against the lock; no network")
     ap.add_argument("--only", default="", help="one plugin id")
     ap.add_argument("--lock", default="", help=f"lock file (default {LOCK_REL})")
-    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="list each file as OK or WOULD-INSTALL; download and write nothing")
     args = ap.parse_args(argv)
     root = Path(os.environ.get("VAULT") or Path(__file__).resolve().parents[2])
     try:

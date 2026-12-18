@@ -28,6 +28,18 @@ def backups(root: Path) -> list[Path]:
     return sorted(d.glob("*.zip"), key=lambda p: (p.stat().st_mtime, p.name)) if d.is_dir() else []
 
 
+def executables(root: Path, payload: dict) -> set:
+    """The files to restore with their exec bit: the fixed three, and every file the manifest being restored (or else
+    the tree's) marks "mode": "755" (S14 M41)."""
+    raw = payload.get("release_manifest.json")
+    f = root / "release_manifest.json"
+    try:
+        files = json.loads(raw if raw is not None else f.read_bytes()).get("files", {})
+    except (OSError, ValueError):
+        files = {}
+    return set(EXECUTABLE_FILES) | {rel for rel, e in files.items() if isinstance(e, dict) and e.get("mode") == "755"}
+
+
 def restore(root: Path, zpath: Path, out=print) -> int:
     try:
         with zipfile.ZipFile(zpath) as zf:   # closed before anything is written: Windows cannot replace a file that is still open
@@ -44,8 +56,9 @@ def restore(root: Path, zpath: Path, out=print) -> int:
     except (OSError, KeyError, ValueError, AssertionError, zipfile.BadZipFile, UpgradeError) as e:
         out(f"RESTORE refused: unreadable backup {zpath.name}: {e.__class__.__name__}: {e}")
         return 1
+    execs = executables(root, payload)
     for rel, data in payload.items():
-        write_atomic(root / rel, data, executable=(rel in EXECUTABLE_FILES))
+        write_atomic(root / rel, data, executable=rel in execs)
         out(f"  RESTORED {rel}")
     for rel in added:
         f = root / rel
@@ -61,10 +74,11 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     text = (__doc__ or "").strip()
-    ap = argparse.ArgumentParser(prog="restore_pre_upgrade", description=text.splitlines()[0], epilog=text, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--list", action="store_true")
-    ap.add_argument("--from", dest="source", default="")
-    ap.add_argument("--yes", action="store_true")
+    ap = argparse.ArgumentParser(prog="restore_pre_upgrade", description=text,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--list", action="store_true", help="list the backups, oldest first, and restore nothing")
+    ap.add_argument("--from", dest="source", default="", help="the backup zip to restore (default: the newest)")
+    ap.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     args = ap.parse_args(argv)
     root = Path(os.environ.get("VAULT") or Path(__file__).resolve().parents[2])
     found = backups(root)

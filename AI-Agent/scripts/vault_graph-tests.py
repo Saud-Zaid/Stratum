@@ -113,7 +113,7 @@ root = str(real.vault)
 
 def indep_sources(stem_cf, target):
     pw = re.compile(r"\[\[\s*(?:[^\]|#\n]*/)?" + re.escape(stem_cf) + r"(?:\.md)?\s*(?:#[^\]|\n]*)?(?:\\?\|[^\]\n]*)?\]\]", re.I)
-    pm = re.compile(r"\]\(\s*<?[^)\s>]*?" + re.escape(stem_cf) + r"(?:\.md)?(?:#[^)\s>]*)?>?\s*\)", re.I)
+    pm = re.compile(r"\]\(\s*<?(?:[^)\s>]*/)?" + re.escape(stem_cf) + r"(?:\.md)?(?:#[^)\s>]*)?>?\s*\)", re.I)
     found = set()
     for rel in real.files:
         if rel == target:
@@ -171,6 +171,22 @@ ok("no pinned libraries: vault_graph answers a backlink query", _rg.returncode =
 _ro = _blocked("vault_graph.py", tmp, "orphans")
 ok("no pinned libraries: vault_graph lists orphans", _ro.returncode == 0 and "orphan.md" in _ro.stdout, (_ro.returncode, _ro.stderr[-200:]))
 
+# --- S16 P3: a folder holding .stratum-project is a project repository: skipped by default, read with include_projects
+_pv = Path(tempfile.mkdtemp(prefix="vault-graph-projects-"))
+for _rel, _txt in {"Hub.md": "# Hub\n", "v.md": "[[Hub]]\n", "team/.stratum-project": "name: team\n",
+                   "team/notes/n.md": "[[Hub]] and [h](../../Hub.md) and [[Other]]\n"}.items():
+    (_pv / _rel).parent.mkdir(parents=True, exist_ok=True)
+    (_pv / _rel).write_text(_txt, encoding="utf-8")
+_gp, _gi = G.Graph(_pv), G.Graph(_pv, include_projects=True)
+ok("S16-project-skipped-by-default-and-named", "team/notes/n.md" not in _gp.files and _gp.projects == ["team"],
+   (_gp.files, _gp.projects))
+_srcs = {s for s, _, _ in _gi.inn["Hub.md"]}
+ok("S16-include-projects-reads-it", "team/notes/n.md" in _gi.files and _srcs == {"v.md", "team/notes/n.md"}, _srcs)
+ok("S16-project-links-counts-the-links-a-move-leaves", G.project_links(_pv, "team", "Hub.md") == 2)
+_pr = _sp.run([sys.executable, str(HERE / "vault_graph.py"), "in", "Hub", "--include-projects"], capture_output=True,
+              text=True, encoding="utf-8", errors="replace", env=dict(os.environ, VAULT=str(_pv)), check=False)
+ok("S16-cli-include-projects", _pr.returncode == 0 and "team/notes/n.md" in _pr.stdout, _pr.stdout[-200:])
+
 P = sum(1 for _, c, _ in R if c)
 print(f"VAULT_GRAPH-TESTS {P}/{len(R)}")
 for n, c, gt in R:
@@ -178,4 +194,5 @@ for n, c, gt in R:
         print(f"FAIL {n} :: {gt}")
 import shutil
 shutil.rmtree(tmp, ignore_errors=True)
+shutil.rmtree(_pv, ignore_errors=True)
 sys.exit(0 if P == len(R) else 1)

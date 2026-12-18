@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vaultlib import VAULT, force_utf8_stdio
 
 TEMPLATE = {"notes", "decisions", "research", "outputs"}
-SKIP = ("AI-Agent/scratch/", "stratum-data/")
+SKIP = ("AI-Agent/scratch/", "stratum-data/", ".vault-release/blueprints/")
 VN = re.compile(r"-v\d+(\.\d+)*$")
 OK_NAME = re.compile(r"[A-Za-z0-9._-]+")
 SWITCH = re.compile(r"^- folder_check\b[^:\n]*:\s*(\S+)", re.M)
@@ -160,7 +160,8 @@ def main(argv: list | None = None) -> int:
         print(f"folder_check: unknown option {argv[0]!r} (see --help)", file=sys.stderr)
         return 2
     try:
-        if setting(root) == "off":
+        # S14 S5: a root commit (a fresh install's first) creates every folder; there is no parent tree to judge
+        if setting(root) == "off" or not git(root, "rev-parse", "--verify", "-q", "HEAD"):
             return 0
         for ln in lines(check(sys.stdin.read().splitlines(), *tree(root, "HEAD"))):
             print(ln)

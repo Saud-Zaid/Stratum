@@ -352,6 +352,29 @@ def c_chain() -> None:
     ok("CH-one-restore-returns-both", snap(v) == before)
 
 
+def c_projects() -> None:
+    """S16 P3: a folder holding .stratum-project is a project repository: nothing under it is planned or written, at
+    any depth; the plan names each project once for two migrations; the vault's notes beside it are migrated."""
+    v = vault("proj")
+    planted = {
+        "00-Inbox/team-site/.stratum-project": b"name: team-site\n",
+        "00-Inbox/team-site/notes/meeting.md": b"---\ntitle: m\n---\nbody\n",
+        "00-Inbox/team-site/README.md": b"---\ntitle: r\n---\n",
+        "05-Zettelkasten/a/b/.stratum-project": b"name: b\n",
+        "05-Zettelkasten/a/b/c/deep.md": b"---\ntitle: d\n---\n",
+    }
+    for rel, data in planted.items():
+        (v / rel).parent.mkdir(parents=True, exist_ok=True)
+        (v / rel).write_bytes(data)
+    before = {rel: sha(data) for rel, data in planted.items()}
+    rc, t = run(v, migdir("proj", ADD, mig("0002-add-seen-key", key="seen")), "--apply", "--yes")
+    ok("P3-apply-rc-0", rc == 0, (rc, t))
+    ok("P3-project-files-unchanged", {rel: sha((v / rel).read_bytes()) for rel in planted} == before, t)
+    ok("P3-vault-note-beside-it-migrated", b"seen: false" in (v / "00-Inbox/plain.md").read_bytes(), t)
+    once = all(t.count(f"PROJECT {p}:") == 1 for p in ("00-Inbox/team-site", "05-Zettelkasten/a/b"))
+    ok("P3-plan-names-each-project-once", once and "team-site/" not in t and "a/b/c" not in t, t)
+
+
 def proc(*args: str, stdin: str = "") -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, "-I", str(TOOL), *args],
@@ -397,6 +420,7 @@ CASES = [
     c_confirm,
     c_check,
     c_chain,
+    c_projects,
     c_process,
 ]
 
