@@ -1,10 +1,54 @@
 # Getting started
 
-A first-run walkthrough. It assumes you finished the Quickstart in [README.md](README.md).
+A first-run walkthrough. The first part, «Your first ten minutes», is what you will see, in plain words, from installing to undoing. «The details» after it are for your agent; you can skip them.
+
+## Your first ten minutes
+
+You talk to your agent; it does the rest. Below is a short first session, from your side of the chat. Your agent's words will differ; what it does should not.
+
+**0. Install.** If you have not yet, paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». It makes a new folder named `stratum`, outside any vault you already have, and tells you where. Stratum calls this folder the vault. It needs Git, the free tool that keeps the saved versions; ask the agent to tell you before it installs anything. Git is widely used free software; saying yes is safe. Linux and macOS are supported; Windows is experimental in this beta.
+
+**1. Open your agent in the Stratum folder.** Start a new session of Claude Code, Cursor or Gemini CLI in the `stratum` folder. If you use Obsidian, also open the folder there as a new vault (*Open folder as vault*); your old vault, its plugins and settings stay as they were. Say:
+
+> Read AGENTS.md and get started.
+
+`AGENTS.md` is the rule file for your agent inside the folder; you never need to open it. The agent checks the folder, then asks a few questions before anything else: what to call you, which language to reply in, and where to back up. For the backup, answer «none» and your notes and their saved versions stay only on your computer, as safe as any other file there: if the computer is lost, so are they. Or name a private online repository (for example a private GitHub repository) if you want a copy elsewhere. It writes your answers into `AI-Agent/owner.md`, so it asks once.
+
+**2. Bring in some notes.** Copy a few Markdown (`.md`) notes into the folder, for example into a new folder `my-notes`. Copy, do not move: your originals stay where they were. Start with a few; with hundreds, sort one folder at a time. Say:
+
+> Sort my-notes into the vault folders. Show me the plan first.
+
+The agent lists where each note would go: a plan in `01-Projects` (work with an end), a health note in `02-Areas` (parts of your life you keep up), a recipe in `03-Resources` (reference), last year's journal in `04-Archive` (done). This split is called PARA. It moves nothing until you say yes. When you agree, it moves the notes and saves a version. It also adds a few lines at the top of each note, between two `---` lines: its title, its type and its dates. Your own text is not changed. (Obsidian shows these lines as Properties.)
+
+**3. Look at the result.** Open the folders in any editor, or ask:
+
+> What did you change, note by note?
+
+In the project's own test, 12 messy notes were sorted this way, every word was kept and no link broke.
+
+**4. Undo, if you do not like it.** Say:
+
+> Undo the sort.
+
+The agent undoes that one task, and the notes are back in `my-notes`, as they were. What you did after it stays; if a later change touched the same note, the agent tells you. The same works for one note, deleted by you or by the agent: «Bring back the note about watering that was deleted yesterday.» Every saved version stays, weeks later too. The versions live in a hidden `.git` folder inside `stratum`. Leave it in place: if it is deleted, your notes stay, but the old versions are gone. A note you did not change takes no new space.
+
+**5. When the check stops a save.** Before every save, a check looks at your notes: a link between notes (`[[like this]]`) that points nowhere, a note without its top lines (the sort adds them, so sorted notes pass), a password or key pasted into a note, which should never go into the saved versions. If it finds one, the save waits, nothing is lost, and the message names the note. Your agent fixes it and saves again, or tells you what it needs from you. You do not need to read the message yourself.
+
+After that, keep asking in plain words: «Add a note: …», «What am I working on?», «Find my notes about the garden», «Archive the Q2 report». Each task ends with a saved version you can undo.
+
+**Good to know.**
+
+- **Privacy.** Stratum itself sends none of your notes anywhere. The notes you ask your agent to work on are sent to its AI provider, as with any file you open with that agent, and that counts toward your agent's usage like any other task.
+- **Leaving.** Your notes are plain Markdown files. To move them into another vault or app, copy them out, or ask «Copy all my notes into one folder». To remove Stratum, copy your notes out and delete the `stratum` folder.
+- **What it sorts.** This beta is built for Markdown (`.md`) notes. If you copy in images or other files, ask the agent to keep them next to the notes that use them. Plain-text (`.txt`) notes are planned for a later release.
+
+## The details
+
+Everything below is for your agent, or for you when you want the details. You can skip it.
 
 ## 1. Open the vault
 
-The repository **is** the vault; there is nothing to import. In order:
+The repository **is** the vault; there is nothing to import. Without Obsidian, skip items 2, 3 and 5 of this list. In order:
 
 1. Clone the repository and run the setup script for your system (see the README), or install from a release zip (below).
 2. In Obsidian **1.15.1 or newer** choose *Open folder as vault* and select the cloned folder. Do not clone it inside another vault.
@@ -44,11 +88,11 @@ Offline, run the tests through the wrapper, which points them at the tokenizer v
 
 ## 3. Capture your first note
 
-Press the QuickAdd shortcut for a Fleeting note (it lands in `00-Inbox/`). Capture first; classify later, when you process the inbox ([guide](03-Resources/Second-Brain-User-Guide.md)).
+Ask your agent «Add a note: …», or in Obsidian press the QuickAdd shortcut for a Fleeting note. Either way it lands in `00-Inbox/`. Capture first; classify later, when you process the inbox ([guide](03-Resources/Second-Brain-User-Guide.md)).
 
 ## 4. See active work
 
-`Active-Work.base` is an Obsidian Bases view of the projects with `status: active`; `Dashboard.md` shows the same with Dataview. You can also query from a terminal with the Obsidian CLI (1.13.7 or newer):
+Ask your agent «What am I working on?». In Obsidian, `Active-Work.base` is a Bases view of the projects with `status: active`; `Dashboard.md` shows the same with Dataview. You can also query from a terminal with the Obsidian CLI (1.13.7 or newer):
 
 ```sh
 obsidian base:query format=json
