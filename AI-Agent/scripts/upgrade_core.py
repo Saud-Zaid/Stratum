@@ -75,11 +75,13 @@ from release_files import (  # noqa: E402  # the shared file primitives; names k
     read_installed,
     safe_rel,
     sha256,
+    state_databases,
     vtuple,
     write_atomic,
 )
 
 MANIFEST_NAME = "release_manifest.json"
+RELEASE_LEDGER = "AI-Agent/state/ledger/release.jsonl"  # S19a (T-1): the release's seed rows of the decision ledger
 EXECUTABLE_FILES = frozenset({".githooks/pre-commit", "setup.sh", "AI-Agent/vault-python"})  # even with no mode
 POLICIES = {"replace", "merge", "lines", "union", "json-merge", "keys", "add-only", "keep"}
 WIRE_ONLY = {"lines", "keys"}   # never a manifest's policy word: lines travels as merge, keys as add-only
@@ -393,6 +395,27 @@ def _decide(rel: str, pol: str, local: bytes | None, new: bytes, base_hash: str 
     return _merge(rel, base, local, new)
 
 
+def _ledger_has_rows(root: Path) -> bool:
+    """S19a (T-1): the vault already holds decision rows, in a JSONL file of its ledger folder or in a SQLite ledger
+    from before T-1; the release's seed rows are then not added (they would sit after the member's rows twice)."""
+    folder = root / "AI-Agent" / "state" / "ledger"
+    if folder.is_dir() and any(f.stat().st_size for f in folder.glob("*.jsonl")):
+        return True
+    db = root / "AI-Agent" / "state" / "decision-ledger.sqlite3"
+    if not db.is_file():
+        return False
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return con.execute("SELECT EXISTS (SELECT 1 FROM decisions)").fetchone()[0] == 1
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
 def _mode_repairs(root: Path, man: dict, moved: dict, touched: set) -> list:
     """("mode", rel, None, info) for each manifest-755 file the plan does not write that lacks its exec bit (an
     extractor that drops modes, or a chmod by hand). Never on Windows, where the bit means nothing."""
@@ -442,6 +465,9 @@ def plan(root: Path, src: Source, installed: dict | None) -> dict:
         local = (root / at).read_bytes() if (root / at).is_file() and (at != rel or rel not in moved.values()) else None
         base_f = root / RELEASE_DIR / "base" / at
         base = base_f.read_bytes() if e["policy"] in ("merge", "lines") and base_f.is_file() else None
+        if rel == RELEASE_LEDGER and local is None and _ledger_has_rows(root):
+            acts.append(("keep", rel, None, "the vault's decision ledger has rows; the release seed rows stay out"))
+            continue
         act = () if e["policy"] == "keep" else _decide(rel, e["policy"], local, new, base_files.get(rel), base)
         if act[:1] == ("conflict",):
             conflicts.append(act[1:])
@@ -530,7 +556,8 @@ def run_upgrade(root: Path, src: Source, dry_run=False, ack=False, no_sync=True,
     if installed:                                   # a first install has nothing to go back to
         bases = [f"{RELEASE_DIR}/base/{r}" for r, e in man["files"].items() if e["policy"] in ("merge", "lines")]
         have = [b for b in bases if (root / b).is_file()]  # the next merge's base moves with the files
-        backup = make_backup(root, changed + have, added + [b for b in bases if b not in have] + list(moved), from_v)
+        keep = changed + have + state_databases(root)
+        backup = make_backup(root, keep, added + [b for b in bases if b not in have] + list(moved), from_v)
         out(f"UPGRADE backup {backup.relative_to(root).as_posix()}")
     for to, fr in moved.items():  # migrations first: the new layout, then the new content
         (root / to).parent.mkdir(parents=True, exist_ok=True)

@@ -33,12 +33,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vaultlib import VAULT, force_utf8_stdio
+from owner_settings import owner_word
 
 TEMPLATE = {"notes", "decisions", "research", "outputs"}
 SKIP = ("AI-Agent/scratch/", "stratum-data/", ".vault-release/blueprints/")
 VN = re.compile(r"-v\d+(\.\d+)*$")
 OK_NAME = re.compile(r"[A-Za-z0-9._-]+")
-SWITCH = re.compile(r"^- folder_check\b[^:\n]*:\s*(\S+)", re.M)
 WHY = {
     "TOP": "a new top-level entry",
     "PROJ": "a new project folder outside the template (notes, decisions, research, outputs)",
@@ -51,11 +51,7 @@ ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 def setting(root: Path) -> str:
     """warn | off, from owner.md; warn when the file or the line is absent."""
-    try:
-        m = SWITCH.search((root / "AI-Agent" / "owner.md").read_text(encoding="utf-8"))
-    except OSError:
-        return "warn"
-    return "off" if m and m.group(1).strip("`").lower() == "off" else "warn"
+    return "off" if owner_word(root, "folder_check", "warn") == "off" else "warn"
 
 
 def git(root: Path, *a: str) -> str:

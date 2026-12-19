@@ -8,6 +8,7 @@ Usage: blueprint-tests"""
 import datetime
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -28,6 +29,10 @@ TEMPLATE = '---\ntype: note\narea: "[[{area}]]"\ntags:\n  - {tag}\n---\n\n# <% t
 TEMPLATE += "## Question\n\n## Findings\n"
 START = "---\ntype: area\ntags:\n  - area\ncreated: 2026-12-17\n---\n\n# {title}\n\nStart here.\n\n![[{view}]]\n"
 VIEW = 'filters:\n  and:\n    - file.inFolder("{folder}")\nviews:\n  - type: table\n    name: All\n'
+BP_SKILL = (
+    "---\nname: bp-{name}\ndescription: The {name} pack.\ntags:\n  - ai-agent\n  - skill\n"
+    "args:\n  input: a request\n  output: a note\n  consumer: the agent\n---\n\n# bp-{name}\n"
+)
 CORE = {"Templates/Project.md": "---\ntype: project\n---\n# Project\n", "AGENTS.md": "# Agents\n"}
 
 
@@ -64,6 +69,7 @@ def pack(
             f"Templates/{t}/Paper.md": TEMPLATE.format(area=t, tag=name),
             f"02-Areas/{t}/{t}.md": START.format(title=t, view=f"{t}s.base"),
             f"02-Areas/{t}/{t}s.base": VIEW.format(folder=f"03-Resources/{t}/Papers"),
+            f"AI-Agent/skills/bp-{name}/SKILL.md": BP_SKILL.format(name=name),
         }
     keys = {"doi": "string", "language": "string"} if keys is None else keys
     SEQ.append(name)
@@ -78,6 +84,7 @@ def pack(
         "requires": ">=1.0.0-beta.10",
         "title": {"en": t},
         "summary": {"en": f"The {name} pack"},
+        "license": "MIT",
         "folders": [f"02-Areas/{t}", f"03-Resources/{t}/Papers"],
         "files": {rel: {"policy": "replace" if "/skills/" in rel else "merge"} for rel in files},
         "schema": {"keys": {k: {"type": v} for k, v in keys.items()}, "classes": {"para": sorted(keys)}}
@@ -739,7 +746,11 @@ def t_register_absent_or_member_skill() -> None:
     mine = f"SKIP-EXISTS {SKILL}" in out and text(w, REG) == REG_TEXT
     ok("register-untouched-when-the-skill-is-the-members", mine, out)
     x = reg_vault("reg-plain")
-    run(B.install, x, str(pack("research")))
+    run(
+        B.install,
+        x,
+        str(pack("research", files={"Templates/Research/Paper.md": TEMPLATE.format(area="Research", tag="r")})),
+    )
     ok("register-untouched-by-a-pack-without-a-skill", text(x, REG) == REG_TEXT)
 
 
@@ -780,6 +791,369 @@ def t_file_refusals() -> None:
     (d / "research-1.0.0.sha256").rename(TMP / "aside-sidecar" / "research-1.0.0.sha256")
     rc, out = run(B.install, v, str(z))
     ok("file-refuses-tampered-without-sidecar", rc == 1 and "REFUSED" in out and snap(v) == before, out)
+
+
+# ---- S19d P-1: lint checks the required parts ----------------------------------------------------------------------
+def without(d: Path, rel: str) -> Path:
+    """A copy of a pack folder with one file gone from files/ and from blueprint.json."""
+    out = TMP / "packs" / f"{d.name}-no-{rel.replace('/', '_')}"
+    shutil.copytree(d, out)
+    (out / "files" / rel).unlink()
+    m = json.loads((out / "blueprint.json").read_text(encoding="utf-8"))
+    del m["files"][rel]
+    (out / "blueprint.json").write_text(json.dumps(m, indent=2), encoding="utf-8")
+    return out
+
+
+def t_p1_required_parts() -> None:
+    v = vault("p1")
+    ok("P1-a-complete-base-pack-is-clean", B.lint(v, [pack("research")]) == [])
+    area, tmpl, skill = (
+        "02-Areas/Research/Research.md",
+        "Templates/Research/Paper.md",
+        "AI-Agent/skills/bp-research/SKILL.md",
+    )
+    for rel in (area, tmpl, skill):
+        d = without(pack("research"), rel)
+        found = "\n".join(B.lint(v, [d]))
+        ok(
+            f"P1-base-without-{rel.split('/')[-1]}-names-part-and-path",
+            "missing-part" in found and rel.rsplit("/", 1)[0] in found,
+            found,
+        )
+    d = pack("research", license="")
+    found = "\n".join(B.lint(v, [d]))
+    ok("P1-base-without-license-is-an-error", "missing-part license" in found and "blueprint.json" in found, found)
+    m = json.loads((d / "blueprint.json").read_text(encoding="utf-8"))
+    del m["license"]
+    (d / "blueprint.json").write_text(json.dumps(m), encoding="utf-8")
+    ok("P1-base-with-no-license-key-is-an-error", "missing-part license" in "\n".join(B.lint(v, [d])))
+    base = pack("research")
+    only_skill = {"AI-Agent/skills/bp-extra/SKILL.md": BP_SKILL.format(name="extra")}
+    add = pack("extra", files=only_skill, keys={}, depends=["research"], license="")
+    ok("P1-add-on-needs-only-the-skill", B.lint(v, [base, add]) == [], B.lint(v, [base, add]))
+    only_tmpl = {"Templates/Extra/N.md": TEMPLATE.format(area="Extra", tag="extra")}
+    add2 = pack("extra", files=only_tmpl, keys={}, depends=["research"])
+    found = "\n".join(B.lint(v, [base, add2]))
+    ok(
+        "P1-add-on-without-skill-names-it",
+        "missing-part skill" in found and "AI-Agent/skills/bp-extra/SKILL.md" in found,
+        found,
+    )
+
+
+# ---- S19d P-3: the project scaffold --------------------------------------------------------------------------------
+HEAD = '---\ntype: {t}\nid: <% tp.user.uuid7() %>\ncreated: <% tp.date.now("YYYY-MM-DD") %>\n---\n\n'
+PROJ = {
+    "project.md": HEAD.format(t="project") + "# <% tp.file.title %>\n\nMembers: {names}.\n",
+    "done.md": HEAD.format(t="note") + "# Done\n",
+}
+
+
+def proj_pack(version: str = "1.0.0", extra: dict | None = None) -> Path:
+    t = "Research"
+    files = {
+        f"Templates/{t}/Paper.md": TEMPLATE.format(area=t, tag="research"),
+        f"02-Areas/{t}/{t}.md": START.format(title=t, view="x.base"),
+        "AI-Agent/skills/bp-research/SKILL.md": BP_SKILL.format(name="research"),
+    }
+    files |= {f"Templates/{t}/Project/{n}": body for n, body in PROJ.items()}
+    return pack("research", version, files | (extra or {}), keys={})
+
+
+def t_p3_project() -> None:
+    v = vault("p3")
+    run(B.install, v, str(proj_pack()))
+    before = rec(v, "research")
+    dst = v / "01-Projects/Team-Test"
+    rc, out = run(B.project, v, "research", "Team Test", dry_run=True)
+    ok("P3-dry-run-writes-nothing", rc == 0 and not dst.exists() and "01-Projects/Team-Test/Team-Test.md" in out, out)
+    rc, out = run(B.project, v, "research", "Team Test")
+    today = datetime.date.today().isoformat()
+    t = text(v, "01-Projects/Team-Test/Team-Test.md")
+    ok("P3-copies-the-scaffold", rc == 0 and (dst / "done.md").is_file(), out)
+    ok(
+        "P3-fills-title-and-date",
+        "# Team Test\n" in t and f"created: {today}" in t and "<%" not in t and "{names}" in t,
+        t,
+    )
+    folder_note = text(v, "01-Projects/Team-Test/Team-Test.md")
+    ok("P3-project-md-becomes-the-folder-note", folder_note and not (dst / "project.md").exists(), out)
+    ids = {text(v, f"01-Projects/Team-Test/{n}").split("id: ")[1].split("\n")[0] for n in ("Team-Test.md", "done.md")}
+    ok("P3-each-file-gets-its-own-uuid7", len(ids) == 2 and all(len(i) == 36 and i[14] == "7" for i in ids), ids)
+    ok(
+        "P3-not-recorded-in-installed-json",
+        rec(v, "research") == before and not any(f.startswith("01-Projects") for f in before["files"]),
+    )
+    (dst / "done.md").write_text("mine\n", encoding="utf-8")
+    (dst / "Team-Test.md").unlink()
+    rc, out = run(B.project, v, "research", "Team Test")
+    ok(
+        "P3-never-overwrites-and-lists-skipped",
+        rc == 0
+        and text(v, "01-Projects/Team-Test/done.md") == "mine\n"
+        and "SKIP-EXISTS 01-Projects/Team-Test/done.md" in out
+        and (dst / "Team-Test.md").is_file(),
+        out,
+    )
+    mine = snap(v)
+    members = {k: b for k, b in mine.items() if k.startswith("01-Projects/")}
+    nxt = next_version(
+        proj_pack(), "1.1.0", lambda d: edit(d, "Templates/Research/Project/done.md", "# Done", "# Done so far")
+    )
+    rc, out = run(B.update, v, str(nxt))
+    ok(
+        "P3-update-leaves-the-project-alone",
+        rc == 0 and {k: b for k, b in snap(v).items() if k.startswith("01-Projects/")} == members,
+        out,
+    )
+    rc, out = run(B.remove, v, "research")
+    ok(
+        "P3-remove-leaves-the-project-alone",
+        rc == 0 and {k: b for k, b in snap(v).items() if k.startswith("01-Projects/")} == members,
+        out,
+    )
+    rc, out = run(B.project, v, "research", "Again")
+    ok("P3-not-installed-refused", rc == 1 and "not installed" in out and not (v / "01-Projects/Again").exists(), out)
+    v2 = vault("p3b")
+    run(B.install, v2, str(pack("research")))
+    rc, out = run(B.project, v2, "research", "No Scaffold")
+    ok(
+        "P3-pack-without-scaffold-says-so",
+        rc == 1 and "no Project scaffold" in out and not (v2 / "01-Projects").exists(),
+        out,
+    )
+    v3 = vault("p3c")
+    rc, out = run(B.install, v3, str(proj_pack()), project="Via Install")
+    ok(
+        "P3-install-project-runs-after-install",
+        rc == 0 and (v3 / "01-Projects/Via-Install/Via-Install.md").is_file(),
+        out,
+    )
+    v4 = vault("p3d")
+    rc, out = run(B.install, v4, str(proj_pack()), dry_run=True, project="Dry")
+    ok("P3-install-dry-run-makes-no-project", rc == 0 and not (v4 / "01-Projects").exists(), out)
+    v6 = vault("p3f")
+    run(B.install, v6, str(proj_pack()))
+    (v6 / "01-Projects/Team-Test").mkdir(parents=True)
+    (v6 / "01-Projects/Team-Test/.stratum-project").write_text("name: Team-Test\n", encoding="utf-8")
+    rc, out = run(B.project, v6, "research", "Team Test")
+    ok(
+        "P3-refuses-a-folder-that-is-another-repository",
+        rc == 1 and "project" in out and not (v6 / "01-Projects/Team-Test/done.md").exists(),
+        out,
+    )
+    v5 = vault("p3e")
+    run(B.install, v5, str(proj_pack()))
+    outs = [run(B.project, v5, "research", b) for b in ("", "..", "a/b")]
+    ok("P3-bad-titles-refused", all(rc == 1 for rc, _ in outs) and not (v5 / "01-Projects").exists(), outs)
+
+
+# ---- S19d P-4: remove protects dependents ---------------------------------------------------------------------------
+def addon(name: str = "extra", dep: object = "research") -> Path:
+    return pack(name, files={f"AI-Agent/skills/bp-{name}/SKILL.md": BP_SKILL.format(name=name)}, keys={}, depends=[dep])
+
+
+def t_p4_remove_dependents() -> None:
+    v = vault("p4")
+    run(B.install, v, str(pack("research")))
+    rc, out = run(B.install, v, str(addon()))
+    ok("P4-add-on-installs-on-its-base", rc == 0 and rec(v, "extra")["depends"] == ["research"], out)
+    before = snap(v)
+    for dry in (False, True):
+        rc, out = run(B.remove, v, "research", dry_run=dry)
+        ok(
+            f"P4-refuses-with-a-dependent-dry{dry}",
+            rc == 1 and "extra" in out and "remove" in out and "first" in out and snap(v) == before,
+            out,
+        )
+    rc, out = run(B.remove, v, "extra")
+    ok("P4-dependent-removes", rc == 0, out)
+    rc, out = run(B.remove, v, "research")
+    ok(
+        "P4-base-removes-after-the-dependent-went",
+        rc == 0 and not (v / ".vault-release/blueprints/research").exists(),
+        out,
+    )
+
+
+# ---- S19d P-5: depends is a name with an optional version range -----------------------------------------------------
+def t_p5_depends() -> None:
+    for spec, base_v, good in (
+        ("research", "1.0.0", True),
+        ("research>=1.2", "1.2.0", True),
+        ("research>=1.2", "1.1.9", False),
+        ("research>=1.2,<2", "1.9.0", True),
+        ("research>=1.2,<2", "2.0.0", False),
+        ("research>=1.2.0, <2.0.0", "1.5.1", True),
+    ):
+        v = vault(f"p5-{len(SEQ)}")
+        run(B.install, v, str(pack("research", base_v)))
+        rc, out = run(B.install, v, str(addon(dep=spec)))
+        tag = f"{spec}-vs-{base_v}"
+        ok(
+            f"P5-installed-dependency-{tag}",
+            (rc == 0) == good and (good or ("depends-version" in out and spec in out and base_v in out)),
+            out,
+        )
+    v = vault("p5-missing")
+    before = snap(v)
+    rc, out = run(B.install, v, str(addon(dep="research>=1.0")))
+    ok(
+        "P5-missing-dependency-refused-and-named",
+        rc == 1 and "depends-missing research>=1.0" in out and snap(v) == before,
+        out,
+    )
+    # update refuses when the new version asks for a newer base
+    v = vault("p5-update")
+    run(B.install, v, str(pack("research", "1.0.0")))
+    run(B.install, v, str(addon("extra", "research")))
+    nxt = next_version(addon("extra", "research"), "1.1.0", lambda d: edit_manifest(d, depends=["research>=2"]))
+    rc, out = run(B.update, v, str(nxt))
+    ok(
+        "P5-update-refuses-out-of-range",
+        rc == 1 and "depends-version research>=2" in out and rec(v, "extra")["version"] == "1.0.0",
+        out,
+    )
+    # a plain list of names (format 1 today) still works
+    v = vault("p5-plain")
+    run(B.install, v, str(pack("research")))
+    run(B.install, v, str(pack("travel", keys={"destination": "string"})))
+    rc, out = run(
+        B.install,
+        v,
+        str(
+            pack(
+                "combo",
+                files={"AI-Agent/skills/bp-combo/SKILL.md": BP_SKILL.format(name="combo")},
+                keys={},
+                depends=["research", "travel"],
+            )
+        ),
+    )
+    ok("P5-plain-name-list-works", rc == 0, out)
+    # lint and pack: sibling folder, installed, missing, out of range
+    v = vault("p5-lint")
+    base = pack("research", "1.3.0")
+    add = addon(dep="research>=1.2,<2")
+    sib = TMP / "sib"
+    for d in (base, add):
+        shutil.copytree(d, sib / d.name)
+    ok("P5-lint-sibling-folder-in-range", B.lint(v, [sib / add.name]) == [], B.lint(v, [sib / add.name]))
+    lone = TMP / "lone"
+    shutil.copytree(add, lone / add.name)
+    found = "\n".join(B.lint(v, [lone / add.name]))
+    ok("P5-lint-missing-dependency-named", "depends-missing research>=1.2,<2" in found, found)
+    run(B.install, v, str(pack("research", "1.3.0")))
+    ok("P5-lint-installed-dependency-in-range", B.lint(v, [lone / add.name]) == [], B.lint(v, [lone / add.name]))
+    v2 = vault("p5-lint2")
+    run(B.install, v2, str(pack("research", "2.1.0")))
+    found = "\n".join(B.lint(v2, [lone / add.name]))
+    ok("P5-lint-out-of-range-named", "depends-version research>=1.2,<2" in found and "2.1.0" in found, found)
+    rc, _, o = pack_file(sib / add.name, "p5-pack-sibling")
+    ok("P5-pack-accepts-sibling-dependency", rc == 0 and the_zip(o).is_file())
+    rc, out, _ = pack_file(lone / add.name, "p5-pack-lone")
+    ok("P5-pack-refuses-missing-dependency", rc == 1 and "depends-missing" in out)
+    bad = pack("research", depends=["Not A Name"])
+    rc, out = run(B.install, vault("p5-bad"), str(bad))
+    ok("P5-bad-depends-text-refused", rc == 1 and "depends" in out, out)
+
+
+def edit_manifest(d: Path, **kv: object) -> None:
+    m = json.loads((d / "blueprint.json").read_text(encoding="utf-8"))
+    m.update(kv)
+    (d / "blueprint.json").write_text(json.dumps(m, indent=2), encoding="utf-8")
+
+
+# ---- S19d P-6: a pack file with no sha256 refuses --------------------------------------------------------------------
+def t_p6_missing_sha256() -> None:
+    _, _, o = pack_file(pack("research"), "p6")
+    z = the_zip(o)
+    lone = TMP / "p6-lone"
+    lone.mkdir(exist_ok=True)
+    bare = lone / z.name
+    shutil.copy(z, bare)
+    sha = hashlib.sha256(z.read_bytes()).hexdigest()
+    v = vault("p6a")
+    before = snap(v)
+    rc, out = run(B.install, v, str(bare))
+    ok(
+        "P6-no-sha256-refuses-and-names-the-file",
+        rc == 1 and "research-1.0.0.sha256" in out and "REFUSED" in out and snap(v) == before,
+        out,
+    )
+    rc, out = run(B.update, v, str(bare))
+    ok("P6-update-refuses-too", rc == 1 and "research-1.0.0.sha256" in out, out)
+    rc, out = run(B.install, v, str(bare), sha=sha)
+    ok(
+        "P6-sha256-argument-installs-verified",
+        rc == 0 and "UNVERIFIED" not in out and "unverified" not in rec(v, "research"),
+        out,
+    )
+    v = vault("p6b")
+    rc, out = run(B.install, v, str(z))
+    ok("P6-sibling-sha256-file-installs", rc == 0 and "UNVERIFIED" not in out, out)
+    v = vault("p6c")
+    rc, out = run(B.install, v, str(bare), unverified=True)
+    ok(
+        "P6-unverified-installs-and-says-so",
+        rc == 0 and "UNVERIFIED" in out.splitlines()[-1] and rec(v, "research").get("unverified") is True,
+        out,
+    )
+    v = vault("p6d")
+    rc, out = run(B.install, v, str(bare), sha="0" * 64, unverified=True)
+    ok("P6-unverified-never-skips-a-wrong-sha256", rc == 1 and "does not match" in out, out)
+    v = vault("p6e")
+    rc, out = run(B.install, v, str(pack("research")))
+    ok(
+        "P6-pack-folder-needs-no-sha256",
+        rc == 0 and "UNVERIFIED" not in out and "unverified" not in rec(v, "research"),
+        out,
+    )
+    rc, out = run(B.install, v, "research")
+    ok("P6-installed-name-needs-no-sha256", rc in (0, 1) and "sha256" not in out, out)
+    ok("P6-help-says-so", "--unverified" in B.__doc__ and "UNVERIFIED" in B.__doc__)
+
+
+# ---- S19d: the ExampleSchool packs (ExampleSchool_PACKS: the folder with the two pack files and their .sha256) ---------
+def append(f: Path, more: str) -> None:
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(more)
+
+
+def t_exampleschool_packs() -> None:
+    if not os.environ.get("ExampleSchool_PACKS"):
+        return
+    src = Path(os.environ["ExampleSchool_PACKS"])
+    for name in ("capstone", "capstone-en"):
+        scratch = TMP / "hb-zips"
+        scratch.mkdir(exist_ok=True)
+        for ext in (".stratum-pack.zip", ".sha256"):  # the owner's files are only read: tests use copies
+            shutil.copy(src / f"{name}-0.1.0{ext}", scratch / f"{name}-0.1.0{ext}")
+        z = scratch / f"{name}-0.1.0.stratum-pack.zip"
+        v = vault(f"hb-{name}")
+        folder = TMP / "hb" / name
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(folder)
+        found = B.lint(v, [folder])
+        ok(f"HB-{name}-lints-clean", found == [], found)
+        rc, out = run(B.install, v, str(z))
+        ok(f"HB-{name}-installs-with-its-sha256-file", rc == 0 and "UNVERIFIED" not in out, out)
+        rc, out = run(B.project, v, name, "Team Test")
+        ok(
+            f"HB-{name}-project-builds",
+            rc == 0
+            and (v / "01-Projects/Team-Test/Team-Test.md").is_file()
+            and not any("<%" in p.read_text(encoding="utf-8") for p in (v / "01-Projects/Team-Test").glob("*.md")),
+            out,
+        )
+        standup = f"Templates/{B.title(name)}/Standup.md"
+        nxt = next_version(folder, "0.1.1", lambda d: append(d / "files" / standup, "\nA new line.\n"))
+        rc, _, o = pack_file(nxt, f"hb-{name}")
+        rc2, out = run(B.update, v, str(the_zip(o)))
+        ok(f"HB-{name}-updates", rc == 0 and rc2 == 0 and rec(v, name)["version"] == "0.1.1", out)
+        rc, out = run(B.remove, v, name)
+        ok(f"HB-{name}-removes", rc == 0 and not (v / f".vault-release/blueprints/{name}").exists(), out)
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("t_")]

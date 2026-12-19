@@ -2,6 +2,6 @@
     "status": "RUN",
     "updated_at": "2026-11-12T00:00:00+00:00",
     "updated_by": "release",
-    "halt_owner": "the vault owner only",
+    "halt_owner": "the owner, or in team mode the lead",
     "note": "HALT blocks every build; RUN is the default operational state."
 }

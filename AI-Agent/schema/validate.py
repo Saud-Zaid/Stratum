@@ -151,16 +151,21 @@ def check_norm() -> tuple[int, str]:
 
 
 def check_ledger() -> tuple[int, str]:
-    """ledger check: SQLite ledger + session injection log (conditions 7 and 11 CF2)."""
-    ledger = VAULT / "AI-Agent" / "state" / "decision-ledger.sqlite3"
+    """ledger check: the JSONL ledger folder + session injection log (conditions 7 and 11 CF2)."""
+    ledger = VAULT / "AI-Agent" / "state" / "ledger"   # S19a (T-1): the JSONL files; the SQLite file is a local cache
     log = VAULT / "AI-Agent" / "state" / "injection-log.jsonl"
-    if not ledger.exists():
-        return 2, "ledger: ledger database missing — no decision batch recorded (condition 11, N3)"
-    if not log.exists():
-        return 2, "ledger: session injection log missing — no link to g06 in pre-commit (condition 7)"
     sys.path.insert(0, str(VAULT / "AI-Agent" / "schema"))
+    sys.path.insert(0, str(VAULT / "AI-Agent" / "scripts"))
+    from owner_settings import team_mode_on
     try:
         import decision_ledger as dl
+        dl.ensure_built()   # the first open migrates an old SQLite ledger to ledger/legacy.jsonl
+        if not ledger.is_dir():
+            return 2, "ledger: ledger folder missing — no decision batch recorded (condition 11, N3)"
+        if not log.exists() and team_mode_on(VAULT):   # T-5: the log is one machine's in team mode
+            return 0, "ledger: team mode keeps the injection log on each machine; this clone has none yet"
+        if not log.exists():
+            return 2, "ledger: session injection log missing — no link to g06 in pre-commit (condition 7)"
         if not dl.self_check():
             return 2, "ledger: self_check failed — the static_childhood opening entry or the ledger signature is broken"
         es = dl.entries()

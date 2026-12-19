@@ -1,7 +1,7 @@
 {
     "id": "CONTRACT-B-DECISION-LOG",
     "version": "1.0.0",
-    "source": "AI-Agent/state/decision-ledger.sqlite3 (live decisions)",
+    "source": "AI-Agent/state/ledger/*.jsonl (live decisions; the decisions table of the local cache decision-ledger.sqlite3)",
     "fields": [
         "id",
         "ts",
@@ -28,5 +28,5 @@
         "gate": "AI-Agent/schema/contract-tests.py",
         "ref": "CR3-W2 / N2"
     },
-    "content_hash": "bfcd544273b3580b0e57023941a9af906ca718d23add7d739c07c07ce446fea5"
+    "content_hash": "257b986993b94568910a21dd795055fd774af1a3765f7e96d8985b8103542608"
 }

@@ -364,25 +364,89 @@ finally:
     _A._PROFILE_CACHE.clear()
     _shutil.rmtree(_rv, ignore_errors=True)
 
-# genesis repo: no HEAD yet -> gatehash must not fail-closed on the committed-ledger comparison
+# gatehash on the JSONL ledger (S19a, T-1): side 1 reads row bodies from the files, side 2 compares each working file
+# with the same file at HEAD, legacy.jsonl is history, and no SQLite file is ever needed.
 # A git hook runs with GIT_DIR / GIT_INDEX_FILE (and friends) set; a child git in a temp repo must not inherit them
 # (it failed under the pre-commit hook of a linked worktree). Scrub them for the rest of this run.
+import json as _json
+
 from _vaultlib import scrub_git_env as _scrub_git_env
+
 _scrub_git_env()
-_g = _P(_tf.mkdtemp(prefix="audit-genesis-"))
+_GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
+_HX = "ab12" * 4
+_LREL = "AI-Agent/state/ledger"
+
+
+def _gate_line(title: str, with_hash: bool) -> str:
+    body = {"gate": "g", "cycle": 1}
+    if with_hash:
+        body["state_hash"] = _HX
+    return _json.dumps({"v": 1, "ts": "2026-12-19T10:00:00+00:00", "title": title, "kind": "jev_gate",
+                        "body": _json.dumps(body), "content_hash": title * 8}) + "\n"
+
+
+def _gatehash(root: _P) -> list:
+    return _A.gatehash_findings({}, root / _LREL, _LREL, _A.git_bytes)
+
+
+def _rules_of(found: list, rule: str) -> list:
+    return [f for f in found if f[1] == rule]
+
+
+_g = _P(_tf.mkdtemp(prefix="audit-gatehash-"))
 try:
     _sp.run(["git", "-C", str(_g), "init", "-q"], check=True)
-    _led = _g / "ledger.sqlite3"
-    _c = _sq.connect(str(_led)); _c.execute("CREATE TABLE decisions (id INTEGER PRIMARY KEY, body TEXT)"); _c.commit(); _c.close()
+    _led = _g / "AI-Agent" / "state" / "ledger"
+    _led.mkdir(parents=True)
+    (_led / "a-host.jsonl").write_text(_gate_line("old", False), encoding="utf-8")
     _A.VAULT = _g
-    gen = _A.gatehash_findings({}, _led, "ledger.sqlite3", _A.git_bytes)
-    ok("T-02b: genesis HEAD gives no gatehash-no-ledger", not [f for f in gen if f[1] == "gatehash-no-ledger"], gen)
-    _sp.run(["git", "-C", str(_g), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
-    withhead = _A.gatehash_findings({}, _led, "ledger.sqlite3", _A.git_bytes)
-    ok("T-02b: with HEAD but untracked ledger still fails closed", [f for f in withhead if f[1] == "gatehash-no-ledger"], withhead)
+    gen = _gatehash(_g)
+    ok("T-02b: genesis HEAD gives no gatehash-no-ledger", not _rules_of(gen, "gatehash-no-ledger"), gen)
+    _sp.run(["git", "-C", str(_g), *_GIT, "add", "-A"], check=True)
+    _sp.run(["git", "-C", str(_g), *_GIT, "commit", "-q", "-m", "x"], check=True)
+    with (_led / "a-host.jsonl").open("a", encoding="utf-8") as _fh:
+        _fh.write(_gate_line("new", False) + _gate_line("fine", True))
+    (_led / "b-host.jsonl").write_text(_gate_line("bnew", False), encoding="utf-8")
+    (_led / "legacy.jsonl").write_text(_gate_line("history", False), encoding="utf-8")
+    gh = _gatehash(_g)
+    warned = sorted((f[2], f[3], f[4]) for f in _rules_of(gh, "gatehash-ledger-gate"))
+    ok("S19a-GH1: a new gate row without state_hash warns, an old one does not, legacy.jsonl is history",
+       warned == [(_LREL + "/a-host.jsonl", 2, "entry newnewnewnew"),
+                  (_LREL + "/b-host.jsonl", 1, "entry bnewbnewbnew")], gh)
+    ok("S19a-GH2: a file missing from HEAD has all its lines new, and no SQLite anywhere is no error",
+       not _rules_of(gh, "gatehash-no-ledger") and not list(_g.rglob("*.sqlite3")), gh)
+    _cite = "state_" + "hash=" + _HX
+    _note = "a " + _cite + "\nb state_" + "hash=" + "cd34" * 4 + "\n"
+    gh = _A.gatehash_findings({"n.md": _note}, _led, _LREL, _A.git_bytes)
+    _unreg = [f[3] for f in _rules_of(gh, "gatehash-unregistered")]
+    ok("S19a-GH3: a hash cited in a note is found in a JSONL body", _unreg == [2], gh)
+    with (_led / "b-host.jsonl").open("a", encoding="utf-8") as _fh:
+        _fh.write("{broken\n")
+    ok("S19a-GH4: a broken JSONL line gives gatehash-no-ledger", _rules_of(_gatehash(_g), "gatehash-no-ledger"))
+    _shutil.rmtree(_led)
+    ok("S19a-GH5: a missing ledger folder gives gatehash-no-ledger", _rules_of(_gatehash(_g), "gatehash-no-ledger"))
 finally:
     _A.VAULT = _REAL
     _shutil.rmtree(_g, ignore_errors=True)
+
+# S13 on a fresh clone (S19a, T-1): decision-ledger.sqlite3 is a local cache, so a clone has no file or no send_log
+_rs = _tmp_vault(_PROF % "[]", {"n.md": "# T\n\n## a\n"})
+try:
+    _out = _run_audit(_rs, "--check", "s13", "--min", "info")
+    ok("S19a-S13a: no ledger file on a fresh clone is info, with the same message",
+       "S13-ledger-missing" in _out
+       and not [ln for ln in _out.splitlines() if "S13-ledger-missing" in ln and ln.startswith("error")],
+       _out[-400:])
+    _sdb = _rs / "AI-Agent" / "state" / "decision-ledger.sqlite3"
+    _sdb.parent.mkdir(parents=True, exist_ok=True)
+    _sq.connect(str(_sdb)).close()
+    _out = _run_audit(_rs, "--check", "s13", "--min", "info")
+    ok("S19a-S13b: a ledger file with no send_log table is info, not S13-broken",
+       "S13-broken" not in _out and "S13-no-evidence" in _out
+       and not [ln for ln in _out.splitlines() if "S13-no-evidence" in ln and ln.startswith("error")], _out[-400:])
+finally:
+    _shutil.rmtree(_rs, ignore_errors=True)
 
 # T-02 gate: a vault without AI-Agent/operations.md must not crash the full audit (release ships no ops log)
 _rn = _tmp_vault(_PROF % "[]", {"n.md": "# T\n\n## a\n"})

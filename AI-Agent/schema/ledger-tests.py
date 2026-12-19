@@ -1,0 +1,490 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Saud Zaid
+"""Self-tests for the decision ledger as per-writer JSONL files (S19a, T-1, ledger row 10790).
+
+The JSONL files under the ledger folder are the source; decision-ledger.sqlite3 is a local cache rebuilt from them.
+Every test works in a temp folder: the live ledger is never written.
+Usage: ledger-tests"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import decision_ledger as dl
+
+sys.path.insert(0, str(HERE.parent / "scripts"))
+from _vaultlib import scrub_git_env
+
+scrub_git_env()  # a hook's GIT_DIR and GIT_INDEX_FILE must not reach the temp repositories
+
+T: list[tuple[str, bool, object]] = []
+TMP = Path(tempfile.mkdtemp(prefix="ledger-tests-"))
+OLD_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL,"
+    " session TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,"
+    " tokens_billed INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', content_hash TEXT NOT NULL)"
+)
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+CRASHES = (AttributeError, TypeError, ValueError, KeyError, OSError, sqlite3.Error, subprocess.SubprocessError)
+
+
+def ok(name: str, cond: object, got: object = "") -> None:
+    T.append((name, bool(cond), got))
+
+
+def case_dir(name: str) -> Path:
+    d = TMP / name
+    d.mkdir(parents=True)
+    return d
+
+
+def ts_at(n: int) -> str:
+    return f"2026-12-19T10:{n // 60:02d}:{n % 60:02d}+00:00"
+
+
+def as_writer(writer: str) -> None:
+    os.environ["STRATUM_LEDGER_WRITER"] = writer
+
+
+def legacy_db(path: Path, rows: list[tuple[int, str, str, str, str, str]]) -> None:
+    """An old-format ledger as the code before S19a left it: rows inserted straight into SQLite, no JSONL files."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.execute(OLD_SCHEMA)
+    con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('ledger_version', '1.0.0')")
+    for rid, ts, session, kind, title, body in rows:
+        tok = max(1, len(title + body) // 4)
+        h = dl._row_hash(ts, session, kind, title, body, tok, "active")
+        con.execute(
+            "INSERT INTO decisions (id, ts, session, kind, title, body, tokens_billed, status, content_hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)",
+            (rid, ts, session, kind, title, body, tok, h),
+        )
+    con.commit()
+    con.close()
+
+
+def meta(db: Path, key: str) -> str | None:
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    finally:
+        con.close()
+    return row[0] if row else None
+
+
+def jsonl_lines(path: Path) -> list[str]:
+    return [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=GIT_ENV,
+        check=False,
+    )
+
+
+# ---- the folder of a ledger and the writer id
+def test_paths_and_writer() -> None:
+    ok("P1-default-folder", dl.ledger_dir() == dl.VAULT / "AI-Agent" / "state" / "ledger", dl.ledger_dir())
+    ok("P2-vault-shaped-db-uses-ledger", dl.ledger_dir(TMP / "v" / "decision-ledger.sqlite3") == TMP / "v" / "ledger")
+    other = dl.ledger_dir(TMP / "decision-ledger-test.sqlite3")
+    ok("P3-test-db-has-its-own-folder", other == TMP / "decision-ledger-test.ledger", other)
+    as_writer("Saud.Zaid@Box_01")
+    ok("P4-writer-env-reduced", dl.writer_id() == "saud-zaid-box-01", dl.writer_id())
+    del os.environ["STRATUM_LEDGER_WRITER"]
+    os.environ["GIT_CONFIG_GLOBAL"] = os.devnull  # the machine's own github.user must not leak into P5
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+    repo = case_dir("writer-repo")
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "Mona.Ali@example.com")
+    host = re.sub(r"[^a-z0-9-]+", "-", __import__("socket").gethostname().split(".")[0].lower()).strip("-")
+    ok("P5-writer-from-email", dl.writer_id(repo) == f"mona-ali-{host}", dl.writer_id(repo))
+    git(repo, "config", "github.user", "MonaA")
+    ok("P6-github-user-wins", dl.writer_id(repo) == f"monaa-{host}", dl.writer_id(repo))
+    del os.environ["GIT_CONFIG_GLOBAL"], os.environ["GIT_CONFIG_NOSYSTEM"]
+
+
+# ---- two machines, one git repository: the files merge with no conflict and both rebuilds agree
+def test_two_machines() -> None:
+    a = case_dir("machine-a")
+    git(a, "init", "-q", "-b", "main")
+    (a / ".gitignore").write_text("*.sqlite3*\n*.lock\n", encoding="utf-8")
+    db_a = a / "state" / "decision-ledger.sqlite3"
+    as_writer("alice-laptop")
+    dl.append_decision("base", "shared base row", session="s", ts=ts_at(0), db=db_a)
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "base")
+    b = TMP / "machine-b"
+    subprocess.run(["git", "clone", "-q", str(a), str(b)], env=GIT_ENV, check=True)
+    db_b = b / "state" / "decision-ledger.sqlite3"
+    for n in (1, 3, 5):
+        dl.append_decision(f"alice {n}", "from a", session="sa", ts=ts_at(n), db=db_a)
+    as_writer("bob-desk")
+    for n in (2, 4, 6):
+        dl.append_decision(f"bob {n}", "from b", session="sb", ts=ts_at(n), db=db_b)
+    git(a, "add", "-A")
+    git(a, "commit", "-q", "-m", "alice")
+    git(b, "add", "-A")
+    git(b, "commit", "-q", "-m", "bob")
+    pulled = git(b, "pull", "-q", "--no-rebase", "--no-edit", "origin", "main")
+    ok("M1-git-merge-has-no-conflict", pulled.returncode == 0, pulled.stdout + pulled.stderr)
+    git(a, "pull", "-q", "--no-rebase", "--no-edit", str(b), "main")
+    rows_a = [(r["id"], r["content_hash"], r["title"]) for r in dl.entries(db=db_a)]
+    rows_b = [(r["id"], r["content_hash"], r["title"]) for r in dl.entries(db=db_b)]
+    ok("M2-same-rows-and-ids", rows_a == rows_b and len(rows_a) == 7, (rows_a, rows_b))
+    ok(
+        "M3-ids-follow-ts",
+        [t for _, _, t in rows_a][1:]
+        == [
+            f"{w} {n}"
+            for n, w in sorted([(1, "alice"), (3, "alice"), (5, "alice"), (2, "bob"), (4, "bob"), (6, "bob")])
+        ],
+        rows_a,
+    )
+    ok("M4-same-ledger-hash", meta(db_a, "ledger_hash") == meta(db_b, "ledger_hash") is not None)
+    files = sorted(p.name for p in (a / "state" / "ledger").glob("*.jsonl"))
+    ok("M5-one-file-per-writer", files == ["alice-laptop.jsonl", "bob-desk.jsonl"], files)
+    keys = sorted((r["ts"], r["content_hash"]) for r in dl.entries(db=db_a))
+    want = hashlib.sha256(json.dumps([h for _, h in keys], separators=(",", ":")).encode()).hexdigest()
+    ok("M6-ledger-hash-is-sha-over-ts-hash-order", meta(db_a, "ledger_hash") == want)
+    ok("M7-verify-ledger", dl.verify_ledger(db=db_a)[0] and dl.verify_ledger(db=db_b)[0], dl.verify_ledger(db=db_a))
+
+
+APPENDER = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import decision_ledger as dl
+tag, db = sys.argv[3], Path(sys.argv[2])
+for i in range(int(sys.argv[4])):
+    dl.append_decision(f"{tag}-{i}", tag * 2000, session=tag, db=db)
+"""
+
+
+# ---- two processes on one machine, one writer file: 400 whole lines
+def test_two_processes() -> None:
+    d = case_dir("procs")
+    db = d / "decision-ledger.sqlite3"
+    env = dict(os.environ, STRATUM_LEDGER_WRITER="same-host")
+    procs = [
+        subprocess.Popen([sys.executable, "-c", APPENDER, str(HERE), str(db), tag, "200"], env=env)
+        for tag in ("p", "q")
+    ]
+    codes = [p.wait(timeout=600) for p in procs]
+    ok("C1-both-appenders-exit-0", codes == [0, 0], codes)
+    lines = jsonl_lines(d / "ledger" / "same-host.jsonl")
+    parsed = []
+    for ln in lines:
+        try:
+            parsed.append(json.loads(ln))
+        except ValueError:
+            parsed.append(None)
+    ok("C2-400-whole-lines", len(lines) == 400 and None not in parsed, len(lines))
+    titles = {p["title"] for p in parsed if p}
+    ok("C3-no-row-lost", titles == {f"{t}-{i}" for t in "pq" for i in range(200)}, len(titles))
+    rows = dl.entries(db=db)
+    ok("C4-cache-holds-400-rows", len(rows) == 400 and sorted(r["id"] for r in rows) == list(range(1, 401)), len(rows))
+
+
+READER = """
+import sqlite3, sys, time
+from pathlib import Path
+db, old, new, stop = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4])
+bad, reads = [], 0
+while time.time() < stop:
+    try:
+        c = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+        n = c.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
+        c.close()
+    except sqlite3.OperationalError as e:
+        bad.append(str(e)); continue
+    reads += 1
+    if n not in (old, new):
+        bad.append(n)
+print(reads, len(bad), bad[:5])
+"""
+BUILDER = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import decision_ledger as dl
+dl.ensure_built(__import__("pathlib").Path(sys.argv[2]))
+"""
+
+
+# ---- ensure_built: two builders at once and a reader in a loop; every read is a whole set
+def test_ensure_built_race() -> None:
+    d = case_dir("race")
+    db = d / "decision-ledger.sqlite3"
+    as_writer("w-one")
+    for n in range(1500):
+        dl.append_decision(f"r{n}", "body " * 200, session="s", ts=ts_at(2000 + n), db=db)
+    as_writer("w-two")
+    early = d / "ledger" / "w-two.jsonl"
+    for n in range(1500):  # earlier ts than the rows above: a full rebuild, not an append to the table
+        row = {
+            "v": 1,
+            "ts": ts_at(n),
+            "session": "s",
+            "kind": "decision",
+            "title": f"e{n}",
+            "body": "early " * 200,
+            "tokens_billed": 1,
+            "status": "active",
+            "writer": "w-two",
+        }
+        row["content_hash"] = dl._row_hash(row["ts"], "s", "decision", row["title"], row["body"], 1, "active")
+        with early.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    stop = time.time() + 20
+    reader = subprocess.Popen(
+        [sys.executable, "-c", READER, str(db), "1500", "3000", str(stop)],
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    time.sleep(0.5)
+    builders = [subprocess.Popen([sys.executable, "-c", BUILDER, str(HERE), str(db)]) for _ in range(2)]
+    codes = [p.wait(timeout=120) for p in builders]
+    out = reader.communicate(timeout=60)[0].split(maxsplit=2)
+    ok("R1-builders-exit-0", codes == [0, 0], codes)
+    ok("R2-every-read-is-a-whole-set", len(out) == 3 and out[1] == "0" and int(out[0]) > 0, out)
+    rows = dl.entries(db=db)
+    ok("R3-no-double-insert", len(rows) == 3000 and len({r["id"] for r in rows}) == 3000, len(rows))
+    ok("R4-ids-in-ts-order", [r["title"] for r in rows[:2]] == ["e0", "e1"], [r["title"] for r in rows[:2]])
+
+
+# ---- legacy SQLite: the first open migrates it; legacy.jsonl is frozen; tombstones by hash and by legacy id
+def test_legacy_and_tombstones() -> None:
+    d = case_dir("legacy")
+    db = d / "decision-ledger.sqlite3"
+    legacy_db(
+        db,
+        [
+            (1, ts_at(1), "s", "static_childhood", "childhood", "c"),
+            (5, ts_at(2), "s", "decision", "five", "b5"),
+            (9, ts_at(3), "s", "decision", "nine", "b9"),
+            (12, ts_at(4), "s", "tombstone", "tomb", json.dumps({"tombstoned_id": 9, "reason": "old"})),
+            (13, ts_at(5), "s", "decision", "thirteen", "b13"),
+        ],
+    )
+    rows = dl.entries(db=db)
+    legacy = d / "ledger" / "legacy.jsonl"
+    ok(
+        "L1-first-open-migrates",
+        legacy.is_file() and [r["id"] for r in rows] == [1, 5, 9, 12, 13],
+        [r["id"] for r in rows],
+    )
+    first = json.loads(jsonl_lines(legacy)[0])
+    ok(
+        "L2-legacy-line-fields",
+        set(first)
+        == {
+            "v",
+            "ts",
+            "session",
+            "kind",
+            "title",
+            "body",
+            "tokens_billed",
+            "status",
+            "content_hash",
+            "writer",
+            "legacy_id",
+        }
+        and first["legacy_id"] == 1,
+        first,
+    )
+    ok("L3-old-tombstoned-id-honoured", 9 not in [r["id"] for r in dl.active_entries(db=db)])
+    frozen = legacy.read_bytes()
+    as_writer("t-host")
+    rid = dl.append_decision("new", "after migration", session="s", ts=ts_at(6), db=db)
+    ok("L4-new-id-after-highest-legacy", rid == 14, rid)
+    ok("L5-legacy-jsonl-is-frozen", legacy.read_bytes() == frozen)
+    ref = dl.append_decision_hash("hashed", "row", session="s", ts=ts_at(7), db=db)
+    ok("L6-append-hash-returns-12-hex", re.fullmatch(r"[0-9a-f]{12}", ref or "") is not None, ref)
+    dl.tombstone(ref, "by hash", session="s", db=db)
+    tomb = json.loads(jsonl_lines(d / "ledger" / "t-host.jsonl")[-1])
+    ok("L7-tombstone-writes-tombstoned-hash", "tombstoned_hash" in json.loads(tomb["body"]), tomb["body"])
+    active = {r["title"] for r in dl.active_entries(db=db)}
+    ok("L8-tombstone-by-prefix", "hashed" not in active and "new" in active, active)
+    dl.tombstone(5, "by legacy id", session="s", db=db)
+    ok("L9-tombstone-by-legacy-id", "five" not in {r["title"] for r in dl.active_entries(db=db)})
+    try:
+        dl.tombstone(14, "not legacy", session="s", db=db)
+        refused = False
+    except ValueError:
+        refused = True
+    ok("L10-int-that-is-not-a-legacy-id-refused", refused)
+
+
+# ---- a vault updated from before T-1: its seed rows are in legacy.jsonl, and the update adds release.jsonl beside them
+def test_release_seed_beside_legacy() -> None:
+    d = case_dir("seedtwice")
+    db = d / "decision-ledger.sqlite3"
+    legacy_db(
+        db,
+        [
+            (1, ts_at(1), "s", "static_childhood", "childhood", "old seed"),
+            (2, ts_at(2), "s", "decision", "a member row", "kept"),
+        ],
+    )
+    folder = d / "ledger"
+    folder.mkdir(exist_ok=True)
+    seeds = [("static_childhood", "childhood", "new seed"), ("routing", "route", "only in the release")]
+    with (folder / "release.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
+        for kind, title, body in seeds:
+            h = dl._row_hash(ts_at(3), "release", kind, title, body, 4, "active")
+            row = {"v": 1, "ts": ts_at(3), "session": "release", "kind": kind, "title": title, "body": body,
+                   "tokens_billed": 4, "status": "active", "content_hash": h, "writer": "release"}
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
+    titles = [r["title"] for r in dl.entries(db=db)]
+    ok("L11-seed-row-in-legacy-is-not-added-twice", titles == ["childhood", "a member row", "route"], titles)
+    ok("L12-verify-passes-on-the-merged-rows", dl.verify_ledger(db)[0], dl.verify_ledger(db))
+
+
+def colliding_rows() -> tuple[str, str, str]:
+    """Two titles whose row hashes share their first 6 hex digits (a birthday search over sha256)."""
+    seen: dict[str, str] = {}
+    n = 0
+    while True:
+        title = f"c{n}"
+        h = dl._row_hash(ts_at(30), "s", "decision", title, "x", 1, "active")
+        if h[:6] in seen:
+            return seen[h[:6]], title, h[:6]
+        seen[h[:6]] = title
+        n += 1
+
+
+def test_ambiguous_prefix() -> None:
+    d = case_dir("ambiguous")
+    db = d / "decision-ledger.sqlite3"
+    as_writer("t-host")
+    a, b, prefix = colliding_rows()
+    for title in (a, b):
+        dl.append_decision(title, "x", session="s", tokens_billed=1, ts=ts_at(30), db=db)
+    try:
+        dl.tombstone(prefix, "which one", session="s", db=db)
+        refused = False
+    except ValueError:
+        refused = True
+    ok("A1-ambiguous-prefix-refused", refused, prefix)
+    ok("A2-refusal-wrote-nothing", len(dl.entries(db=db)) == 2)
+
+
+# ---- the cache: rebuilt when missing, keeps other tables, refuses a newer schema before writing
+def test_cache() -> None:
+    d = case_dir("cache")
+    db = d / "decision-ledger.sqlite3"
+    as_writer("t-host")
+    for n in range(3):
+        dl.append_decision(f"row {n}", "b", session="s", ts=ts_at(n), db=db)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE send_log (id INTEGER PRIMARY KEY, x TEXT)")
+    con.execute("INSERT INTO send_log (x) VALUES ('kept')")
+    con.commit()
+    con.close()
+    before = [(r["id"], r["content_hash"]) for r in dl.entries(db=db)]
+    lh = meta(db, "ledger_hash")
+    dl.append_decision("row 3", "b", session="s", ts=ts_at(3), db=db)
+    con = sqlite3.connect(db)
+    kept = con.execute("SELECT x FROM send_log").fetchall()
+    con.close()
+    ok("K1-rebuild-keeps-send-log", kept == [("kept",)], kept)
+    for p in d.glob("decision-ledger.sqlite3*"):
+        p.unlink()
+    after = [(r["id"], r["content_hash"]) for r in dl.entries(db=db)]
+    ok("K2-missing-cache-rebuilt", after[:3] == before and len(after) == 4, after)
+    ok("K3-ledger-hash-recomputed", meta(db, "ledger_hash") not in (None, lh))
+    con = sqlite3.connect(db)
+    con.execute("PRAGMA user_version = 2")
+    con.commit()
+    con.close()
+    n_lines = len(jsonl_lines(d / "ledger" / "t-host.jsonl"))
+    try:
+        dl.append_decision("x", "y", session="s", db=db)
+        refused = False
+    except dl.LedgerVersionError:
+        refused = True
+    ok(
+        "K4-newer-schema-refused-before-the-line",
+        refused and len(jsonl_lines(d / "ledger" / "t-host.jsonl")) == n_lines,
+    )
+
+
+def test_tamper_and_broken_line() -> None:
+    d = case_dir("tamper")
+    db = d / "decision-ledger.sqlite3"
+    as_writer("t-host")
+    dl.append_decision("a", "b", session="s", ts=ts_at(1), db=db)
+    f = d / "ledger" / "t-host.jsonl"
+    f.write_text(f.read_text(encoding="utf-8").replace('"b"', '"changed"'), encoding="utf-8")
+    good, msg = dl.verify_ledger(db=db)
+    ok("V1-edited-line-detected", not good and "LEDGER-ERR-001" in msg, msg)
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write("{not json\n")
+    try:
+        dl.ensure_built(db)
+        raised = False
+    except dl.LedgerFormatError:
+        raised = True
+    ok("V2-broken-line-raises-format-error", raised)
+
+
+# ---- one writer of decisions: no shipped code outside decision_ledger.py inserts rows by hand
+def test_single_writer() -> None:
+    vault = dl.VAULT
+    roots = [vault / "AI-Agent", vault / "src", vault / "Private"]
+    skip = ("platform-releases", "release-overlay", "__pycache__", "scratch", "fixtures")
+    hits = []
+    for root in roots:
+        for p in root.rglob("*.py") if root.is_dir() else []:
+            rel = p.relative_to(vault).as_posix()
+            if p.name == "decision_ledger.py" or p.name.endswith("-tests.py") or any(s in rel for s in skip):
+                continue
+            if "INSERT INTO decisions" in p.read_text(encoding="utf-8", errors="replace"):
+                hits.append(rel)
+    ok("W1-no-insert-into-decisions-outside-the-module", hits == [], hits)
+
+
+for _t in (
+    test_paths_and_writer,
+    test_two_machines,
+    test_two_processes,
+    test_ensure_built_race,
+    test_legacy_and_tombstones,
+    test_release_seed_beside_legacy,
+    test_ambiguous_prefix,
+    test_cache,
+    test_tamper_and_broken_line,
+    test_single_writer,
+):
+    try:
+        _t()
+    except CRASHES as _e:  # a test that crashes is reported as one failure and the run goes on
+        ok(f"{_t.__name__}-crashed", False, f"{type(_e).__name__}: {_e}")
+
+FAILS = [t for t in T if not t[1]]
+for name, cond, got in T:
+    print(("PASS" if cond else "FAIL") + f" {name}" + (f" [{str(got)[:300]}]" if not cond else ""))
+print(f"LEDGER-TESTS {len(T) - len(FAILS)}/{len(T)}")
+if FAILS:
+    raise SystemExit(1)

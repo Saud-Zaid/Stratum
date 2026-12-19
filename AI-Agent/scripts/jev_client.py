@@ -158,17 +158,21 @@ async def main() -> None:
         # Every gate call starts here: last 5 rows + row count, read-only.
         ledger = Path(__file__).resolve().parents[1] / "state" / "decision-ledger.sqlite3"
         import sqlite3
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "schema"))
+        import decision_ledger
+        decision_ledger.ensure_built(ledger)  # S19a (T-1): the cache is rebuilt from the JSONL ledger files
         if not ledger.is_file():
             sys.exit(f"ERROR jev-client: ledger missing at {ledger} — record the previous gate first (no gate before ledger)")
         conn = sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True)
         rows = conn.execute(
-            "SELECT id, ts, kind, substr(title, 1, 80) FROM decisions ORDER BY id DESC LIMIT 5"
+            "SELECT id, substr(content_hash, 1, 12), ts, kind, substr(title, 1, 80) FROM decisions"
+            " ORDER BY id DESC LIMIT 5"
         ).fetchall()
         total = conn.execute("SELECT COUNT(*), MAX(content_hash) FROM decisions").fetchone()
         conn.close()
         print(f"ledger rows: {total[0]} | last per-row hash: {total[1][:16] if total[1] else 'none'}")
-        for rid, ts, kind, title in reversed(rows):
-            print(f"  {rid} | {ts} | {kind} | {title}")
+        for rid, ref, ts, kind, title in reversed(rows):
+            print(f"  {rid} {ref} | {ts} | {kind} | {title}")
         print("RULE no-gate-before-ledger: the PREVIOUS gate decision must appear above "
               "(append_decision) before calling jev_gate — if the latest gate is missing, record it first.")
         return

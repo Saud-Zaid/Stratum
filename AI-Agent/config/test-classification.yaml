@@ -38,6 +38,11 @@ stratum_core:
   lane: parallel
   t05_actions:
   - u40_zero_arabic_ast
+- path: AI-Agent/schema/ledger-tests.py
+  runner: direct
+  lane: serial
+  t05_actions: []
+  note: S19a T-1 - the decision ledger as per-writer JSONL files and its local SQLite cache, all in temp folders.
 - path: AI-Agent/schema/validate-tests.py
   runner: direct
   lane: serial
@@ -321,6 +326,26 @@ stratum_core:
   lane: parallel
   t05_actions: []
   note: S13 M27/M34 - the vault mover on temporary repositories (commit, revert, roll-back, refusals); no GIT_*.
+- path: AI-Agent/scripts/ledger_migrate-tests.py
+  runner: direct
+  lane: serial
+  t05_actions: []
+  note: S19a T-1 - ledger_migrate.py on a temp copy of the vault's own ledger (--merge, --check, --untrack).
+- path: AI-Agent/scripts/team_mode-tests.py
+  runner: direct
+  lane: serial
+  t05_actions: []
+  note: S19b T-2..T-7 - owner.local.md lookup, the pre-push guard on main, team_mode.py enable, the lead's rule-file warning, the setup check; temp repositories, no GIT_*.
+- path: AI-Agent/scripts/tmp_cleanup-tests.py
+  runner: direct
+  lane: serial
+  t05_actions: []
+  note: S19c step 0 - the ledger and vault-mover suites leave no temp folder behind; runs both once.
+- path: AI-Agent/scripts/team_watch-tests.py
+  runner: direct
+  lane: serial
+  t05_actions: []
+  note: S19c T-4 - the lead's check of main on a bare remote, member clones and a stub gh; the state.py hook; no GIT_*, no real GitHub call.
 - path: AI-Agent/scripts/large_attachments-tests.py
   runner: direct
   lane: parallel

@@ -8,7 +8,7 @@ updated_by: AI-Agent
 
 # Permanent Layer (G06)
 
-The always-in-context layer, hard cap **1300 tokens** measured with tiktoken `o200k_base`. This file is the static childhood of every session: it is billed as the opening `static_childhood` entry of the decision ledger (`AI-Agent/state/decision-ledger.sqlite3`) and leads the session injection log (`AI-Agent/state/injection-log.jsonl`).
+The always-in-context layer, hard cap **1300 tokens** measured with tiktoken `o200k_base`. This file is the static childhood of every session: it is billed as the opening `static_childhood` entry of the decision ledger (`AI-Agent/state/ledger/`) and leads the session injection log (`AI-Agent/state/injection-log.jsonl`).
 
 ## Always loaded (static childhood)
 

@@ -6,7 +6,8 @@
 A pack is a folder: blueprint.json and files/<vault path>. The release ships no packs: an author keeps pack folders
 (the owner's in AI-Agent/blueprints/<name>/) and sends a member one pack file made by `pack`. blueprint.json (format 1):
   format 1 · name [a-z0-9-]+ · version (semver) · requires ">=<Stratum version>" · title {en} · summary {en}
-  folders [...] · files {path: {sha256, policy: merge | add-only | replace}} · depends [...]
+  folders [...] · files {path: {sha256, policy: merge | add-only | replace}} · depends [...] (pack names, each with
+  an optional version range: research, research>=1.2, research>=1.2,<2)
   schema {keys: {key: {type}}, classes: {para | archive: [keys]}} · obsidian_types {key: text | multitext | date | ...}
   known {path: [sha256 of the pack's older versions]} (optional)
 Every path sits in the pack's namespaces: Templates/<Title>/, 02-Areas/<Title>/, 03-Resources/<Title>/ and
@@ -33,8 +34,10 @@ Rules:
 
 Usage: blueprint.py list | status | show <name>
        blueprint.py install <name | pack folder | pack file> [--dry-run] [--keep PATH]... [--sha256 HEX]
-       blueprint.py update <name | pack folder | pack file> [--dry-run] [--keep PATH]... [--sha256 HEX]
+                            [--unverified] [--project "<Project Title>"]
+       blueprint.py update <name | pack folder | pack file> [--dry-run] [--keep PATH]... [--sha256 HEX] [--unverified]
        blueprint.py remove <name> [--dry-run]
+       blueprint.py project <pack name> "<Project Title>" [--dry-run]
        blueprint.py lint [<name | pack folder>...] [--report]
        blueprint.py pack <pack folder> --out DIR
 Pack files: `pack` seals a pack folder (each changed file's sha256 into blueprint.json) and lints it, then
@@ -45,7 +48,20 @@ has `..`, is a link or lies outside blueprint.json and files/, a file not listed
 MAX_ENTRIES entries or more than MAX_UNPACKED bytes, or a sha256 that does not match (--sha256, else the .sha256 file
 beside it) refuses the file before anything is written. The file is unpacked into a scratch folder under
 .vault-release/staging/, installed by the same plan as a folder, and the scratch folder is removed.
-Optional blueprint.json fields: author, license, homepage (text).
+A pack file needs a sha256: `install` and `update` refuse a pack file when there is none (no --sha256 and no
+<name>-<version>.sha256 beside it) and name the file they looked for. --unverified installs it anyway; the result line
+and installed.json then say UNVERIFIED. A pack folder or an installed name needs no sha256.
+Lint: a base pack (no depends) needs 02-Areas/<Title>/<Title>.md, a file under Templates/<Title>/, its
+AI-Agent/skills/bp-<name>/SKILL.md and a non-empty license; an add-on pack (depends) needs only its skill. `pack` and
+`lint` accept depends when each dependency is installed in the vault or its pack folder sits beside the pack folder,
+in range; `install` and `update` refuse a dependency that is missing or out of range. `remove` refuses while an
+installed pack depends on the one named: remove that pack first.
+Project scaffold: a pack may ship Templates/<Title>/Project/. `project` (or `install --project`) copies it into
+01-Projects/<Project-Title>/, filling the title (for every tp.file.title), the date and a note id, never over an
+existing file (those are listed as skipped); the scaffold's project.md becomes the folder note
+<Project-Title>.md (audit ADR-001); a folder that holds .stratum-project refuses.
+The files are the member's: installed.json does not list them, and update and remove leave them.
+Optional blueprint.json fields: author, license, homepage (text); license is required for a base pack.
 Exit: 0 done (or nothing to do), 1 refused or stopped (nothing written), 2 a bad argument.
 """
 # The maintainer's stage labels, kept out of --help: this tool is Stratum-Harness S17 B1; the rule ids C1 to C24 are
@@ -60,6 +76,8 @@ import os
 import re
 import shutil
 import stat
+import time
+import uuid
 import sys
 import zipfile
 import zlib
@@ -81,6 +99,11 @@ REVIEW_DAYS = 182  # a new register row is due for review in about six months
 ROW = re.compile(r"^(\s*)-\s*(?:\{\s*)?path:\s*[\"']?([^\"',}\s]+)")
 OWNER_ROW = re.compile(r"^\s*-\s*\{\s*path:\s*AGENTS\.md\s*,.*?\bowner:\s*([^,}\s]+)")
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+DEP = re.compile(r"^([a-z0-9]+(?:-[a-z0-9]+)*)\s*((?:(?:>=|<=|==|>|<)\s*[^\s,]+\s*,?\s*)*)$")
+DEP_PART = re.compile(r"(>=|<=|==|>|<)\s*([^\s,]+)")
+TP_TITLE = re.compile(r"<%\s*tp\.file\.title\s*%>")
+TP_DATE = re.compile(r"<%\s*tp\.date\.now\(\s*[\"']YYYY-MM-DD[\"']\s*\)\s*%>")
+TP_UUID = re.compile(r"<%\s*tp\.user\.uuid7\(\s*\)\s*%>")
 ASCII_PATH = re.compile(r"^[A-Za-z0-9._/-]+$")
 POLICIES = ("merge", "add-only", "replace")
 CLASSES = ("para", "archive")
@@ -124,6 +147,63 @@ def in_namespace(name: str, path: str) -> bool:
     return any(path.startswith(p) or path == p[:-1] for p in namespaces(name))
 
 
+def parse_dep(spec: object) -> tuple[str, list[tuple[str, str]]]:
+    """A depends entry: (pack name, [(operator, version)]); `name`, `name>=1.2`, `name>=1.2,<2`. Raises Refused."""
+    m = DEP.match(spec.strip()) if isinstance(spec, str) else None
+    if not m:
+        raise Refused(f"depends {spec!r}: a pack name with an optional range such as research>=1.2,<2")
+    cons = DEP_PART.findall(m.group(2))
+    for _, v in cons:
+        vtuple(norm_version(v))
+    return m.group(1), cons
+
+
+def norm_version(v: str) -> str:
+    """1.2 -> 1.2.0, 1 -> 1.0.0 (a range may leave the patch part out); a full version is unchanged."""
+    core, sep, rest = v.partition("-")
+    parts = core.split(".")
+    return ".".join(parts + ["0"] * (3 - len(parts))) + sep + rest if len(parts) < 3 else v
+
+
+def in_range(version: str, cons: list[tuple[str, str]]) -> bool:
+    """True when `version` meets every (operator, version) of a range."""
+    have = vtuple(version)
+    ops = {
+        ">=": lambda a, b: a >= b,
+        "<=": lambda a, b: a <= b,
+        "==": lambda a, b: a == b,
+        ">": lambda a, b: a > b,
+        "<": lambda a, b: a < b,
+    }
+    return all(ops[op](have, vtuple(norm_version(v))) for op, v in cons)
+
+
+def dep_names(m: dict) -> list[str]:
+    """The pack names a manifest or an installed record depends on (the ranges dropped; unreadable entries skipped)."""
+    names = []
+    for d in m.get("depends") or []:
+        try:
+            names.append(parse_dep(d)[0])
+        except Refused:
+            continue
+    return names
+
+
+def dep_problems(m: dict, have: dict[str, str]) -> list[str]:
+    """depends-missing / depends-version findings; `have` is {pack name: version} of what is installed or beside."""
+    bad = []
+    for d in m.get("depends") or []:
+        try:
+            name, cons = parse_dep(d)
+        except Refused:
+            continue
+        if name not in have:
+            bad.append(f"depends-missing {d}")
+        elif not in_range(have[name], cons):
+            bad.append(f"depends-version {d}: {name} {have[name]} is here")
+    return bad
+
+
 def format_problems(m: dict) -> list[str]:
     """What makes blueprint.json unreadable as format 1 (empty: readable)."""
     bad = []
@@ -137,6 +217,16 @@ def format_problems(m: dict) -> list[str]:
         bad.append(f"version {m.get('version')!r}: not semver")
     if not isinstance(m.get("files"), dict):
         bad.append("files: not a mapping")
+    deps = m.get("depends", [])
+    if not isinstance(deps, list):
+        bad.append("depends: not a list")
+    else:
+        for d in deps:
+            try:
+                if parse_dep(d)[0] == m.get("name"):
+                    bad.append(f"depends {d!r}: a pack cannot depend on itself")
+            except (Refused, UpgradeError) as e:
+                bad.append(str(e))
     bad += [f"{k} {m[k]!r}: not text" for k in OPTIONAL_TEXT if k in m and not isinstance(m[k], str)]
     return bad
 
@@ -246,9 +336,14 @@ def is_pack_file(arg: str) -> bool:
     return Path(arg).suffix == ".zip" or Path(arg).is_file()
 
 
+def sidecar_path(f: Path) -> Path:
+    """The .sha256 file that belongs beside a pack file: <name>-<version>.sha256."""
+    return f.with_name(f.name.removesuffix(PACK_SUFFIX).removesuffix(".zip") + ".sha256")
+
+
 def sidecar_sha(f: Path) -> tuple[str, str]:
     """(the sha256 the .sha256 file beside a pack file names, that file's name); ('', '') when there is none."""
-    side = f.with_name(f.name.removesuffix(PACK_SUFFIX).removesuffix(".zip") + ".sha256")
+    side = sidecar_path(f)
     if not side.is_file():
         return "", ""
     words = side.read_text(encoding="utf-8", errors="replace").split()
@@ -298,14 +393,20 @@ def pack_entries(z: zipfile.ZipFile) -> dict[str, bytes]:
     return got
 
 
-def read_pack_file(f: Path, sha: str = "") -> dict[str, bytes]:
-    """The entries of a pack file someone sent, every check passed before anything is written; raises Refused."""
+def read_pack_file(f: Path, sha: str = "", unverified: bool = False) -> dict[str, bytes]:
+    """The entries of a pack file someone sent, every check passed before anything is written; raises Refused. No
+    sha256 (no `sha`, no .sha256 file beside it) refuses unless `unverified` (P-6)."""
     if not f.is_file():
         raise Refused(f"no pack file {f}")
     if f.stat().st_size > U.MAX_ZIP:
         raise Refused("the pack file is too large")
     raw = f.read_bytes()
     want, where = (sha.strip().lower(), "--sha256") if sha else sidecar_sha(f)
+    if not want and not unverified:
+        raise Refused(
+            f"no sha256 for {f.name}: pass --sha256 <hex> or put {sidecar_path(f).name} beside it "
+            "(looked for that file); --unverified installs it anyway"
+        )
     if want and sha256(raw) != want:
         raise Refused(f"the pack file does not match its sha256 ({where})")
     try:
@@ -459,8 +560,7 @@ def schema_file_problem(root: Path, m: dict, old: dict | None) -> str | None:
 def refusals(root: Path, m: dict, old: dict | None) -> list[str]:
     """Every reason the pack cannot be installed or updated here (empty: it can)."""
     bad = [p for p in (requires_problem(root, m), schema_file_problem(root, m, old)) if p]
-    inst = installed(root)
-    bad += [f"depends-missing {d}" for d in m.get("depends", []) if d not in inst]
+    bad += dep_problems(m, {n: r["version"] for n, r in installed(root).items()})
     return bad + path_problems(root, m, old) + key_problems(root, m)
 
 
@@ -661,6 +761,7 @@ def record(m: dict, p: dict) -> bytes:
         "name": m["name"],
         "version": m["version"],
         "requires": m.get("requires", ""),
+        "depends": m.get("depends", []),
         "files": dict(sorted(p["files"].items())),
         "policies": {r: e["policy"] for r, e in sorted(m["files"].items()) if r in p["files"]},
         "skipped": sorted(set(p["skipped"])),
@@ -670,6 +771,8 @@ def record(m: dict, p: dict) -> bytes:
         "schema": m.get("schema", {}),
         "obsidian_types": m.get("obsidian_types", {}),
     }
+    if p.get("unverified"):
+        rec["unverified"] = True
     return (json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -703,57 +806,88 @@ def apply(root: Path, m: dict, p: dict, out: Out) -> None:
 
 
 def install(
-    root: Path, arg: str, keep: set = frozenset(), dry_run: bool = False, out: Out = print, sha: str = ""
+    root: Path,
+    arg: str,
+    keep: set = frozenset(),
+    dry_run: bool = False,
+    out: Out = print,
+    sha: str = "",
+    unverified: bool = False,
+    project: str = "",
 ) -> int:
     """Install a pack, or update it when an older version is installed. 0 done, 1 refused or stopped. `arg` is a pack
     name, a pack folder or a pack file; a pack file is checked whole, unpacked into a scratch folder, installed from
-    there by the same plan, and the scratch folder is removed (S16c BP4)."""
+    there by the same plan, and the scratch folder is removed (S16c BP4). A pack file with no sha256 refuses unless
+    `unverified` (P-6). `project` runs project() after a successful install (P-3)."""
     if not is_pack_file(arg):
-        return install_dir(root, arg, keep, dry_run, out, arg)
+        rc, name = install_dir(root, arg, keep, dry_run, out, arg)
+        return finish(root, rc, name, dry_run, out, project)
     try:
-        d = unpack(root, Path(arg), read_pack_file(Path(arg), sha))
+        sha_ok = bool(sha or sidecar_sha(Path(arg))[0])
+        d = unpack(root, Path(arg), read_pack_file(Path(arg), sha, unverified))
     except Refused as e:
         out(f"BP {arg} REFUSED, nothing written:\n  {e}")
         return 1
     try:
-        return install_dir(root, str(d), keep, dry_run, out, arg)
+        rc, name = install_dir(root, str(d), keep, dry_run, out, arg, not sha_ok)
     finally:
         shutil.rmtree(d)
         prune(root, d.relative_to(root).as_posix())
+    return finish(root, rc, name, dry_run, out, project)
 
 
-def install_dir(root: Path, arg: str, keep: set, dry_run: bool, out: Out, label: str) -> int:
-    """install() of a pack name or folder; `label` names the pack in a refusal."""
+def finish(root: Path, rc: int, name: str, dry_run: bool, out: Out, ptitle: str) -> int:
+    """The result of install(): with --project, the scaffold is built right after a successful install."""
+    if rc == 0 and ptitle and not dry_run:
+        return project(root, name, ptitle, False, out)
+    return rc
+
+
+def install_dir(
+    root: Path, arg: str, keep: set, dry_run: bool, out: Out, label: str, unverified: bool = False
+) -> tuple[int, str]:
+    """install() of a pack name or folder: (0 done or 1 refused or stopped, the pack's name); `label` names the pack in
+    a refusal; `unverified` marks a pack file installed with no sha256 (P-6)."""
+    name = ""
     try:
         m = load_pack(pack_dir(root, arg))
-        old = state(root, m["name"])
+        name = m["name"]
+        old = state(root, name)
         if old and vtuple(old["version"]) > vtuple(m["version"]):
             raise Refused(f"downgrade {old['version']} -> {m['version']}: the engine never goes back")
         if old and old["version"] == m["version"]:
-            out(f"BP {m['name']} {m['version']}: already installed, nothing to do")
-            return 0
+            out(f"BP {name} {m['version']}: already installed, nothing to do")
+            return 0, name
         p = plan(root, m, set(keep))
+        p["unverified"] = unverified
     except Refused as e:
         out(f"BP {label} REFUSED, nothing written:\n  {e}")
-        return 1
-    out(f"BP {m['name']} {p['from'] + ' -> ' if p['from'] else ''}{m['version']}" + (" (dry run)" if dry_run else ""))
+        return 1, name
+    out(f"BP {name} {p['from'] + ' -> ' if p['from'] else ''}{m['version']}" + (" (dry run)" if dry_run else ""))
     for ln in p["lines"] + p["conflicts"]:
         out(ln)
     if p["conflicts"]:
         n = len(p["conflicts"])
-        out(f"BP {m['name']} STOPPED: {n} conflict(s), nothing written. Merge your edit by hand,")
+        out(f"BP {name} STOPPED: {n} conflict(s), nothing written. Merge your edit by hand,")
         out("  or rerun with --keep <path> to keep your file as it is")
-        return 1
+        return 1, name
     if not dry_run:
         apply(root, m, p, out)
     n = len(p["write"]) + len(p["delete"])
     done = "planned" if dry_run else "done"
-    out(f"BP {m['name']} {m['version']} {done}: {n} change(s), {len(set(p['skipped']))} skipped, 0 conflicts")
-    return 0
+    mark = " UNVERIFIED (no sha256 was checked)" if unverified else ""
+    out(f"BP {name} {m['version']} {done}: {n} change(s), {len(set(p['skipped']))} skipped, 0 conflicts{mark}")
+    return 0, name
 
 
 def update(
-    root: Path, arg: str, keep: set = frozenset(), dry_run: bool = False, out: Out = print, sha: str = ""
+    root: Path,
+    arg: str,
+    keep: set = frozenset(),
+    dry_run: bool = False,
+    out: Out = print,
+    sha: str = "",
+    unverified: bool = False,
 ) -> int:
     """Update an installed pack to the version at `arg` (a pack folder or a pack file; a name reads the author's
     folder in AI-Agent/blueprints/)."""
@@ -761,7 +895,7 @@ def update(
     if name and not state(root, name):
         out(f"BP {name}: not installed (install it first)")
         return 1
-    return install(root, arg, keep, dry_run, out, sha)
+    return install(root, arg, keep, dry_run, out, sha, unverified)
 
 
 # ---- removal --------------------------------------------------------------------------------------------------------
@@ -908,6 +1042,10 @@ def remove(root: Path, name: str, dry_run: bool = False, out: Out = print) -> in
     if not old:
         out(f"BP {name}: not installed")
         return 1
+    needed = [n for n, r in installed(root).items() if n != name and name in dep_names(r)]
+    if needed:
+        out(f"BP {name} REFUSED, nothing removed:\n  {', '.join(needed)} depends on {name}: remove {needed[0]} first")
+        return 1
     links, used = usage(root, set(old["files"]))
     links = kept_links(root, old, links)
     others_keys = {k for n, s in installed(root).items() if n != name for k in s.get("schema", {}).get("keys", {})}
@@ -939,6 +1077,77 @@ def remove(root: Path, name: str, dry_run: bool = False, out: Out = print) -> in
             (root / d).rmdir()
             prune(root, d)
     out(f"BP {name} removed: {len(ctx['delete'])} file(s) deleted")
+    return 0
+
+
+# ---- the project scaffold (P-3) -------------------------------------------------------------------------------------
+def uuid7() -> str:
+    """A version-7 UUID (48-bit Unix milliseconds, then random bits), the id format of the note contract."""
+    ms = int(time.time() * 1000) & ((1 << 48) - 1)
+    rnd = int.from_bytes(os.urandom(10), "big")
+    value = (ms << 80) | (0x7 << 76) | ((rnd >> 62) & 0xFFF) << 64 | (0b10 << 62) | (rnd & ((1 << 62) - 1))
+    return str(uuid.UUID(int=value))
+
+
+def project_folder(ptitle: str) -> str:
+    """01-Projects/<Project-Title>: whitespace runs become one hyphen; a title with a path part or nothing refuses."""
+    word = "-".join(ptitle.split())
+    if not word or word in (".", "..") or any(c in word for c in '/\\:*?"<>|'):
+        raise Refused(f"project title {ptitle!r}: words only (no slash, colon or other path character)")
+    return f"01-Projects/{word}"
+
+
+def fill_placeholders(text: str, ptitle: str, today: str) -> str:
+    """The placeholders the pack templates use: the title, today's date and a fresh note id; anything else stays."""
+    text = TP_TITLE.sub(lambda _: ptitle, text)
+    text = TP_DATE.sub(today, text)
+    return TP_UUID.sub(lambda _: uuid7(), text)
+
+
+def project(root: Path, name: str, ptitle: str, dry_run: bool = False, out: Out = print) -> int:
+    """Copy Templates/<Title>/Project/ of an installed pack into 01-Projects/<Project-Title>/, filling the title, the
+    date and the note ids; project.md becomes the folder note <Project-Title>.md. Never overwrites;
+    the files belong to the member: installed.json does not list them and remove and update never touch them.
+    0 done, 1 refused."""
+    if not state(root, name):
+        out(f"BP {name}: not installed (install it first)")
+        return 1
+    src = root / f"Templates/{title(name)}/Project"
+    names = sorted(
+        (Path(d) / f).relative_to(src).as_posix()
+        for d, _, fs in walk_vault(root, src.relative_to(root).as_posix())
+        for f in fs
+    )
+    if not names:
+        out(f"BP {name}: no Project scaffold (the pack ships nothing in Templates/{title(name)}/Project/)")
+        return 1
+    try:
+        dst = project_folder(ptitle)
+    except Refused as e:
+        out(f"BP {name} REFUSED, nothing written:\n  {e}")
+        return 1
+    if in_project(root, f"{dst}/x"):
+        out(f"BP {name} REFUSED, nothing written:\n  {dst} is a project repository (it holds {PROJECT_MARKER})")
+        return 1
+    today = dt.date.today().isoformat()
+    made = skipped = 0
+    out(f"BP {name}: project {ptitle!r} in {dst}/" + (" (dry run)" if dry_run else ""))
+    for rel in names:
+        target = f"{dst}/{rel}" if rel != "project.md" else f"{dst}/{dst.rsplit('/', 1)[1]}.md"  # the folder note
+        if (root / target).exists():
+            skipped += 1
+            out(f"  SKIP-EXISTS {target}")
+            continue
+        made += 1
+        out(f"  CREATE {target}")
+        if not dry_run:
+            raw = (src / rel).read_bytes()
+            try:
+                raw = fill_placeholders(raw.decode("utf-8"), ptitle, today).encode("utf-8")
+            except UnicodeDecodeError:
+                pass  # a binary file is copied as it is
+            write_atomic(root / target, raw)
+    out(f"BP {name} project: {made} file(s) {'planned' if dry_run else 'created'}, {skipped} skipped")
     return 0
 
 
@@ -1045,6 +1254,23 @@ def lint_file(m: dict, rel: str, ctags: dict) -> list[str]:
     return bad
 
 
+def missing_parts(m: dict) -> list[str]:
+    """P-1: a base pack (no depends) needs its area note, a template, its skill and a license; an add-on needs its
+    skill. Each finding names the part and the path that was expected."""
+    name, t, files = m["name"], title(m["name"]), m["files"]
+    bad = []
+    if not m.get("depends"):
+        if f"02-Areas/{t}/{t}.md" not in files:
+            bad.append(f"missing-part area-note: expected 02-Areas/{t}/{t}.md")
+        if not any(r.startswith(f"Templates/{t}/") for r in files):
+            bad.append(f"missing-part template: expected at least one file under Templates/{t}/")
+        if not str(m.get("license") or "").strip():
+            bad.append('missing-part license: expected a non-empty "license" in blueprint.json')
+    if skill_rel(name) not in files:
+        bad.append(f"missing-part skill: expected {skill_rel(name)}")
+    return bad
+
+
 def lint_pack(root: Path, m: dict, ctags: dict) -> list[str]:
     """Findings on one pack against the core (paths, keys, tags); a core path in the pack is core_under_packs'."""
     bad = [f"namespace {r}" for r in sorted(m["files"]) if not in_namespace(m["name"], r)]
@@ -1052,6 +1278,7 @@ def lint_pack(root: Path, m: dict, ctags: dict) -> list[str]:
     for k in ("title", "summary"):
         if not (m.get(k) or {}).get("en"):
             bad.append(f"{k}: an English {k} is required")
+    bad += missing_parts(m)
     have = {k: ((v or {}).get("type"), "core") for k, v in (load_yaml(root / CORE_SCHEMA).get("keys") or {}).items()}
     for k, v in sorted((m.get("schema", {}).get("keys") or {}).items()):
         if k in have and have[k][0] != v.get("type"):
@@ -1063,10 +1290,9 @@ def lint_pack(root: Path, m: dict, ctags: dict) -> list[str]:
 
 
 def lint_pairs(packs: list[dict]) -> list[str]:
-    """Findings between packs: a shared path or namespace, a key typed two ways, a missing dependency."""
-    bad, names = [], {m["name"] for m in packs}
+    """Findings between packs: a shared path or namespace, a key typed two ways."""
+    bad = []
     for i, a in enumerate(packs):
-        bad += [f"{a['name']}: depends-missing {d}" for d in a.get("depends", []) if d not in names]
         for b in packs[i + 1 :]:
             if set(namespaces(a["name"])) & set(namespaces(b["name"])) or set(a["files"]) & set(b["files"]):
                 bad.append(f"{a['name']} + {b['name']}: shared path or namespace")
@@ -1084,6 +1310,18 @@ def core_under_packs(packs: list[dict], core: set) -> list[str]:
     return [f"core-under-pack {r} ({m['name']})" for m in packs for r in sorted(core) if in_namespace(m["name"], r)]
 
 
+def beside(d: Path) -> dict[str, str]:
+    """{name: version} of the pack folders that sit next to pack folder `d` (a readable blueprint.json each)."""
+    found = {}
+    for p in sorted(d.parent.iterdir()) if d.parent.is_dir() else []:
+        try:
+            m = json.loads((p / "blueprint.json").read_text(encoding="utf-8"))
+            found[m["name"]] = m["version"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
 def lint(root: Path, dirs: list[Path], core: set | None = None) -> list[str]:
     """Every lint finding on the given packs (all shipped packs when empty); `core` is the core's file list."""
     core = core_files(root) if core is None else core
@@ -1096,8 +1334,12 @@ def lint(root: Path, dirs: list[Path], core: set | None = None) -> list[str]:
             packs.append(load_pack(d))
         except Refused as e:
             bad.append(f"{d.name}: {e}")
+    have = {n: r["version"] for n, r in installed(root).items()}
+    for d in dirs or shipped(root):
+        have |= beside(d)  # a dependency may sit beside the pack folder being built
+    have |= {m["name"]: m["version"] for m in packs}
     for m in packs:
-        bad += [f"{m['name']}: {x}" for x in lint_pack(root, m, ctags)]
+        bad += [f"{m['name']}: {x}" for x in lint_pack(root, m, ctags) + dep_problems(m, have)]
     return bad + lint_pairs(packs) + core_under_packs(packs, core)
 
 
@@ -1132,20 +1374,21 @@ def report(root: Path, dirs: list[Path], out: Out = print) -> int:
 
 # ---- command line ---------------------------------------------------------------------------------------------------
 def options(argv: list[str]) -> tuple[list[str], dict]:
-    """(positional arguments, {keep: --keep paths, sha256, out, dry_run, report})."""
-    pos, o, i = [], {"keep": set(), "sha256": "", "out": ""}, 0
+    """(positional arguments, {keep: --keep paths, sha256, out, project, dry_run, report, unverified})."""
+    pos, o, i = [], {"keep": set(), "sha256": "", "out": "", "project": ""}, 0
     while i < len(argv):
-        if argv[i] in ("--keep", "--sha256", "--out") and i + 1 < len(argv):
+        if argv[i] in ("--keep", "--sha256", "--out", "--project") and i + 1 < len(argv):
             if argv[i] == "--keep":
                 o["keep"].add(argv[i + 1])
             else:
                 o[argv[i][2:]] = argv[i + 1]
             i += 2
             continue
-        if argv[i] not in ("--dry-run", "--report"):
+        if argv[i] not in ("--dry-run", "--report", "--unverified"):
             pos.append(argv[i])
         i += 1
-    return pos, o | {"dry_run": "--dry-run" in argv, "report": "--report" in argv}
+    flags = {"dry_run": "--dry-run" in argv, "report": "--report" in argv, "unverified": "--unverified" in argv}
+    return pos, o | flags
 
 
 def lint_command(root: Path, args: list[str], rep: bool) -> int:
@@ -1163,14 +1406,18 @@ def lint_command(root: Path, args: list[str], rep: bool) -> int:
 def command(op: str, args: list[str], o: dict, root: Path) -> Callable[[], int] | None:
     """The run for one command line, None when the arguments do not fit."""
     one = {
-        "install": lambda a: install(root, a, o["keep"], o["dry_run"], sha=o["sha256"]),
-        "update": lambda a: update(root, a, o["keep"], o["dry_run"], sha=o["sha256"]),
+        "install": lambda a: install(
+            root, a, o["keep"], o["dry_run"], sha=o["sha256"], unverified=o["unverified"], project=o["project"]
+        ),
+        "update": lambda a: update(root, a, o["keep"], o["dry_run"], sha=o["sha256"], unverified=o["unverified"]),
         "remove": lambda a: remove(root, a, o["dry_run"]),
         "show": lambda a: show(root, a),
         "pack": lambda a: pack_file(root, Path(a), Path(o["out"])),
     }
     if op in one and len(args) == 1 and (op != "pack" or o["out"]):
         return lambda: one[op](args[0])
+    if op == "project" and len(args) == 2:
+        return lambda: project(root, args[0], args[1], o["dry_run"])
     if op in ("list", "status") and not args:
         return lambda: list_packs(root) if op == "list" else status(root)
     if op == "lint":

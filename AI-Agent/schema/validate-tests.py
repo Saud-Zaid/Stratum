@@ -124,18 +124,18 @@ def test_ledger_passes():
     assert rc == 0, (rc, msg)
 
 
-def test_ledger_detects_db_missing():
-    db = validate.VAULT / "AI-Agent" / "state" / "decision-ledger.sqlite3"
-    log = validate.VAULT / "AI-Agent" / "state" / "injection-log.jsonl"
-    bk_db, bk_log = db.with_suffix(".sqlite3.bak"), log.with_suffix(".jsonl.bak")
-    db.rename(bk_db)
-    log.rename(bk_log)
+def test_ledger_detects_folder_missing() -> None:
+    state = validate.VAULT / "AI-Agent" / "state"
+    moved = [(p, p.with_name(p.name + ".bak")) for p in (state / "ledger", state / "decision-ledger.sqlite3",
+                                                        state / "injection-log.jsonl") if p.exists()]
+    for p, bk in moved:
+        p.rename(bk)
     try:
         rc, msg = validate.check_ledger()
-        assert rc == 2 and "ledger database missing" in msg, (rc, msg)
+        assert rc == 2 and "ledger folder missing" in msg, (rc, msg)
     finally:
-        bk_db.rename(db)
-        bk_log.rename(log)
+        for p, bk in moved:
+            bk.rename(p)
 
 
 def test_ledger_detects_log_missing():

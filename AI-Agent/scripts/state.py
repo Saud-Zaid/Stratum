@@ -327,6 +327,26 @@ def venv_lock_alert(vault: Path = VAULT) -> list[str]:
     return [] if want == have else ["WARN\tvenv-stale\t.venv is older than uv.lock: run setup to refresh it"]
 
 
+LEDGER_CACHES = ("AI-Agent/state/decision-ledger.sqlite3", "AI-Agent/state/operations.sqlite3")
+
+
+def ledger_cutover_alert(vault: Path = VAULT) -> list[str]:
+    """S19a (T-1): the first open moves a SQLite ledger from before T-1 to AI-Agent/state/ledger/legacy.jsonl; while
+    git still tracks the SQLite files (now local caches), one WARN row names the step that takes them out of git."""
+    sys.path.insert(0, str(vault / "AI-Agent" / "schema"))
+    try:
+        import decision_ledger
+
+        decision_ledger.ensure_built(vault / LEDGER_CACHES[0])
+    except (ImportError, ValueError, RuntimeError, OSError) as e:
+        return [f"WARN\tledger\tthe decision ledger cannot be built: {type(e).__name__}: {e}"]
+    tracked = run_git(vault, "ls-files", "--", *LEDGER_CACHES).stdout.split()
+    if not tracked:
+        return []
+    return ["WARN\tledger\tgit still tracks the SQLite caches: run `AI-Agent/vault-python "
+            "AI-Agent/scripts/ledger_migrate.py --untrack`, then commit"]
+
+
 BACKUP_SUBJECT = "vault backup:"   # the subject the Obsidian Git autosave gives its commits
 BACKUP_STALL_HOURS = 24
 
@@ -384,13 +404,45 @@ def backup_remote_alert(vault: Path = VAULT) -> list[str]:
     return [f"WARN\tbackup-remote\t{warning}"] if warning else []
 
 
+def team_watch_lines(vault: Path = VAULT, script: Path | None = None, timeout: int = 60) -> list[str]:
+    """The lead's check of the new commits on main (S19c, T-4): team_watch.py's report under its own heading. Empty for
+    anyone but the team lead. A crash, a timeout or an unexpected exit prints one warning; the start routine goes on."""
+    from owner_settings import github_user, team_lead, team_mode_on
+    try:
+        lead = team_lead(vault)
+        if not (team_mode_on(vault) and lead and github_user(vault) == lead):
+            return []
+    except OSError:
+        return []
+    tool = script or Path(__file__).with_name("team_watch.py")
+    head = "## team watch (the lead's check of main; the agent shows findings and asks before --issue)"
+    try:
+        r = subprocess.run([sys.executable, str(tool), "--vault", str(vault)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout, check=False,
+                           env=dict(os.environ, VAULT=str(vault)))
+    except (subprocess.SubprocessError, OSError) as exc:
+        return [head, f"WARN\tteam_watch did not finish ({type(exc).__name__}); run team_watch.py by hand"]
+    if r.returncode not in (0, 2):
+        last = (r.stderr.strip().splitlines() or ["no message"])[-1][:200]
+        return [head, f"WARN\tteam_watch failed (exit {r.returncode}): {last}"]
+    return [head, *r.stdout.splitlines()]
+
+
+def print_team_watch() -> None:
+    """Print the lead's team_watch report and a blank line; print nothing for anyone else."""
+    lines = team_watch_lines()
+    print("".join(f"{x}\n" for x in lines) + ("\n" if lines else ""), end="")
+
+
 def run_default(days: int = 7, full: bool = False):
-    alerts = upgrade_alerts() + venv_lock_alert() + backup_stall_alert() + store_backup_alert() + backup_remote_alert()
+    alerts = upgrade_alerts() + venv_lock_alert() + ledger_cutover_alert() + backup_stall_alert()
+    alerts += store_backup_alert() + backup_remote_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
             print(row)
         print()
+    print_team_watch()
     # 1. Git: what changed, and when
     print(f"## git (last {days} days)")
     head = git("log", "-1", "--format=%h %ci %s").strip()

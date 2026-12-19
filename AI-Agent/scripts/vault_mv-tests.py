@@ -14,6 +14,7 @@ def _U(s):
     return s.encode("ascii").decode("unicode_escape")
 
 
+import atexit
 import json
 import os
 import shutil
@@ -27,8 +28,13 @@ REAL_VAULT = Path(os.environ.get("VAULT") or HERE.parent.parent)
 sys.path.insert(0, str(HERE))
 import vault_graph as G  # noqa: E402
 import vault_mv as M  # noqa: E402
-from _vaultlib import scrub_git_env
+from _vaultlib import rmtree_force, scrub_git_env
 scrub_git_env()  # a hook's GIT_* must not reach the temporary repositories (core.bare, 2026-12-09)
+
+# every fixture folder goes under one root that is removed on exit (the real-vault copy is up to 525 MB, some read-only)
+_ROOT = Path(tempfile.mkdtemp(prefix="vmv-root-"))
+tempfile.tempdir = str(_ROOT)
+atexit.register(rmtree_force, _ROOT)
 
 R = []
 

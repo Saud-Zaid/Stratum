@@ -361,7 +361,10 @@ v = vault()
 rc, bl = backup_lines(v, OWN.format(push="yes", backup="none"))
 ok(
     "T26-doctor-warns-once-when-push-is-yes-and-there-is-no-remote",
-    rc == 0 and len(bl) == 1 and "git remote add origin" in bl[0] and "push without asking" in bl[0]
+    rc == 0
+    and len(bl) == 1
+    and "git remote add origin" in bl[0]
+    and "push without asking" in bl[0]
     and " no " in bl[0],
     (rc, bl),
 )
@@ -382,6 +385,117 @@ TMP.append(nogit)
 (nogit / "AI-Agent").mkdir()
 (nogit / "AI-Agent/owner.md").write_text(old, encoding="utf-8")
 ok("T31-silent-outside-git", PR.backup_warning(nogit) == "", PR.backup_warning(nogit))
+
+
+# ---- S19d S-7: clone prints the suggested AGENTS.md, never writes it; S-1: it lists the packs' skills ----
+BEGIN_TXT, END_TXT = "--- suggested AGENTS.md (not written) ---", "--- end of suggested AGENTS.md ---"
+
+
+def install_pack(root: Path, name: str, skill: bool = True) -> None:
+    """A pack as the engine leaves it: its installed.json, and its skill file in the vault."""
+    st = root / ".vault-release/blueprints" / name
+    st.mkdir(parents=True, exist_ok=True)
+    (st / "installed.json").write_text(json.dumps({"name": name, "version": "1.0.0", "files": {}}), encoding="utf-8")
+    if skill:
+        f = root / f"AI-Agent/skills/bp-{name}/SKILL.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"---\nname: bp-{name}\n---\n# bp-{name}\n", encoding="utf-8")
+
+
+def source_repo(with_agents: bool) -> Path:
+    """A shared project repository (marker committed) with or without an AGENTS.md."""
+    src = Path(tempfile.mkdtemp(prefix="pr-src-"))
+    TMP.append(src)
+    git(src, "init", "-q")
+    (src / PR.PROJECT_MARKER).write_text("name: Shared\nlinks: warn\n", encoding="utf-8")
+    (src / "README.md").write_text("# Shared\n", encoding="utf-8")
+    if with_agents:
+        (src / "AGENTS.md").write_text("# AGENTS.md: Shared\n\nTheir own rules.\n", encoding="utf-8")
+    git(src, "add", "-A")
+    git(src, "commit", "-q", "-m", "shared")
+    return src
+
+
+def suggested(out: str) -> str:
+    """The text between the two marker lines of a clone's output ('' when there are none)."""
+    lines = out.splitlines()
+    if BEGIN_TXT not in lines or END_TXT not in lines:
+        return ""
+    return "\n".join(lines[lines.index(BEGIN_TXT) + 1 : lines.index(END_TXT)]) + "\n"
+
+
+v = vault()
+rc, out = cli(v, "clone", str(source_repo(False)), "01-Projects/Same")
+cloned = v / "01-Projects/Same"
+at = out.find(BEGIN_TXT)
+ok(
+    "S7-clone-without-AGENTS-md-prints-the-text-between-markers",
+    rc == 0 and at > 0 and END_TXT in out and "One home repository" in suggested(out),
+    out,
+)
+before = out[:at].rstrip().splitlines()[-1] if at > 0 else ""
+ok(
+    "S7-one-line-before-it-says-not-written-and-who-saves-it",
+    "not written" in before and "one member" in before,
+    before,
+)
+ok(
+    "S7-clone-never-writes-it-and-the-repository-stays-clean",
+    not (cloned / "AGENTS.md").exists() and git(cloned, "status", "--porcelain").strip() == "",
+    git(cloned, "status", "--porcelain"),
+)
+v = vault()
+rc, out = cli(v, "clone", str(source_repo(True)), "01-Projects/Same")
+ok(
+    "S7-clone-with-AGENTS-md-prints-nothing-extra",
+    rc == 0 and BEGIN_TXT not in out and END_TXT not in out and "AGENTS" not in out.replace("AGENTS.md", ""),
+    out,
+)
+ok(
+    "S7-their-AGENTS-md-is-untouched",
+    "Their own rules." in (v / "01-Projects/Same/AGENTS.md").read_text(encoding="utf-8"),
+)
+
+# S-1: new and the printed text list the installed packs' skills, relative to the project folder
+v = vault()
+rc, out = cli(v, "new", "01-Projects/Same")
+text = (v / "01-Projects/Same/AGENTS.md").read_text(encoding="utf-8")
+ok("S1-no-packs-no-list-and-no-empty-heading", "bp-" not in text and "skill" not in text.lower(), text)
+v = vault()
+install_pack(v, "research")
+rc, out = cli(v, "new", "01-Projects/Same")
+text = (v / "01-Projects/Same/AGENTS.md").read_text(encoding="utf-8")
+ok(
+    "S1-one-pack-lists-its-skill-relative-to-the-project",
+    "`../../AI-Agent/skills/bp-research/SKILL.md`" in text and "read the one that fits the task" in text,
+    text,
+)
+v = vault()
+install_pack(v, "capstone")
+install_pack(v, "capstone-en")
+install_pack(v, "noskill", skill=False)
+rc, out = cli(v, "new", "01-Projects/Group/Same")
+text = (v / "01-Projects/Group/Same/AGENTS.md").read_text(encoding="utf-8")
+want = ["`../../../AI-Agent/skills/bp-capstone/SKILL.md`", "`../../../AI-Agent/skills/bp-capstone-en/SKILL.md`"]
+ok(
+    "S1-capstone-packs-list-the-right-paths-and-skip-a-pack-with-no-skill",
+    all(w in text for w in want) and "noskill" not in text and text.index(want[0]) < text.index(want[1]),
+    text,
+)
+for rel in ("../../../AI-Agent/skills/bp-capstone/SKILL.md", "../../../AI-Agent/skills/bp-capstone-en/SKILL.md"):
+    ok(f"S1-path-resolves-{rel.split('/')[-2]}", (v / "01-Projects/Group/Same" / rel).resolve().is_file(), rel)
+a = vault()
+install_pack(a, "capstone")
+cli(a, "new", "01-Projects/Same")
+b = vault()
+install_pack(b, "capstone")
+rc, out = cli(b, "clone", str(source_repo(False)), "01-Projects/Same")
+ok(
+    "S7-the-printed-text-is-the-text-new-writes",
+    suggested(out) == (a / "01-Projects/Same/AGENTS.md").read_text(encoding="utf-8")
+    and "bp-capstone/SKILL.md" in suggested(out),
+    suggested(out),
+)
 
 for t in TMP:
     shutil.rmtree(t, ignore_errors=True)

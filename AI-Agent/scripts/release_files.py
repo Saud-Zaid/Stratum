@@ -156,13 +156,38 @@ def listed_paths(root: Path) -> set[str] | None:
     return set(files) if isinstance(files, dict) else None
 
 
+STATE_DIR = "AI-Agent/state"
+# the JSONL decision ledger folder (S19a, T-1); a vault without it is from before T-1
+LEDGER_DIR = STATE_DIR + "/ledger"
+
+
+def state_databases(root: Path) -> list[str]:
+    """The SQLite files of AI-Agent/state, each flushed to its main file first (a WAL file is never backed up): the
+    ledger cache and the operations log are state, outside every release manifest, and an update can rewrite them."""
+    import sqlite3
+
+    found = sorted(p.relative_to(root).as_posix() for p in (root / STATE_DIR).glob("*.sqlite3"))
+    for rel in found:
+        try:
+            con = sqlite3.connect(root / rel)
+            try:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+    return found
+
+
 def make_backup(root: Path, paths: list[str], added: list[str], version_before: str) -> Path:
     """A zip in .vault-release/backups/ of the files a run will change (and installed.json), with backup.json: each
-    file's SHA-256, and the `added` paths a restore removes. restore_pre_upgrade.py reads it."""
+    file's SHA-256, the `added` paths a restore removes, and `ledger_folder` (whether the vault had a JSONL ledger
+    folder, so a restore knows if the folder is the update's). restore_pre_upgrade.py reads it."""
     bdir = root / RELEASE_DIR / "backups"
     bdir.mkdir(parents=True, exist_ok=True)
     z = bdir / f"{version_before}-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}.zip"
-    meta = {"format": 1, "version_before": version_before, "files": {}, "added": sorted(added)}
+    meta = {"format": 1, "version_before": version_before, "files": {}, "added": sorted(added),
+            "ledger_folder": (root / LEDGER_DIR).is_dir()}
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in sorted(set(paths) | {INSTALLED}):
             f = root / rel

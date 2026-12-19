@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vaultlib import VAULT, force_utf8_stdio
+from owner_settings import owner_word
 
 LIMIT = 5 * 1024 * 1024
 EXT = {
@@ -75,18 +76,13 @@ EXT = {
     ".iso",
     ".dmg",
 }
-SWITCH = re.compile(r"^- large_attachments\b[^:\n]*:\s*(\S+)", re.M)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 WHY = "git keeps every version; keep it outside the vault or link to it if you can; the commit goes on"
 
 
 def setting(root: Path) -> str:
     """warn | off, from owner.md; warn when the file or the line is absent."""
-    try:
-        m = SWITCH.search((root / "AI-Agent" / "owner.md").read_text(encoding="utf-8"))
-    except OSError:
-        return "warn"
-    return "off" if m and m.group(1).strip("`").lower() == "off" else "warn"
+    return "off" if owner_word(root, "large_attachments", "warn") == "off" else "warn"
 
 
 def is_attachment(path: str) -> bool:

@@ -11,3 +11,18 @@ stratum_git_in() {
     git -C "$_stratum_dir" "$@"
   )
 }
+
+# stratum_owner_value <key> (S19b T-2): the value of a `- key (hint): value` setting, read from AI-Agent/owner.local.md
+# first and then from AI-Agent/owner.md, run at the repository root. The shell twin of owner_settings.py, for the hooks
+# that must not start Python on every push; it reads the keys `team mode` and `github user`, whose hints hold no colon.
+stratum_owner_value() {
+  for _stratum_f in AI-Agent/owner.local.md AI-Agent/owner.md; do
+    [ -f "$_stratum_f" ] || continue
+    _stratum_v=$(sed -n -E "s/^- $1( \\([^)]*\\))?[^:]*:[[:space:]]*//p" "$_stratum_f" | head -n 1 | tr -d '\r')
+    if [ -n "$_stratum_v" ]; then
+      printf '%s\n' "$_stratum_v"
+      return 0
+    fi
+  done
+  return 0
+}

@@ -1,6 +1,6 @@
 # The Jev decision gate (optional)
 
-The `proposal-critique-gate` skill ends each design decision at a gate. Without Jev, the gate is a second written critique recorded in the decision ledger. With Jev, the agent asks [Jev](https://openrouter.ai/typesafe/jev-1.14), a decision model made by [TypeSafe](https://docs.typesafe.ai), a typed question and records its answer and a `state_hash` fingerprint. Stratum ships both pieces: the client `AI-Agent/scripts/jev_client.py` and the server `AI-Agent/scripts/jev_mcp.py`.
+The `proposal-critique-gate` skill ends each design decision at a gate. Without Jev, the gate is a second written critique recorded in the decision ledger (`AI-Agent/state/ledger/`; refer to a row by the first 12 hex digits of its `content_hash`, since the numeric id is local to one device). With Jev, the agent asks [Jev](https://openrouter.ai/typesafe/jev-1.14), a decision model made by [TypeSafe](https://docs.typesafe.ai), a typed question and records its answer and a `state_hash` fingerprint. Stratum ships both pieces: the client `AI-Agent/scripts/jev_client.py` and the server `AI-Agent/scripts/jev_mcp.py`.
 
 ## Setup
 

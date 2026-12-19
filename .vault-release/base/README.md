@@ -12,13 +12,13 @@ Stratum is a ready-made folder for your notes and projects, kept in order by an 
 - **Your agent sorts your notes.** Say «Sort the notes in my-notes» and it moves each one into Projects (work with an end), Areas (ongoing parts of your life), Resources (reference) or Archive (done), adds properties at the top, keeps the links between them working, and changes no word of your text. A note it cannot place waits in the inbox. It lists every move, and «Undo the sort» puts the folder back as it was.
 
 - **Every change is checked before it is saved.** If the agent leaves out a note's properties (frontmatter), pastes an API key into a note, or adds hidden characters, the save is refused and the agent is told what to fix.
-- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden `.git` folder inside the `stratum` folder, so a new agent session can bring them back too, and a note that did not change takes no new space. If a task goes wrong halfway, the last saved version still holds every note as it was.
+- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden `.git` folder inside the `stratum` folder, so a new agent session can bring them back too. If a task goes wrong halfway, the last saved version still holds every note as it was.
 
 The check does not judge what your text says: it catches broken notes, not bad edits, and the saved versions are there for those. The agent's rules forbid it to skip the check; that is a rule it follows, not a lock it cannot open.
 
 **Try it without risk.** Install Stratum as a new folder and copy in a few notes, in your own folders if you like: notes there need no properties, so a missing one gives a warning, not a refusal. Your old notes stay exactly where they are. Your notes remain plain Markdown files, so leaving means copying them back.
 
-> **Beta.** `1.0.0-beta.11` works and passes its tests on Linux, macOS and Windows, but commands, file layout and defaults may still change before `1.0.0`. Changes: [CHANGELOG.md](CHANGELOG.md). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.12` passes its tests on Linux, macOS and Windows. Its own names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
@@ -72,7 +72,7 @@ The agent reads this list and fixes the note; you do not need to.
 
 ## Quickstart
 
-**The easy way:** paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». The folded commands are for the agent. Then keep talking to the agent; open the folder in Obsidian only to browse it.
+**The easy way:** paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». Then keep talking to the agent; open the folder in Obsidian only to browse it.
 
 **What it puts on your computer.** Git keeps the saved versions; uv installs the Python that Stratum's scripts run on. Stratum's own runtime sits in a `.venv` folder inside the `stratum` folder. To remove Stratum, copy your notes out and delete the folder; Git, uv and uv's downloads stay unless you remove them.
 
@@ -100,6 +100,7 @@ On Windows, run `setup.ps1` in PowerShell (or `setup.cmd`) instead. You will see
 The vault holds the note folders, `AGENTS.md` (the one entry point for any agent), `AI-Agent/` (settings, rules, skills, schema and scripts), twelve templates and a dashboard of active work. See the [user guide](03-Resources/Second-Brain-User-Guide.md).
 
 - **Updates keep your edits:** your own lines stay, and every update makes a backup it can undo (section 8 of [GETTING-STARTED.md](GETTING-STARTED.md)).
+- **A team can share one vault.** In team mode each member has their own branch and settings, and the lead checks `main` (section 11).
 - **Blueprints and code repositories.** `blueprint.py` adds or removes a pack of templates for one kind of work, and a code project can live in its own repository inside the vault (sections 9 and 10).
 
 ## Plugins
@@ -145,7 +146,7 @@ Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyo
 
 ## Maintainer
 
-Stratum is written and maintained by [Saud Zaid](https://github.com/Saud-Zaid). Releases follow [Semantic Versioning](https://semver.org/); the beta line is tested on Linux, macOS and Windows in CI.
+Stratum is written and maintained by [Saud Zaid](https://github.com/Saud-Zaid). Releases follow [Semantic Versioning](https://semver.org/).
 
 ## License
 

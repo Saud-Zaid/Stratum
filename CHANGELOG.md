@@ -4,8 +4,24 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.12] - 2026-12-19
+
+### Added
+- Team mode, for a team that shares one private repository. Set `team mode: yes` and `team lead` in `AI-Agent/owner.md`, or run `AI-Agent/vault-python AI-Agent/scripts/team_mode.py enable --lead <GitHub user>`. Each member keeps their own answers in `AI-Agent/owner.local.md` (git ignores it; `owner.local.example.md` shows the shape) and pushes to a `member/<GitHub user>` branch; the pre-push hook refuses `main` and `master`. The two device logs, `AI-Agent/last-runs.md` and `AI-Agent/state/injection-log.jsonl`, leave git, and the commit hook warns when someone other than the lead stages a rule file. `AI-Agent/team-mode.md` holds the rules your agent follows. Without `team mode: yes` nothing changes. `GETTING-STARTED.md` section 11 explains it.
+- `AI-Agent/scripts/team_watch.py`, the team lead's check of `main`. At the lead's session start it reads the new commits on `origin/main` and reports an audit error in a changed file (a credential is named, never printed), a rule file changed by anyone but the lead, and a commit that came without a pull request. The author is the pull request's author, read through `gh`. `--issue` opens one GitHub issue with the findings; the agent asks before it does. Nothing is reverted.
+- `setup.sh` and `setup.ps1` read `core.hooksPath` back after setting it and warn when it is not `.githooks`, because then the commit check is off.
+- `blueprint.py project <pack> "<Project Title>"`, and `blueprint.py install <pack> --project "<Project Title>"`, build a new project from an installed pack's `Templates/<Title>/Project/` folder. The files go to `01-Projects/<Project Title>/` with the title, the date and a fresh note id filled in; a file that already exists is listed as `SKIP-EXISTS` and never written. Add `--dry-run` to see the plan. The files are yours: updating or removing the pack leaves them alone.
+- A pack's `depends` line takes version ranges: `research`, `research>=1.2` or `research>=1.2,<2`. `install` and `update` refuse a missing or out-of-range dependency, and `remove` refuses while another installed pack depends on the pack and names it.
+- `blueprint.py lint` reports `missing-part` when a pack has no area note, no template folder, no skill or no license (an add-on pack needs only its skill).
+- `project_repo.py clone` prints a suggested `AGENTS.md` when the cloned repository has none. It never writes one: one member saves the text in the shared repository. `project_repo.py new` adds a `## Pack skills` section to the project's `AGENTS.md` that lists each installed pack's skill.
+
 ### Changed
+- The decision ledger is now a folder of JSONL files, `AI-Agent/state/ledger/`, one per person and device, so two devices that sync through Git no longer conflict on it. `decision-ledger.sqlite3` and `operations.sqlite3` become local caches that Git does not track. A vault updated from an earlier release moves its old rows to `ledger/legacy.jsonl` in its first session; run `AI-Agent/vault-python AI-Agent/scripts/ledger_migrate.py --untrack` once and commit (`GETTING-STARTED.md` section 7).
+- `restore_pre_upgrade.py` also undoes the ledger move. An update now keeps the two SQLite files in its backup; an undo of the update from beta.11 rebuilds them from `legacy.jsonl`, moves `AI-Agent/state/ledger/` to `.vault-release/undone-ledger/` and removes the ledger lock, so the older release can commit again. After the `--untrack` commit it stops first and prints the `git revert` that puts the files back in Git. A vault updated from beta.11 no longer shows the release's three seed rows next to its own copies.
 - The README shows a real blocked commit, lists the supported agents and the features new in beta.10, says what leaves your machine, gives the Windows commands and explains the license in one plain sentence. Three statements that did not match `AGENTS.md` are corrected.
+- `blueprint.py install` and `update` refuse a pack file that has no sha256 and name the `<name>-<version>.sha256` file they looked for. `--unverified` installs it anyway; the result line ends `UNVERIFIED (no sha256 was checked)` and `installed.json` records it. A wrong sha256 still refuses.
+- In team mode, `HALT` (the kill switch in `AI-Agent/state/`) is the lead's alone. The state file and its README now say «the owner, or in team mode the lead»; an existing install keeps the old wording until its owner edits it.
+- The release's `vault-writer` skill and `AGENTS.md` are shorter, so a team session's start files stay under 3,000 tokens. The rules that the cut text repeated stay in `AGENTS.md`.
 
 ## [1.0.0-beta.11] - 2026-12-18
 
@@ -198,7 +214,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...HEAD
+[1.0.0-beta.12]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...v1.0.0-beta.12
 [1.0.0-beta.11]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...v1.0.0-beta.11
 [1.0.0-beta.10]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...v1.0.0-beta.10
 [1.0.0-beta.9]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.8...v1.0.0-beta.9

@@ -46,6 +46,9 @@ AI-Agent/state/problems/
 AI-Agent/state/tool-matrix.md
 AI-Agent/state/net-preflight.log
 AI-Agent/state/spool/
+# the decision ledger is AI-Agent/state/ledger/*.jsonl; its SQLite file and the operations store are local caches
+AI-Agent/state/decision-ledger.sqlite3*
+AI-Agent/state/operations.sqlite3*
 
 # agent scratch space and the upgrade engine's working folders. installed.json and base/ are ignored here, so an
 # update's rewrite of them stays out of a zip install's git status; the release repository force-adds its first
@@ -66,3 +69,9 @@ stratum-data/
 Thumbs.db
 desktop.ini
 .git_credentials_input
+
+# a member's own settings (name, language, GitHub user): one machine, never shared (S19b T-2)
+AI-Agent/owner.local.md
+
+# the lead's check of main: the last commit checked and the findings no issue holds yet; one machine (S19c T-4)
+AI-Agent/state/team-watch.json

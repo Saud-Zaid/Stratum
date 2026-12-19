@@ -109,6 +109,14 @@ ok("T19-read-does-not-write-version", _uv() == 0, str(_uv()))
 G.rebuild()
 ok("T20-legacy-zero-upgraded-by-write", _uv() == 1)
 
+# --- S19a (T-1): operations.sqlite3 leaves git, so a fresh clone has none; a read rebuilds it from operations.md ---
+DB.unlink()
+q3 = G.query("OP-0002")
+ok("T21-query-rebuilds-a-missing-store", DB.is_file() and q3["found"] and q3["steps"] == 1, str(q3)[:200])
+DB.unlink()
+s3 = G.stats()
+ok("T22-stats-rebuilds-a-missing-store", s3["ops"] == 3 and s3["steps"] == 3, str(s3))
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"G10-TESTS {P}/{len(R)}")
 for name, c, got in R:

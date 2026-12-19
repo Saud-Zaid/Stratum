@@ -34,6 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from owner_settings import owner_word
+
 MARKER = ".stratum-project"
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", "\n"}
 WRAPPERS = {"sudo", "command", "exec", "nohup", "time", "nice", "stdbuf", "timeout"}
@@ -278,10 +280,7 @@ def mode_of(home: Path | None) -> str:
     m = os.environ.get("STRATUM_REPO_GUARD", "").strip().lower()
     if m in ("warn", "block", "off"):
         return m
-    p = home / "AI-Agent/owner.md" if home else None
-    text = p.read_text(encoding="utf-8", errors="replace") if p and p.is_file() else ""
-    hit = re.search(r"^- repo_guard\b[^:\n]*:\s*(\S+)", text, re.M)
-    return hit.group(1).strip("`").lower() if hit else "warn"
+    return owner_word(home, "repo_guard", "warn") if home else "warn"
 
 
 def home_of(arg: str | None, cwd: Path) -> Path | None:
