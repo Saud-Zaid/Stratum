@@ -624,7 +624,7 @@
     },
     "AI-Agent/scripts/g10_operations.py": {
       "policy": "replace",
-      "sha256": "ece91570d36c02942e281360fd6a4f4b300429db37e1d592710684a28602667d"
+      "sha256": "505d06d1fe37dc39e37497c89e2dc2869120fad052f0fb99a01be41a91c81731"
     },
     "AI-Agent/scripts/gate_log-tests.py": {
       "policy": "replace",
@@ -844,7 +844,7 @@
     },
     "AI-Agent/scripts/team_watch-tests.py": {
       "policy": "replace",
-      "sha256": "7432aa98ec25af929fcb76205f3abea6adb112f44ac2f1b4e14b0dcbc5987cf4"
+      "sha256": "290ec87a041a2b2717f00f82878fdd1f4c14cf26be7bd63aef0e47870c7efb89"
     },
     "AI-Agent/scripts/team_watch.py": {
       "policy": "replace",

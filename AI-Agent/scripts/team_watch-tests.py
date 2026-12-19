@@ -20,6 +20,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+
+if os.name == "nt":
+    # The gh stub is a shell script that Windows cannot run, so the real gh would answer: not applicable there
+    # (beta.12 Known issues: team_watch.py is untested on Windows).
+    print("TEAM-WATCH-TESTS skipped on Windows: the gh stub needs a POSIX shell", file=sys.stderr)
+    sys.exit(77)
 from _vaultlib import rmtree_force, scrub_git_env  # noqa: E402
 
 scrub_git_env()
