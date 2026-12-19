@@ -52,7 +52,14 @@ done
 
 # -e (not -d): .git is a file in a worktree or submodule.
 if [ -e .git ] && [ -d .githooks ]; then
-  git config core.hooksPath .githooks
+  git config core.hooksPath .githooks || true
+  # Read the value back: a git setting that wins over this repository's (an environment or global override), or a
+  # git config that failed, leaves the commit check off without a word (S19b T-7). Setup still finishes.
+  hooks_path="$(git config --get core.hooksPath 2>/dev/null || true)"
+  if [ "$hooks_path" != ".githooks" ]; then
+    echo "setup: warning: the commit check is off: core.hooksPath reads \"${hooks_path:-nothing}\", not .githooks." \
+      "Run: git config core.hooksPath .githooks, then git config --show-origin core.hooksPath to see which setting wins." >&2
+  fi
 fi
 
 # Obsidian plugins from the lock, hash-checked. A plugin that cannot be fetched (offline, removed upstream) is left out

@@ -188,6 +188,7 @@ ok(
 v, st, code = three("f5")
 (st / "AI-Agent/scripts").mkdir(parents=True)
 shutil.copy2(HERE / "_vaultlib.py", st / "AI-Agent/scripts/_vaultlib.py")
+shutil.copy2(HERE / "owner_settings.py", st / "AI-Agent/scripts/owner_settings.py")  # _vaultlib reads it (S19b)
 (st / "AI-Agent/scripts/probe.py").write_text(
     "import sys, os\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n"
     "import _vaultlib\nprint(_vaultlib.VAULT)\n",

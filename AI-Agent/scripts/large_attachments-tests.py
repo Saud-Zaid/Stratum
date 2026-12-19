@@ -11,6 +11,7 @@ import os
 import shlex
 import subprocess
 import sys
+import atexit
 import tempfile
 from pathlib import Path
 
@@ -46,8 +47,21 @@ def hook_line() -> str:
     return lines[0].replace(" AI-Agent/scripts/large_attachments.py", " " + script)
 
 
+_ROOTS: list[Path] = []
+
+
+def _cleanup() -> None:
+    import shutil
+    for r in _ROOTS:
+        shutil.rmtree(r, ignore_errors=True)
+
+
+atexit.register(_cleanup)
+
+
 def repo(owner: str | None = None) -> Path:
     root = Path(tempfile.mkdtemp(prefix="la-"))
+    _ROOTS.append(root)
     git(root, "init", "-q")
     (root / "note.md").write_text("# n\n", encoding="utf-8")
     (root / "AI-Agent").mkdir()

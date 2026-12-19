@@ -17,6 +17,9 @@ from pathlib import Path
 
 import restore_pre_upgrade as RP
 import upgrade_core as U
+from _vaultlib import scrub_git_env
+
+scrub_git_env()  # a hook's GIT_DIR and GIT_INDEX_FILE must not reach the temporary repositories
 
 R = []
 HERE = Path(__file__).resolve().parent
@@ -361,6 +364,186 @@ try:
     (bz).write_bytes(b"not a zip")
     ok("R05-a-corrupt-backup-is-refused", RP.restore(r6, bz, out=lambda *_: None) == 1)
 
+    # ---- the ledger across an upgrade and its undo (beta.12 card 1)
+    import hashlib
+    import sqlite3
+
+    LDB, LDIR = "AI-Agent/state/decision-ledger.sqlite3", "AI-Agent/state/ledger"
+    OLD_TS = "2026-12-18T00:00:00+00:00"
+
+    def row_hash(title: str) -> str:
+        return hashlib.sha256(title.encode()).hexdigest()
+
+    def old_hash(rows: list) -> str:
+        blob = json.dumps([row_hash(t) for _, t in sorted(rows)], separators=(",", ":")).encode()
+        return hashlib.sha256(blob).hexdigest()
+
+    def old_db(root: Path, rows: list) -> None:
+        """The ledger cache of a release before the JSONL ledger: ids as given, ledger_hash over them in id order."""
+        f = root / LDB
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.unlink(missing_ok=True)
+        con = sqlite3.connect(f)
+        con.execute(
+            "CREATE TABLE decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, session TEXT NOT NULL,"
+            " kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tokens_billed INTEGER NOT NULL,"
+            " status TEXT NOT NULL DEFAULT 'active', content_hash TEXT NOT NULL)"
+        )
+        con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for rid, title in rows:
+            con.execute(
+                "INSERT INTO decisions VALUES (?, ?, 's', 'decision', ?, 'b', 1, 'active', ?)",
+                (rid, OLD_TS, title, row_hash(title)),
+            )
+        con.execute("INSERT INTO meta VALUES ('ledger_version', '1.0.0')")
+        con.execute("INSERT INTO meta VALUES ('ledger_hash', ?)", (old_hash(rows),))
+        con.commit()
+        con.close()
+
+    def old_state(root: Path) -> tuple:
+        con = sqlite3.connect(root / LDB)
+        try:
+            ids = [r[0] for r in con.execute("SELECT id FROM decisions ORDER BY id")]
+            meta = dict(con.execute("SELECT key, value FROM meta"))
+        finally:
+            con.close()
+        return ids, meta
+
+    def after_update(root: Path) -> None:
+        """What the first open of the new release leaves: legacy.jsonl, a member's file, a rebuilt cache with the
+        JSONL keys, a lock and a journal."""
+        (root / LDIR).mkdir(parents=True, exist_ok=True)
+        with (root / LDIR / "legacy.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+            for rid, title in ROWS:
+                line = {"ts": OLD_TS, "session": "s", "kind": "decision", "title": title, "body": "b",
+                        "tokens_billed": 1, "status": "active", "content_hash": row_hash(title),
+                        "writer": "legacy", "legacy_id": rid}
+                fh.write(json.dumps(line) + "\n")
+        (root / LDIR / "host.jsonl").write_text('{"title": "written after the update"}\n', encoding="utf-8")
+        con = sqlite3.connect(root / LDB)
+        con.execute("DELETE FROM decisions")
+        con.execute("INSERT INTO decisions VALUES (1, 'x', 's', 'decision', 'rebuilt', 'b', 1, 'active', 'h')")
+        con.execute("INSERT INTO meta VALUES ('jsonl_fingerprint', 'fp')")
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('ledger_hash', 'not the old one')")
+        con.commit()
+        con.close()
+        (root / (LDB + ".lock")).write_text("", encoding="utf-8")
+        (root / (LDB + "-wal")).write_bytes(b"stale journal")
+
+    ROWS = [(1, "seed"), (2, "member"), (4, "after a tombstone gap")]
+    seed_rel = LDIR + "/release.jsonl"
+    s_l100, _ = release("1.0.0", {"AI-Agent/core.py": ("core v1\n", "replace")})
+    s_l110, _ = release("1.1.0", {"AI-Agent/core.py": ("core v2\n", "replace"), seed_rel: ("", "add-only")})
+
+    # this engine: the backup holds the SQLite file; the undo gives it back byte for byte and moves the folder aside
+    rl = tmp()
+    up(rl, s_l100)
+    old_db(rl, ROWS)
+    db_bytes = (rl / LDB).read_bytes()
+    rc, out = up(rl, s_l110)
+    after_update(rl)
+    msgs = []
+    rc = RP.restore(rl, RP.backups(rl)[-1], out=msgs.append)
+    ok("X01-the-undo-gives-the-ledger-file-back-byte-for-byte", rc == 0 and (rl / LDB).read_bytes() == db_bytes, msgs)
+    aside = rl / ".vault-release/undone-ledger"
+    ok(
+        "X02-the-undo-moves-the-ledger-folder-aside-and-removes-lock-and-journal",
+        not (rl / LDIR).exists()
+        and not (rl / (LDB + ".lock")).exists()
+        and not (rl / (LDB + "-wal")).exists()
+        and aside.is_dir()
+        and (next(aside.iterdir()) / "host.jsonl").is_file(),
+        msgs,
+    )
+
+    # the backup of an engine from before this one: no SQLite file in it; the cache is rebuilt from legacy.jsonl
+    rb = tmp()
+    up(rb, s_l100)
+    old_db(rb, ROWS)
+    rc, out = up(rb, s_l110)
+    bz = RP.backups(rb)[-1]
+    with zipfile.ZipFile(bz) as zf:
+        members = {n: zf.read(n) for n in zf.namelist() if n != "files/" + LDB}
+    bj = json.loads(members["backup.json"])
+    bj["files"].pop(LDB, None)
+    bj.pop("ledger_folder", None)
+    bj["added"] = sorted(set(bj["added"]) | {seed_rel})  # the old engine adds the seed file over the member's rows
+    members["backup.json"] = json.dumps(bj).encode()
+    with zipfile.ZipFile(bz, "w") as zf:
+        for n, b in members.items():
+            zf.writestr(n, b)
+    (rb / seed_rel).parent.mkdir(parents=True, exist_ok=True)
+    (rb / seed_rel).write_text("", encoding="utf-8")
+    after_update(rb)
+    msgs = []
+    rc = RP.restore(rb, bz, out=msgs.append)
+    ids, meta = old_state(rb)
+    ok(
+        "X03-an-old-backup-rebuilds-the-ledger-rows-with-their-ids-and-the-old-hash",
+        rc == 0 and ids == [1, 2, 4] and meta == {"ledger_version": "1.0.0", "ledger_hash": old_hash(ROWS)},
+        (rc, ids, meta, msgs),
+    )
+    ok(
+        "X04-and-the-ledger-folder-is-moved-aside",
+        not (rb / LDIR).exists() and not (rb / (LDB + "-wal")).exists(),
+        msgs,
+    )
+
+    # a vault that already had the JSONL ledger: the undo restores the file and leaves the folder where it is
+    rj = tmp()
+    up(rj, s_l100)
+    old_db(rj, ROWS)
+    (rj / LDIR).mkdir(parents=True)
+    (rj / LDIR / "host.jsonl").write_text("{}\n", encoding="utf-8")
+    jb = (rj / LDB).read_bytes()
+    rc, out = up(rj, s_l110)
+    con = sqlite3.connect(rj / LDB)
+    con.execute("DELETE FROM decisions")
+    con.commit()
+    con.close()
+    rc = RP.restore(rj, RP.backups(rj)[-1], out=lambda *_: None)
+    ok(
+        "X05-a-vault-with-a-ledger-folder-keeps-it-and-gets-its-file-back",
+        rc == 0 and (rj / LDB).read_bytes() == jb and (rj / LDIR / "host.jsonl").is_file(),
+    )
+
+    # the untrack commit took the ledger file out of git: the undo stops before it writes, and the printed command works
+    rg = tmp()
+    up(rg, s_l100)
+    old_db(rg, ROWS)
+
+    def g(*a: str) -> subprocess.CompletedProcess:
+        cmd = ["git", "-C", str(rg), "-c", "user.name=t", "-c", "user.email=t@t", *a]
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+
+    g("init", "-q")
+    g("add", "-A")
+    g("commit", "-qm", "ledger tracked")
+    rc, out = up(rg, s_l110)
+    after_update(rg)
+    g("rm", "-q", "--cached", LDB)
+    (rg / ".gitignore").write_text("AI-Agent/state/*.sqlite3\n", encoding="utf-8")  # what ledger_migrate --untrack adds
+    g("add", ".gitignore")
+    g("commit", "-qm", "untrack")
+    snap_g = {k: v for k, v in snapshot(rg).items() if not k.startswith(".git/")}
+    msgs = []
+    rc = RP.restore(rg, RP.backups(rg)[-1], out=msgs.append)
+    sha = (g("log", "-1", "--format=%h").stdout or "").strip()
+    now_g = {k: v for k, v in snapshot(rg).items() if not k.startswith(".git/")}
+    ok(
+        "X06-the-undo-stops-before-writing-when-git-lost-the-ledger-and-names-the-revert",
+        rc == 1 and now_g == snap_g and f"git revert --no-edit {sha}" in "\n".join(msgs),
+        (rc, msgs),
+    )
+    rv = g("revert", "--no-edit", sha)
+    rc = RP.restore(rg, RP.backups(rg)[-1], out=lambda *_: None)
+    ids, meta = old_state(rg)
+    ok(
+        "X07-after-that-revert-the-undo-runs-and-git-holds-the-ledger-file",
+        rv.returncode == 0 and rc == 0 and ids == [1, 2, 4] and g("cat-file", "-e", "HEAD:" + LDB).returncode == 0,
+        (rv.stderr, rc, ids),
+    )
+
     # ---- the closing verification gate
     rv = tmp()
     up(rv, s100)
@@ -680,6 +863,8 @@ ok("H3g-an-update-keeps-the-member-answers-adds-the-humanizer-ask-line-and-repor
 _rc2, _o2 = up(_ko, _kn_src)
 ok("H3h-a-second-run-changes-nothing", _rc2 == 0 and read(_ko, "AI-Agent/owner.md") == _km, (_rc2, _o2[-200:]))
 
+for d in tmps:  # the temporary vaults made after the main block's cleanup
+    shutil.rmtree(d, ignore_errors=True)
 failed = [r for r in R if not r[1]]
 for name, passed, got in R:
     print(("PASS " if passed else "FAIL ") + name + ("" if passed else f" -> {got}"))

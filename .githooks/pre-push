@@ -2,8 +2,26 @@
 # pre-push guard (S16c A3, warn-only by default): a push to a remote that is not on the remotes: list of the
 # .stratum-project file at this repository's root prints one warning. AI-Agent/owner.md project_push_guard:
 # warn | block | off. Git gives the remote's name and URL as $1 and $2.
+# S19b T-3: with `team mode: yes` in AI-Agent/owner.md, a push to main or master is refused (exit 1) before anything
+# else; the member pushes to member/<github user> and opens a pull request. --no-verify, the GitHub web editor and a
+# phone skip this hook: the lead's check (T-4) finds those later.
+HOOKDIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 cd "$ROOT" || exit 1
+. "$HOOKDIR/stratum-hooklib.sh" || exit 1
+team="$(stratum_owner_value 'team mode' | tr 'A-Z' 'a-z')"
+if [ "$team" = yes ]; then
+  user="$(stratum_owner_value 'github user')"
+  case "$user" in '' | '(ask)' | none) user='<your github user>' ;; esac
+  while read -r _lref _lsha rref _rsha; do
+    case "$rref" in
+      refs/heads/main | refs/heads/master)
+        echo "stratum: team mode refuses a push to ${rref#refs/heads/}. Push to member/$user instead (git push origin HEAD:member/$user) and open a pull request." >&2
+        exit 1
+        ;;
+    esac
+  done
+fi
 [ -f .stratum-project ] || exit 0
 [ -f AI-Agent/scripts/project_repo.py ] || exit 0
 PYTHONUTF8=1

@@ -41,7 +41,15 @@ try {
     if ($null -eq $prevPythonPath) { Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue } else { $env:PYTHONPATH = $prevPythonPath }
 }
 
-if ((Test-Path ".git") -and (Test-Path ".githooks")) { git config core.hooksPath .githooks }
+if ((Test-Path ".git") -and (Test-Path ".githooks")) {
+    git config core.hooksPath .githooks
+    # Read the value back: a git setting that wins, or a failed git config, leaves the commit check off (S19b T-7).
+    $hooksPath = (git config --get core.hooksPath 2>$null)
+    if ($hooksPath -ne ".githooks") {
+        $shown = if ($hooksPath) { $hooksPath } else { "nothing" }
+        [Console]::Error.WriteLine("setup: warning: the commit check is off: core.hooksPath reads `"$shown`", not .githooks. Run: git config core.hooksPath .githooks, then git config --show-origin core.hooksPath to see which setting wins.")
+    }
+}
 
 # Obsidian plugins from the lock, hash-checked. A plugin that cannot be fetched (offline, removed upstream) is left out
 # whole and listed with its retry command; setup still finishes.

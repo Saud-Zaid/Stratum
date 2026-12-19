@@ -113,16 +113,26 @@ AI-Agent/                      <- the agent's operational files, for any model
 
 ## Installed plugins
 
+Thirteen plugins are enabled. `mcp-tools-istefox` is installed but ships **disabled**.
+
 | Plugin | What it does exactly | When you touch it |
 |---|---|---|
-| **MCP Connector** | opens the vault to an MCP-compatible AI client that reads/writes/searches directly | rarely — in the background |
-| **Git** | backup and sync through a remote repository | daily |
-| **Templater** | dynamic content at creation time from a template | automatic, behind QuickAdd |
-| **Dataview** | turns frontmatter into a queryable database | automatic |
-| **QuickAdd** | a shortcut that opens a template in a set folder with one press | every new capture |
-| **Linter** | formats notes (YAML lists in block style) | automatic |
+| **Git** (`obsidian-git`) | backup and sync through a remote repository | daily |
+| **Templater** (`templater-obsidian`) | dynamic content at creation time from a template | automatic, behind QuickAdd |
+| **QuickAdd** (`quickadd`) | a shortcut that opens a template in a set folder with one press | every new capture |
+| **Dataview** (`dataview`) | turns frontmatter into a queryable database | automatic |
+| **Tasks** (`obsidian-tasks-plugin`) | queries over tasks | when you track tasks |
+| **Tag Wrangler** (`tag-wrangler`) | renames a tag across the vault | when you rename a tag |
+| **Colored Tags** (`colored-tags-wrangler`) | gives each tag a colour | rarely |
+| **Linter** (`obsidian-linter`) | formats notes (YAML lists in block style) | automatic |
+| **Excalidraw** (`obsidian-excalidraw-plugin`) | drawings | when you draw |
+| **Omnisearch** (`omnisearch`) | full-text search | when you search |
+| **Rename handler** (`advanced-rename-and-delete-handler`) | keeps links and attachments consistent on rename | automatic |
+| **Table of contents** (`automatic-table-of-contents`) | generated tables of contents | automatic |
+| **ISO dates** (`stratum-iso-dates`) | dates with ASCII digits whatever the interface language | automatic |
+| **MCP Connector** (`mcp-tools-istefox`, disabled) | opens the vault to an MCP-compatible AI client that reads, writes and searches directly | only after you turn it on |
 
-**This table is partial** — the full inventory is in [[Agent-Capabilities]]. Some plugins **edit files automatically whatever the source of the save**, and some force standard formats that must be respected; the agent reads that section before writing.
+What each plugin may change is in [[Agent-Capabilities]]. Some plugins **edit files automatically whatever the source of the save**, and some force standard formats that must be respected; the agent reads that section before writing.
 
 ---
 

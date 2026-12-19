@@ -28,6 +28,9 @@ def sha256_canonical(obj: dict) -> str:
 
 def test_contract_b_matches_live_ledger_schema():
     data = json.loads((CONTRACTS / "decision-log-v1.0.0.json").read_text(encoding="utf-8"))
+    sys.path.insert(0, str(VAULT / "AI-Agent" / "schema"))
+    import decision_ledger as dl
+    dl.ensure_built(LEDGER)  # S19a (T-1): the cache is rebuilt from the JSONL ledger files
     conn = sqlite3.connect(LEDGER)
     cols = [r[1] for r in conn.execute("PRAGMA table_info(decisions)").fetchall()]
     conn.close()

@@ -21,20 +21,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vaultlib import VAULT, force_utf8_stdio, locale_value
+from owner_settings import owner_word
 
 HEADINGS = tuple(locale_value("LOG_HEADINGS", ())) + ("progress log",)
 DATED = re.compile(r"^\s*[-*] \d{4}-\d{2}-\d{2}\b")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-SWITCH = re.compile(r"^- progress_check\b[^:\n]*:\s*(\S+)", re.M)
 
 
 def setting(root: Path) -> str:
     """warn | off, from owner.md; warn when the file or the line is absent."""
-    try:
-        m = SWITCH.search((root / "AI-Agent" / "owner.md").read_text(encoding="utf-8"))
-    except OSError:
-        return "warn"
-    return "off" if m and m.group(1).strip("`").lower() == "off" else "warn"
+    return "off" if owner_word(root, "progress_check", "warn") == "off" else "warn"
 
 
 def _path(line: str) -> str | None:

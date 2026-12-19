@@ -28,29 +28,25 @@ import uuid
 from pathlib import Path
 
 from _vaultlib import VAULT, force_utf8_stdio, load_frontmatter, run_git, standard_parser
+from owner_settings import owner_value
 
-OWNER = "AI-Agent/owner.md"
 QUEUE = "00-Inbox/Review-Queue.md"
 DEFAULT_CADENCE = 7
 DEFAULT_SCOPE = ("00-Inbox/", "01-Projects/", "02-Areas/", "03-Resources/")
 STAMP = "\x1e"  # marks a commit line in the git log output; a path never contains it
 
 
-def owner_setting(text: str, key: str) -> str | None:
-    """The value of one `- key (question): value` line of owner.md, or None when it is absent or still «(ask)»."""
-    m = re.search(r"(?m)^-\s+" + re.escape(key) + r"(?:\s+\([^\n]*?\))?\s*:\s*(.*?)\s*$", text)
-    if not m or not m.group(1) or m.group(1) == "(ask)":
-        return None
-    return m.group(1)
+def owner_setting(vault: Path, key: str) -> str | None:
+    """The value of one `- key (question): value` setting, or None when it is absent or still «(ask)»."""
+    v = owner_value(vault, key)
+    return None if not v or v == "(ask)" else v
 
 
 def settings(vault: Path = VAULT) -> tuple[int, tuple[str, ...]]:
     """(cadence in days, scope folders ending in '/') from owner.md; a default where a setting is absent or invalid."""
-    owner = vault / OWNER
-    text = owner.read_text(encoding="utf-8") if owner.is_file() else ""
-    raw_days = (owner_setting(text, "review_cadence_days") or "").strip("`")
+    raw_days = (owner_setting(vault, "review_cadence_days") or "").strip("`")
     days = int(raw_days) if raw_days.isdigit() and int(raw_days) > 0 else DEFAULT_CADENCE
-    raw_scope = owner_setting(text, "review_scope") or ""
+    raw_scope = owner_setting(vault, "review_scope") or ""
     folders = tuple(f.strip("`/") + "/" for f in re.split(r"[\s,]+", raw_scope) if f.strip("`/"))
     return days, folders or DEFAULT_SCOPE
 

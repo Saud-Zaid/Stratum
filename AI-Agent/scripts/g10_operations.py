@@ -70,15 +70,24 @@ def rebuild() -> dict:
                      [(oid, *vals) for oid, vals in ops.items()])
     conn.executemany("INSERT OR REPLACE INTO steps VALUES (?,?,?,?,?)", steps)
     conn.commit()
+    conn.close()   # Windows cannot remove an open database file
     return {"ops": len(ops), "steps": len(steps)}
 
 
+def _ensure_store() -> None:
+    """S19a (T-1): operations.sqlite3 is a local cache outside git, so a fresh clone has none; build it from SRC."""
+    if not DB.is_file() and SRC.is_file():
+        rebuild()
+
+
 def query(op_id: str) -> dict:
+    _ensure_store()
     t0 = time.perf_counter()
     conn = _connect()
     conn.row_factory = sqlite3.Row
     op = conn.execute("SELECT * FROM operations WHERE op_id=?", (op_id,)).fetchone()
     steps = conn.execute("SELECT seq, path, before, after FROM steps WHERE op_id=? ORDER BY seq", (op_id,)).fetchall()
+    conn.close()
     ms = round((time.perf_counter() - t0) * 1000, 1)
     if not op:
         return {"op_id": op_id, "found": False, "ms": ms}
@@ -90,10 +99,12 @@ def query(op_id: str) -> dict:
 
 
 def stats() -> dict:
+    _ensure_store()
     conn = _connect()
     ops = conn.execute("SELECT COUNT(*) FROM operations").fetchone()[0]
     steps = conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0]
     status = dict(conn.execute("SELECT status, COUNT(*) FROM operations GROUP BY status").fetchall())
+    conn.close()
     src_tok = tokens_of(SRC.read_text(encoding="utf-8", errors="replace"))
     return {"ops": ops, "steps": steps, "status": status, "src_tokens": src_tok}
 

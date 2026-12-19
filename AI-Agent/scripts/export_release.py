@@ -109,6 +109,7 @@ def rule_matches(rule: dict, path: str, manifest: dict, tests: dict) -> bool:
 CORE_KEY = re.compile(r"^- (.+?): ", re.M)  # an owner.md setting: the text before «: » on a `- ` line
 CORE_SPAN = re.compile(r"`([^`]+)`")
 CORE_REPO_PATH = re.compile(r"AI-Agent/[^\s`]*")
+LOCAL_FILES = {"AI-Agent/owner.local.md"}  # made on each machine, never shipped (S19b T-2)
 
 
 def core_lists(manifest: dict) -> dict:
@@ -147,7 +148,9 @@ def _missing_repo_paths(text: str, shipped: set[str]) -> list[str]:
     toks = [t.rstrip(".,;:)") for span in CORE_SPAN.findall(text) for t in CORE_REPO_PATH.findall(span)]
     out = []
     for t in toks:
-        if "*" in t or "<" in t or t in shipped or any(s.startswith(t.rstrip("/") + "/") for s in shipped):
+        if "*" in t or "<" in t or t in LOCAL_FILES or t in shipped:
+            continue
+        if any(s.startswith(t.rstrip("/") + "/") for s in shipped):
             continue
         if t not in out:
             out.append(t)
@@ -577,19 +580,22 @@ def check_tree(out: Path, privacy_patterns: tuple[str, ...] | list[str] = ()) ->
     return findings
 
 
+# s13-exempt: SEED_PY writes a new release tree's ledger through the ledger API, never the live vault
 SEED_PY = r"""
-import json, sys
+import json, os, sys
 sys.path.insert(0, sys.argv[1])
+os.environ["STRATUM_LEDGER_WRITER"] = "release"   # S19a (T-1): seed rows go to ledger/release.jsonl, no machine
 import decision_ledger as L
 date, skill_sha, skill_review, perm_tokens = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
 ts = date + "T00:00:00+00:00"
 L.open_ledger()
 L.append_decision("static childhood - permanent layer", f"Permanent layer billed at session start; {perm_tokens} tokens measured with tiktoken o200k_base.", "release", kind="static_childhood", tokens_billed=perm_tokens, ts=ts)
+ts0, ts = ts, date + "T00:00:01+00:00"   # rows sort by (ts, hash): static_childhood must stay first
 rec = {"created": date, "id": "vault-writer", "name": "vault-writer", "path": "AI-Agent/skills/vault-writer/SKILL.md", "review_by": skill_review, "sha256": skill_sha, "status": "active"}
 L.append_decision("skill-record: vault-writer", json.dumps(rec, sort_keys=True), "release", kind="skill_record", ts=ts)
+ts = date + "T00:00:02+00:00"
 L.append_decision("Routing policy: cheap model reads, strong model writes", json.dumps({"task": "declared routing policy", "decision_type": "agent_route_policy", "model_proposed": {"reading": "cheap-model", "writing": "strong-model", "deletion_move": "banned"}, "model_approved": None}, sort_keys=True), "release", kind="routing", ts=ts)
-import mediator as M
-M.open_writer().close()
+ts = ts0
 L.append_injection_log("release", "static_childhood", perm_tokens, "tiktoken-first-party", ts=ts, note="opening entry")
 L.append_injection_log("release", "decision_batch", 0, "tiktoken-first-party", ts=ts, count=3, coverage_pct=100, note="the three opening decisions are billed")
 """
@@ -663,10 +669,12 @@ def seed_tree(root: Path, out: Path, date: str) -> list[str]:
         blob = json.dumps(base, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         base["content_hash"] = _hl.sha256(blob).hexdigest()
         (agent / "g06_baseline.json").write_text(json.dumps(base, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        for cache in (agent / "state").glob("*.sqlite3*"):   # S19a (T-1): local caches, rebuilt on first use
+            cache.unlink()
         (agent / "audit_baseline.json").write_text(json.dumps({"version": 3, "description": "Baseline technical debt and legacy warnings snapshot (Ratchet pattern)", "created": date, "total_baseline_warnings": 0, "findings": []}, indent=2) + "\n", encoding="utf-8")
     finally:
         sys.path.remove(str(out / "AI-Agent/scripts"))
-    return ["AI-Agent/operations.md", "AI-Agent/last-runs.md", "AI-Agent/state/decision-ledger.sqlite3", "AI-Agent/state/operations.sqlite3",
+    return ["AI-Agent/operations.md", "AI-Agent/last-runs.md", "AI-Agent/state/ledger/release.jsonl",
             "AI-Agent/state/injection-log.jsonl", "AI-Agent/g06_baseline.json", "AI-Agent/audit_baseline.json"]
 
 

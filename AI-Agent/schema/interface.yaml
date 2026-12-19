@@ -33,7 +33,7 @@ sources:
     measured_tokens: 443
     static_childhood_tokens: 443
   decision_ledger:
-    file: AI-Agent/state/decision-ledger.sqlite3
+    file: AI-Agent/state/ledger
     unit: AI-Agent/schema/decision_ledger.py
     version: 1.0.0
     opening_entry: static_childhood

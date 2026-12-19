@@ -27,6 +27,9 @@ git -c core.quotePath=false diff --cached -U0 --no-color -- 01-Projects/ | "$PY"
 # S11 M29 (warn-only, never blocks): a commit that adds a folder outside the folder rules prints one line per finding.
 # AI-Agent/owner.md folder_check: warn | off.
 git -c core.quotePath=false diff --cached --name-only --diff-filter=A --no-renames | "$PY" AI-Agent/scripts/folder_check.py --staged
+# S19b T-6 (warn-only, never blocks): with `team mode: yes` in AI-Agent/owner.md, a commit that stages a rule file
+# (AGENTS.md, owner.md, rules.md, skills/, .github/) and is not the team lead's prints one warning. Silent otherwise.
+git -c core.quotePath=false diff --cached --name-only --no-renames | "$PY" AI-Agent/scripts/team_mode.py check-staged
 # S13 M27 (warn-only, never blocks): a commit that adds an attachment over 5 MB prints one line per file.
 # AI-Agent/owner.md large_attachments: warn | off.
 git -c core.quotePath=false diff --cached --name-only --diff-filter=A --no-renames | "$PY" AI-Agent/scripts/large_attachments.py --staged

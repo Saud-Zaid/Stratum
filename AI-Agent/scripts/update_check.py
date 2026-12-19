@@ -34,6 +34,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from owner_settings import owner_word
+
 REPO = "https://github.com/Saud-Zaid/Stratum"
 FEED = REPO + "/releases.atom"
 DOWNLOAD = REPO + "/releases/download"
@@ -45,7 +47,6 @@ VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.(\d+))?")
 # an entry id «tag:github.com,2008:Repository/<n>/v<version>», followed by «</id>» in the raw XML, or straight by the
 # entry's date in the text a page reader gives
 TAG = re.compile(r"Repository/\d+/v(\d+\.\d+\.\d+(?:-[a-z]+\.\d+?)?)(?=</id>|\d{4}-\d\d-\d\dT)")
-OFF = re.compile(r"(?im)^- update check\b[^:\n]*:\s*no\s*$")
 FULL_SUM = re.compile(r"(?m)^([0-9a-f]{64}) [ *]full\.zip\s*$")
 
 
@@ -69,10 +70,7 @@ def installed(root: Path) -> str:
 
 def switched_off(root: Path) -> bool:
     """The off switch (D5): «update check ...: no» in the owner's settings; no environment variable turns it off."""
-    try:
-        return bool(OFF.search((root / "AI-Agent/owner.md").read_text(encoding="utf-8")))
-    except OSError:
-        return False
+    return owner_word(root, "update check") == "no"
 
 
 def load_state(root: Path) -> dict:

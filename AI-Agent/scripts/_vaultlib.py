@@ -15,11 +15,12 @@ import unicodedata
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterator, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 import yaml
 from markdown_it import MarkdownIt
 from mdit_py_plugins.front_matter import front_matter_plugin
+from owner_settings import owner_word
 
 
 def _vault_root() -> Path:
@@ -35,10 +36,7 @@ def _vault_root() -> Path:
     nested = own in asked.parents or asked in own.parents
     if not nested or os.environ.get("STRATUM_ALLOW_VAULT_OVERRIDE") == "1":
         return Path(env)
-    owner = own / "AI-Agent/owner.md"
-    text = owner.read_text(encoding="utf-8", errors="replace") if owner.is_file() else ""
-    m = re.search(r"^- vault_override_guard\b[^:\n]*:\s*(\S+)", text, re.M)
-    mode = m.group(1).strip("`").lower() if m else "warn"
+    mode = owner_word(own, "vault_override_guard", "warn")
     if mode == "off":
         return Path(env)
     msg = (
@@ -649,6 +647,25 @@ def scrub_git_env() -> list[str]:
     for k in removed:
         del os.environ[k]
     return removed
+
+
+def rmtree_force(path: Path | str) -> None:
+    """Remove a temporary folder even when it holds read-only files or folders (a copied git object store does).
+    Restores the write bit on a failure and retries; a folder that is already gone is fine."""
+    import shutil
+    import stat
+
+    def _fix(func: Callable[[str], object], p: str, _exc: object) -> None:
+        os.chmod(os.path.dirname(p) or ".", stat.S_IRWXU)
+        os.chmod(p, stat.S_IRWXU)
+        func(p)
+
+    if not Path(path).exists():
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_fix)
+    else:
+        shutil.rmtree(path, onerror=_fix)
 
 
 def file_sha1(path: Path) -> str:

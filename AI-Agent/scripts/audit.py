@@ -15,9 +15,11 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from _vaultlib import ALLOWED_THIRD_PARTY, SCHEMA_UNITS, script_import_roots, unapproved_imports, alternation, class_of, locale_value, resolve_classes, scan_secrets, scan_pii, force_utf8_stdio, sqlite_ro_uri, PROFILE_REL, ensure_o200k_cache, file_sha1, audit_cache_fingerprint_check, code_fingerprint, preload_inline, doc_to_meta, doc_from_meta, invalid_utf8, broken_md_symlinks, UNTOUCHABLE_CHECKS, VAULT, SKIP_DIRS, _PROFILE_DEFAULTS, load_profile, inline_texts, iter_md, leaf_sections, normalize_ar, parse, read, rel
+from owner_settings import owner_word, team_mode_on
 from _vaultlib import is_project_dir, walk_vault   # S16 P2: marked project folders are not vault notes
 
 _PROFILE_CACHE: dict = {}
@@ -121,16 +123,22 @@ except FileNotFoundError:
 SKIP_PREFIXES = ("AI-Agent/fixtures/", "AI-Agent/release-overlay/", "export/")          # tool-behaviour test data (T05 R11); the card template's export (T-21)
 SKIP_PREFIXES += ("AI-Agent/blueprints/",)  # S17 B2b: the packs' sources; a pack's notes are checked once installed
 BLUEPRINT_SCHEMA_DIR = "AI-Agent/schema/blueprints"
-_BP_SWITCH = re.compile(r"^- blueprint_schema\b[^:\n]*:\s*(\S+)", re.M)
+
+
+def missing_injection_log(ilp: Path) -> tuple:
+    """The G06 finding for an absent injection log: an info line in team mode, where the log is one machine's and git
+    ignores it (S19b T-5), else the error."""
+    rel = str(ilp.relative_to(VAULT))
+    if team_mode_on(VAULT):
+        return ("info", "G06-injection-log-device", rel, 1, "injection log",
+                "team mode keeps the injection log on each machine; this clone has none yet")
+    return ("error", "G06-injection-log-missing", rel, 1, "injection log",
+            "session injection log missing - g06 has no consumption-point feed (condition 7)")
 
 
 def blueprint_schema_on() -> bool:
     """The owner.md switch `blueprint_schema` (on | off), on when the file or the line is absent (S17 B2b)."""
-    try:
-        m = _BP_SWITCH.search((VAULT / "AI-Agent" / "owner.md").read_text(encoding="utf-8"))
-    except OSError:
-        return True
-    return not (m and m.group(1).strip("`").lower() == "off")
+    return owner_word(VAULT, "blueprint_schema", "on") != "off"
 
 
 def blueprint_ext_files() -> list[Path]:
@@ -811,6 +819,9 @@ def s13_scan_file(f) -> str | None:
         return None
     # The exemption requires an actual import of mediator - the sanctioned
     # write path (critique 2026-10-19: the literal-word heuristic was demoted).
+    # a file that seeds a new tree, never the live vault, says so on one line: `# s13-exempt: <why>`
+    if re.search(r"^# s13-exempt: \S", txt, re.M):
+        return None
     has_import = ("import mediator" in txt or "from mediator" in txt)
     # 2026-11-19 (AD13 Stratum): "decision_ledger" as a bare word is not a reference to the ledger (SCHEMA_UNITS in _vaultlib names it as data and
     # the file also commits to its own cache DB, which made the test g06 red); a reference is the DB path, an import of the module or a dynamic import by name.
@@ -924,16 +935,57 @@ def commitref_findings(ops: str, git) -> list[tuple]:
 
 GATEHASH_FIELD = re.compile(r"state_hash=([0-9a-fA-F]{12,})")
 GATEHASH_JSON = re.compile(r'"state_hash"\s*:\s*"([0-9a-fA-F]{12,})"')
-GATEHASH_REL = "AI-Agent/state/decision-ledger.sqlite3"
+GATEHASH_REL = "AI-Agent/state/ledger"   # S19a (T-1): the JSONL ledger files; the SQLite file is a local cache
+GATEHASH_HISTORY = ("legacy.jsonl", "release.jsonl")   # frozen: their rows are history, even on the commit adding them
 GATE_SIG = ('"gate":', '"cycle":')
 
 
 def git_bytes(*args):
-    """git() with raw stdout bytes — the state_hash registry is a binary sqlite
-    blob; the text=True git() helper would mangle it (the OP-0059 shape rule:
-    probes must mirror THIS helper's two-arg call shape exactly)."""
+    """git() with raw stdout bytes: a ledger file is read from HEAD as it is, then decoded as UTF-8 here
+    (the OP-0059 shape rule: probes must mirror THIS helper's two-arg call shape exactly)."""
     r = subprocess.run(["git", "-c", "core.quotepath=off", "-C", str(VAULT), *args], capture_output=True)
     return r.stdout if r.returncode == 0 else None
+
+
+def _gatehash_hashes(body: str | None) -> set:
+    body = body or ""
+    out = {m.group(1)[:16].lower() for m in GATEHASH_FIELD.finditer(body)}
+    return out | {m.group(1)[:16].lower() for m in GATEHASH_JSON.finditer(body)}
+
+
+def _gatehash_rows(ledger_dir: Path) -> dict:
+    """{file name: [(line number, raw line, row dict)]} for every ledger JSONL file; ValueError on a line that
+    does not parse, OSError when the folder cannot be read."""
+    out = {}
+    for f in sorted(Path(ledger_dir).glob("*.jsonl")):
+        rows = []
+        for n, raw in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if raw.strip():
+                row = json.loads(raw)
+                if not isinstance(row, dict):
+                    raise ValueError(f"{f.name}:{n} is not a JSON object")
+                rows.append((n, raw, row))
+        out[f.name] = rows
+    return out
+
+
+def _gatehash_head(ledger_rel: str, names: list, git_bytes: Callable) -> dict | None:
+    """{file name: set of its lines at HEAD}; a file missing from HEAD maps to an empty set (all its lines are new).
+    None when git cannot list or read HEAD."""
+    listing = git_bytes("ls-tree", "--name-only", "HEAD", ledger_rel + "/")
+    if listing is None:
+        return None
+    tracked = {Path(x).name for x in listing.decode("utf-8", "replace").splitlines()}
+    head = {}
+    for name in names:
+        if name not in tracked:
+            head[name] = set()
+            continue
+        blob = git_bytes("show", f"HEAD:{ledger_rel}/{name}")
+        if blob is None:
+            return None
+        head[name] = set(blob.decode("utf-8", "replace").splitlines())
+    return head
 
 
 def gatehash_findings(texts: dict, ledger_path, ledger_rel: str, git_bytes) -> list[tuple]:
@@ -942,9 +994,11 @@ def gatehash_findings(texts: dict, ledger_path, ledger_rel: str, git_bytes) -> l
     in the registry, so the citation is unverifiable forever) and the
     entry-44-class inverse (a gate verdict recorded without its fingerprint).
     Enforces R-2026-10-31 (Gate Registration) structurally at commit time.
+    S19a (T-1): the registry is the folder of ledger JSONL files (`ledger_path`,
+    `ledger_rel` from the vault root); no SQLite file is read or needed.
 
     Side 1 — notes (citation integrity): any literal `state_hash=<hex>` field
-    in a tracked note must appear in a decision-ledger body = warn
+    in a tracked note must appear in a decision-ledger row body = warn
     gatehash-unregistered. Only the explicit field is verified; prose ("returns
     state_hash", in Arabic) and other fingerprints (before=/after=/fp=, which never carry
     the state_hash= prefix) are untouched — the commitref false-positive
@@ -956,60 +1010,43 @@ def gatehash_findings(texts: dict, ledger_path, ledger_rel: str, git_bytes) -> l
     the ledger stores sha256 hex lowercase; an uppercase paste verifies its
     normalized value (the git-hex uppercase lesson).
 
-    Side 2 — ledger (fingerprint presence): NEW rows only (id > the max id
-    committed in HEAD) whose body carries the gate-output signature (BOTH
+    Side 2 — ledger (fingerprint presence): NEW rows only (lines of a working
+    JSONL file that are not in the same file at HEAD; a file missing from HEAD
+    has all its lines new) whose body carries the gate-output signature (BOTH
     `"gate":` and `"cycle":` keys — the jev_gate return shape) must carry a
-    state_hash field in EITHER form (= or JSON) = warn gatehash-ledger-gate.
+    state_hash field in EITHER form (= or JSON) = warn gatehash-ledger-gate,
+    reported at the file and line with the row's 12-hex reference.
     Fork rows (jev_choice/check/score) return NO state_hash by design (entry 44
     is a correct fork record), so only the gate signature triggers the rule;
     prose that merely DISCUSSES the gate tool (entry 41) carries neither JSON
     key and never fires. Rows already committed in HEAD are history — never
     re-flagged (the ledger is append-only: a gap can never be repaired, so
-    re-flagging would be permanent noise; the warn is a commit-time signal the
-    agent can still act on, since rows not yet in HEAD are being written now).
-    The HEAD blob is read as raw bytes via git_bytes (the text=True git helper
-    would corrupt the binary sqlite) and parsed through a temp file.
+    re-flagging would be permanent noise). legacy.jsonl and release.jsonl are
+    history too, even on the commit that adds them.
 
-    Side 3 — fail-closed: the working ledger missing or unreadable = ONE error
-    gatehash-no-ledger and an immediate return (the registry is broken, so
-    both sides are unverifiable); a HEAD blob that fails plumbing or parses
-    wrong = error too, but the note-side scan still runs (the registry works —
-    only the new-row comparison is lost). Same philosophy as commitref's
-    git-failure fail-closed case.
+    Side 3 — fail-closed: the ledger folder missing or a line that does not
+    parse = ONE error gatehash-no-ledger and an immediate return (the registry
+    is broken, so both sides are unverifiable); git failing to read HEAD = error
+    too, but the note-side scan still runs (only the new-row comparison is lost).
     SCANNER SELF-TRAP: this docstring documents both field forms WITHOUT ever
     writing state_hash=<12+hex> literally — a literal example here would fire
     unregistered on its own scan (the OP-0062 prose=PENDING lesson at the
     docstring level)."""
-    import os
-    import sqlite3
-    import tempfile
-
-    def _hashes(body):
-        body = body or ""
-        out = set()
-        for m in GATEHASH_FIELD.finditer(body):
-            out.add(m.group(1)[:16].lower())
-        for m in GATEHASH_JSON.finditer(body):
-            out.add(m.group(1)[:16].lower())
-        return out
-
     findings = []
     try:
-        conn = sqlite3.connect(str(ledger_path))
-        rows = conn.execute("SELECT id, body FROM decisions").fetchall()
-        conn.close()
-    except Exception:
+        if not Path(ledger_path).is_dir():
+            raise OSError("no ledger folder")
+        files = _gatehash_rows(ledger_path)
+    except (OSError, ValueError) as e:
         findings.append(("error", "gatehash-no-ledger", ledger_rel, 1, "working ledger",
-                         "the decision ledger is missing or unreadable - the state_hash registry cannot be verified (fail-closed)"))
+                         f"the decision ledger folder is missing or a line does not parse ({e}) - the state_hash "
+                         "registry cannot be verified (fail-closed)"))
         return findings
 
     ledger_hashes = set()
-    gate_rows = []
-    for rid, body in rows:
-        ledger_hashes |= _hashes(body)
-        b = body or ""
-        if all(k in b for k in GATE_SIG):
-            gate_rows.append((rid, b))
+    for rows in files.values():
+        for _n, _raw, row in rows:
+            ledger_hashes |= _gatehash_hashes(str(row.get("body", "")))
 
     for r, t in texts.items():
         for i, ln in enumerate(t.splitlines(), 1):
@@ -1021,39 +1058,22 @@ def gatehash_findings(texts: dict, ledger_path, ledger_rel: str, git_bytes) -> l
 
     if git("rev-parse", "--verify", "-q", "HEAD") is None:
         return findings  # genesis repo (no HEAD yet): there is no committed ledger to compare new rows against
-    blob = git_bytes("show", "HEAD:" + ledger_rel)
-    if blob is None:
+    live = [name for name in files if name not in GATEHASH_HISTORY]
+    head = _gatehash_head(ledger_rel, live, git_bytes)
+    if head is None:
         findings.append(("error", "gatehash-no-ledger", ledger_rel, 1, "HEAD:" + ledger_rel,
-                         "committed ledger blob unreadable (plumbing failure or ledger not tracked) - the new-row rule cannot be verified (fail-closed)"))
-    else:
-        committed_max = None
-        tmp = None
-        try:
-            fd, tmp = tempfile.mkstemp(suffix=".sqlite3")
-            os.write(fd, blob)
-            os.close(fd)
-            conn = sqlite3.connect(tmp)
-            committed_max = conn.execute("SELECT MAX(id) FROM decisions").fetchone()[0] or 0
-            conn.close()
-        except Exception:
-            committed_max = None
-        finally:
-            if tmp:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-        if committed_max is None:
-            findings.append(("error", "gatehash-no-ledger", ledger_rel, 1, "HEAD blob",
-                             "committed ledger blob unparsable as sqlite - the new-row rule cannot be verified (fail-closed)"))
-        else:
-            for rid, body in gate_rows:
-                if rid <= committed_max:
-                    continue
-                if _hashes(body):
-                    continue
-                findings.append(("warn", "gatehash-ledger-gate", ledger_rel, rid, "entry " + str(rid),
-                                 "new gate verdict entry (gate+cycle signature) carries no state_hash - the gate fingerprint was not recorded (R-2026-10-31)"))
+                         "the committed ledger files are unreadable (plumbing failure) - the new-row rule cannot be "
+                         "verified (fail-closed)"))
+        return findings
+    for name in live:
+        for n, raw, row in files[name]:
+            body = str(row.get("body", ""))
+            if raw in head[name] or not all(k in body for k in GATE_SIG) or _gatehash_hashes(body):
+                continue
+            ref = str(row.get("content_hash", ""))[:12]
+            findings.append(("warn", "gatehash-ledger-gate", f"{ledger_rel}/{name}", n, "entry " + ref,
+                             "new gate verdict entry (gate+cycle signature) carries no state_hash - the gate "
+                             "fingerprint was not recorded (R-2026-10-31)"))
     return findings
 
 
@@ -1109,7 +1129,6 @@ def main():
         profile = _PROFILE_DEFAULTS  # broken profile: schema check reports it; run with defaults
     # T-02b: the profile may switch checks off, never the integrity ones (U-33).
     checks -= set(profile["checks"]["disabled"]) - UNTOUCHABLE_CHECKS
-    release_mode = profile["mode"] == "release"
 
     texts = {rel(p): read(p) for p in iter_md() if not rel(p).startswith(SKIP_PREFIXES)}
 
@@ -1564,15 +1583,21 @@ def main():
         try:
             import sqlite3 as _sq3
             _dbp = VAULT / "AI-Agent" / "state" / "decision-ledger.sqlite3"
+            # S19a (T-1): the SQLite file is a local cache outside git, so a fresh clone has no file and no send_log
+            # table yet: both are info, not an error
             if not _dbp.is_file():
-                results.append(("error", "S13-ledger-missing", str(_dbp.relative_to(VAULT)), 1, "s13",
+                results.append(("info", "S13-ledger-missing", str(_dbp.relative_to(VAULT)), 1, "s13",
                                 "decision-ledger DB missing - the mediator has no evidence table"))
             else:
                 _conn = _sq3.connect(sqlite_ro_uri(_dbp), uri=True)
                 try:
-                    _n = _conn.execute("SELECT COUNT(*) FROM send_log").fetchone()[0]
+                    _has = _conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='send_log'"
+                    ).fetchone()
+                    _n = _conn.execute("SELECT COUNT(*) FROM send_log").fetchone()[0] if _has else 0
                     if _n == 0:
-                        results.append(("info" if release_mode else "warn", "S13-no-evidence", str(_dbp.relative_to(VAULT)), 1, "s13",
+                        results.append(("info", "S13-no-evidence",
+                                        str(_dbp.relative_to(VAULT)), 1, "s13",
                                         "send_log is empty - the mediator envelope has no recorded evidence yet"))
                 finally:
                     _conn.close()
@@ -1768,8 +1793,7 @@ def main():
                 # log reaches the g06 check in pre-commit; static_childhood leads it.
                 ilp = VAULT / "AI-Agent" / "state" / "injection-log.jsonl"
                 if not ilp.is_file():
-                    results.append(("error", "G06-injection-log-missing", str(ilp.relative_to(VAULT)), 1, "injection log",
-                                    "session injection log missing - g06 has no consumption-point feed (condition 7)"))
+                    results.append(missing_injection_log(ilp))
                 else:
                     try:
                         _lines = [_json.loads(l) for l in ilp.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -2000,8 +2024,7 @@ def main():
             results.extend(commitref_findings(ops_file.read_text(encoding="utf-8"), git))
 
     if "gatehash" in checks:
-        results.extend(gatehash_findings(texts, VAULT / "AI-Agent" / "state" / "decision-ledger.sqlite3",
-                                         GATEHASH_REL, git_bytes))
+        results.extend(gatehash_findings(texts, VAULT / GATEHASH_REL, GATEHASH_REL, git_bytes))
 
     # Commit gate: only errors block. Warnings (DUE-* included) are file-quality
     # signals for the weekly review, not backup-freezing events — an overdue
