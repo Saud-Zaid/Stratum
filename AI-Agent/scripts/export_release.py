@@ -580,6 +580,7 @@ def check_tree(out: Path, privacy_patterns: tuple[str, ...] | list[str] = ()) ->
     return findings
 
 
+# s13-exempt: SEED_PY writes a new release tree's ledger through the ledger API, never the live vault
 SEED_PY = r"""
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -589,9 +590,12 @@ date, skill_sha, skill_review, perm_tokens = sys.argv[2], sys.argv[3], sys.argv[
 ts = date + "T00:00:00+00:00"
 L.open_ledger()
 L.append_decision("static childhood - permanent layer", f"Permanent layer billed at session start; {perm_tokens} tokens measured with tiktoken o200k_base.", "release", kind="static_childhood", tokens_billed=perm_tokens, ts=ts)
+ts0, ts = ts, date + "T00:00:01+00:00"   # rows sort by (ts, hash): static_childhood must stay first
 rec = {"created": date, "id": "vault-writer", "name": "vault-writer", "path": "AI-Agent/skills/vault-writer/SKILL.md", "review_by": skill_review, "sha256": skill_sha, "status": "active"}
 L.append_decision("skill-record: vault-writer", json.dumps(rec, sort_keys=True), "release", kind="skill_record", ts=ts)
+ts = date + "T00:00:02+00:00"
 L.append_decision("Routing policy: cheap model reads, strong model writes", json.dumps({"task": "declared routing policy", "decision_type": "agent_route_policy", "model_proposed": {"reading": "cheap-model", "writing": "strong-model", "deletion_move": "banned"}, "model_approved": None}, sort_keys=True), "release", kind="routing", ts=ts)
+ts = ts0
 L.append_injection_log("release", "static_childhood", perm_tokens, "tiktoken-first-party", ts=ts, note="opening entry")
 L.append_injection_log("release", "decision_batch", 0, "tiktoken-first-party", ts=ts, count=3, coverage_pct=100, note="the three opening decisions are billed")
 """

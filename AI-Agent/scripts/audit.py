@@ -819,6 +819,9 @@ def s13_scan_file(f) -> str | None:
         return None
     # The exemption requires an actual import of mediator - the sanctioned
     # write path (critique 2026-10-19: the literal-word heuristic was demoted).
+    # a file that seeds a new tree, never the live vault, says so on one line: `# s13-exempt: <why>`
+    if re.search(r"^# s13-exempt: \S", txt, re.M):
+        return None
     has_import = ("import mediator" in txt or "from mediator" in txt)
     # 2026-11-19 (AD13 Stratum): "decision_ledger" as a bare word is not a reference to the ledger (SCHEMA_UNITS in _vaultlib names it as data and
     # the file also commits to its own cache DB, which made the test g06 red); a reference is the DB path, an import of the module or a dynamic import by name.

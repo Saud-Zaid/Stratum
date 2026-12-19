@@ -504,7 +504,7 @@
     },
     "AI-Agent/scripts/audit.py": {
       "policy": "replace",
-      "sha256": "f624164f80f44723948eb64dca01b0437b58b4f7aa942de0460e847b9c0c9464"
+      "sha256": "6d56a832eb23ae29477d7e236188483fe64163120c878ce986d9b478726e3bea"
     },
     "AI-Agent/scripts/audit_cas-tests.py": {
       "policy": "replace",
@@ -556,7 +556,7 @@
     },
     "AI-Agent/scripts/export_release.py": {
       "policy": "replace",
-      "sha256": "dd277aa00a1ff1f2ef18a16f37d275762c0d19e78c7f6c5c54c3227170e5f34b"
+      "sha256": "f826b6cbbc5d5bc668eb35c201989a286a14bf2720927ea15427f998799956a7"
     },
     "AI-Agent/scripts/folder_check-tests.py": {
       "policy": "replace",
@@ -1024,7 +1024,7 @@
     },
     "AI-Agent/state/ledger/release.jsonl": {
       "policy": "add-only",
-      "sha256": "52a2ba79d3c1f3cca29e6402c323ef4b6ab2fcca61b6fdcd7171f301dbf06c9c"
+      "sha256": "b248689b1d6671ee2b677f7c35f4cf4ff23325c2de8d276204affa06b1a475e0"
     },
     "AI-Agent/team-mode.md": {
       "policy": "replace",
