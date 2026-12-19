@@ -372,7 +372,7 @@
     },
     "AI-Agent/schema/decision_ledger.py": {
       "policy": "replace",
-      "sha256": "bce3ac8bb6d02fa07f4977ad257f0500659f69dc02c5480a4401fd613c93be41"
+      "sha256": "b31004f5c4fb03167704a69d2c3f3366598bee49a5e5f76304b6a24c8a1f6409"
     },
     "AI-Agent/schema/exfil-test.py": {
       "policy": "replace",
@@ -400,7 +400,7 @@
     },
     "AI-Agent/schema/ledger-tests.py": {
       "policy": "replace",
-      "sha256": "6e6a2e34e815c9493ba0bb0008d88928c63d4d1ffd3efdaf2eae9277ef27a8a9"
+      "sha256": "e1693495ae4df635dde59df840dddf2dcade1b05ce00b0a75794b1ff74cdfa99"
     },
     "AI-Agent/schema/mediator-tests.py": {
       "policy": "replace",

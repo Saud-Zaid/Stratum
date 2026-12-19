@@ -211,6 +211,14 @@ def _fingerprint(folder: Path) -> str:
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
+def _byte_at(fd: int, offset: int) -> bytes:
+    """One byte at offset. Windows has no os.pread; an O_APPEND write still goes to the end after a seek."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, 1, offset)
+    os.lseek(fd, offset, os.SEEK_SET)
+    return os.read(fd, 1)
+
+
 def _write_line(path: Path, line: str) -> None:
     """Appends one whole line with one O_APPEND write under flock, so lines of parallel writers never interleave."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -220,7 +228,7 @@ def _write_line(path: Path, line: str) -> None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         data = line.encode("utf-8")
         size = os.fstat(fd).st_size
-        if size and os.pread(fd, 1, size - 1) != b"\n":  # a file edited by hand without its last newline
+        if size and _byte_at(fd, size - 1) != b"\n":  # a file edited by hand without its last newline
             data = b"\n" + data
         view = memoryview(data)
         while view:

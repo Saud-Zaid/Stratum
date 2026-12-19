@@ -465,7 +465,26 @@ def test_single_writer() -> None:
     ok("W1-no-insert-into-decisions-outside-the-module", hits == [], hits)
 
 
+
+def test_no_pread() -> None:
+    """Windows has no os.pread: an append to a file without its last newline must still work there."""
+    f = case_dir("no-pread") / "w.jsonl"
+    f.write_bytes(b'{"a":1}')
+    saved = getattr(os, "pread", None)
+    if saved is not None:
+        del os.pread
+    try:
+        dl._write_line(f, '{"b":2}\n')
+        got = f.read_bytes()
+    except AttributeError as e:
+        got = repr(e).encode()
+    finally:
+        if saved is not None:
+            os.pread = saved
+    ok("N1-append-without-pread", got == b'{"a":1}\n{"b":2}\n', got)
+
 for _t in (
+    test_no_pread,
     test_paths_and_writer,
     test_two_machines,
     test_two_processes,
