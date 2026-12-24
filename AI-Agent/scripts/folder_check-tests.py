@@ -93,10 +93,11 @@ def ok(name: str, cond: object, got: object = "") -> None:
     R.append((name, bool(cond), got))
 
 
-def run(cmd: list, cwd: Path | None = None, **extra: str) -> subprocess.CompletedProcess:
+def run(cmd: list, cwd: Path | None = None, given: str | None = None, **extra: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(c) for c in cmd],
         cwd=cwd,
+        input=given,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -141,7 +142,16 @@ VAULT_FILES = {
     f"01-Projects/{OLD}/{RIVALS}/{SHORT}.md": "one\ntwo\nthree\n",
     f"01-Projects/{OLD}/plan.md": "plan\n" + LONG,
 }
-STUBS = ("progress_check", "team_mode", "large_attachments", "readme_check", "project_repo", "audit", "consumer_suites")
+STUBS = (  # the hook's other steps; one that is missing sends the hook on a longer way than a member's save takes
+    "privacy_local",
+    "progress_check",
+    "team_mode",
+    "large_attachments",
+    "readme_check",
+    "project_repo",
+    "audit",
+    "consumer_suites",
+)
 REAL = ("folder_check", "new_project", "blueprint")
 
 
@@ -235,11 +245,26 @@ def keys(rows: list) -> set:
     return {(r["rule"], r["path"]) for r in rows}
 
 
-def shell(root: Path, line: str) -> None:
-    """Run a printed command line as it is, from the vault's root."""
-    r = run(["bash" if WINDOWS else "sh", "-c", line], cwd=root)
+def posix_shell() -> str:
+    """The shell an agent runs a printed line in. On Windows it is the bash beside git.exe, as in repo_guard-tests: a
+    bare "bash" may be the one of WSL, which knows neither the vault nor its Python."""
+    if not WINDOWS:
+        return "sh"
+    real = Path(shutil.which("git") or "git")  # Git/cmd/git.exe, Git/bin/git.exe or Git/mingw64/bin/git.exe
+    places = [up / folder / "bash.exe" for up in real.parents[1:3] for folder in ("bin", "usr/bin")]
+    found_it = next((p for p in places if p.is_file()), None)
+    if found_it is None:
+        raise RuntimeError(f"no bash.exe beside {real}")
+    return str(found_it)
+
+
+def shell(root: Path, line: str) -> str:
+    """What a printed command line says, run as it is from the vault's root. The shell reads the line from its input,
+    so that no quote or letter of it passes through a Windows command line."""
+    r = run([posix_shell(), "-s"], cwd=root, given=line)
     if r.returncode:
         raise RuntimeError(f"{line}: exit {r.returncode}: {r.stdout}{r.stderr}")
+    return r.stdout
 
 
 # ---- names ----------------------------------------------------------------------------------------------------------
@@ -1026,8 +1051,7 @@ def p22() -> None:
     ok("P22-only-newp-refuses", not done and list(blocked(out)) == [("NEWP", hand)] and len(fix) == 3, out)
     call = "AI-Agent/vault-python AI-Agent/scripts/new_project.py --complete By-Hand --area <area-note>"
     ok("P22-its-lines", fix[:2] == [call, f"git add -A -- {hand}"] and "refused_next" in fix[-1], fix)
-    r = run(["bash" if WINDOWS else "sh", "-c", fix[0].replace("<area-note>", "Ops")], cwd=root)
-    rows = json.loads(r.stdout)["refused_next"]
+    rows = json.loads(shell(root, fix[0].replace("<area-note>", "Ops")))["refused_next"]
     told = {x["path"]: x["rule"] for x in rows}
     want = dict(zip(texts, ("TMPL", "PLACE", "TMPL"), strict=True))
     ok("P22-complete-lists-the-three", told == want and all(x["fix"] and x["why"] for x in rows), rows)
@@ -1061,6 +1085,23 @@ def p22() -> None:
     ok("P22-and-is-still-there", (root / f"01-Projects/Named/{PROJ}.md").is_file())
 
 
+def git_calls(root: Path) -> int:
+    """How often the check calls git for what is staged in root. Other cases run beside this one: only root counts."""
+    raw = git(root, "diff", "--cached", "--name-status", "-z", "-M", "--diff-filter=AR").encode()
+    seen, real = [], F.run_git
+
+    def counted(where: Path, *a: str, **k: object) -> subprocess.CompletedProcess:
+        seen.append(where)
+        return real(where, *a, **k)
+
+    F.run_git = counted
+    try:
+        F.staged(root, raw)
+    finally:
+        F.run_git = real
+    return seen.count(root)
+
+
 def p23() -> None:
     root = vault("p23", MADE)
     write(root, {f"{P}/research/x.md": BARE, "01-Projects/loose.md": BARE})
@@ -1070,12 +1111,24 @@ def p23() -> None:
     r = run([PY, HERE / "folder_check.py", "--range", f"{start}..HEAD", "--root", root])
     counts = json.loads(r.stdout)["commits_by_rule"]
     ok("P23-the-history-forms-do-not-judge-notes", report(root) == [] and counts == {}, (report(root), counts))
-    write(root, {f"{P}/notes/n{i}.md": f"note {i}\n" for i in range(200)})
-    t = time.monotonic()
-    done, out = commit(root)
-    took = time.monotonic() - t
-    ok("P23-200-notes-in-under-10-seconds", done and not found(out) and took < 10, (round(took, 1), out[:5]))
-    print(f"P23: the commit of 200 notes took {took:.1f} s with the other cases running beside it")
+    # What must not grow with the notes is the work of the check. So its git calls are counted, and the time is held to
+    # 10 s or, where starting a program is slow (Windows, or a machine with other suites beside this one), to three
+    # times the commit of one note: both commits start the same programs of the hook.
+    took, calls = {}, {}
+    for many in (1, 200):
+        write(root, {f"{P}/notes/n{many}-{i}.md": f"note {i}\n" for i in range(many)})
+        git(root, "add", "-A")
+        calls[many] = git_calls(root)
+        t = time.monotonic()
+        done, out = commit(root)
+        took[many] = round(time.monotonic() - t, 1)
+    ok("P23-200-notes-ask-git-no-more-often-than-one", 0 < calls[200] <= calls[1], calls)
+    ok(
+        "P23-200-notes-in-under-10-seconds",
+        done and not found(out) and took[200] < max(10, 3 * took[1]),
+        (took, out[:5]),
+    )
+    print(f"P23: the commit of 200 notes took {took[200]} s, of one note {took[1]} s, with other cases beside it")
 
 
 # ---- right notes that were refused (SHW-T37) -------------------------------------------------------------------------

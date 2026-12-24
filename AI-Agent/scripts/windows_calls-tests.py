@@ -39,7 +39,8 @@ UNIX_ONLY = {
         setpgid setpriority setregid setresgid setresuid setreuid setsid setuid statvfs sync sysconf sysconf_names
         tcgetpgrp tcsetpgrp ttyname uname wait wait3 wait4 waitid writev O_ASYNC O_CLOEXEC O_DIRECT O_DIRECTORY O_DSYNC
         O_NOATIME O_NOCTTY O_NOFOLLOW O_NONBLOCK O_RSYNC O_SYNC RTLD_LAZY RTLD_NOW WCONTINUED WNOHANG WUNTRACED
-        WCOREDUMP WEXITSTATUS WIFCONTINUED WIFEXITED WIFSIGNALED WIFSTOPPED WSTOPSIG WTERMSIG""".split()
+        WCOREDUMP WEXITSTATUS WIFCONTINUED WIFEXITED WIFSIGNALED WIFSTOPPED WSTOPSIG WTERMSIG
+        environb getenvb""".split()
     ),
     "signal": set(
         """SIGALRM SIGBUS SIGCHLD SIGCONT SIGHUP SIGIO SIGKILL SIGPIPE SIGPROF SIGQUIT SIGSTOP SIGTSTP SIGTTIN SIGTTOU
@@ -55,6 +56,7 @@ FOLLOWED_BY_HAND = {
         ("AI-Agent/scripts/privacy_local-tests.py", name): "only in wait_at_the_door, called under hasattr(os, 'fork')"
         for name in ("os.fork", "os.WNOHANG", "os.wait")
     },
+    ("AI-Agent/scripts/privacy_local-tests.py", "os.environb"): "only in answer, which only wait_at_the_door calls",
 }
 R: list[tuple[str, bool, object]] = []
 

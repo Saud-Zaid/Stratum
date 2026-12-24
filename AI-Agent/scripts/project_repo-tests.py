@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -169,12 +170,33 @@ ok(
     lines == [f"project\t{AR}\t1 unpushed commit(s), 1 uncommitted file(s)"],
     lines,
 )
-t0 = time.perf_counter()
-for _ in range(5):
+# The state line runs at each session start, once for each project. Its cost is the number of git calls and the work
+# beside them, so the calls are counted. The time is held to 100 ms or, where git itself starts slowly (Windows, or a
+# machine with other suites beside this one), to twice what as many of the plainest git calls take there.
+calls: list = []
+real_git = PR.git
+
+
+def counted(*a: object, **k: object) -> str:
+    calls.append(a)
+    return real_git(*a, **k)
+
+
+def seconds(fn: Callable) -> float:
+    t0 = time.perf_counter()
+    fn()
+    return time.perf_counter() - t0
+
+
+PR.git = counted
+try:
     PR.status(proj)
-per = (time.perf_counter() - t0) / 5
-# Windows starts each git process more slowly; one Windows CI run measured 116.8 ms
-limit = 0.25 if os.name == "nt" else 0.1
+finally:
+    PR.git = real_git
+ok("T8-status-takes-at-most-three-git-calls", 0 < len(calls) <= 3, calls)
+rounds = [(seconds(lambda: PR.status(proj)), seconds(lambda: real_git(proj, "--version"))) for _ in range(5)]
+per, plain = (min(column) for column in zip(*rounds, strict=True))  # the quietest of five: load only adds time
+limit = max(0.1, 2 * 3 * plain)
 ok("T8-status-under-100-ms-per-project", per < limit, f"{per * 1000:.1f} ms (limit {limit * 1000:.0f} ms)")
 rc, out = cli(v, "status")
 ok("T8b-status-table", rc == 0 and f"{AR}\t" in out and "\t1\t1\t" in out, out)

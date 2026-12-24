@@ -58,7 +58,7 @@ The repository **is** the vault; there is nothing to import. Without Obsidian, s
 
 Your existing notes are not touched. To bring them in, copy them into a folder of your own, such as `my-notes`, or into `00-Inbox/`, and ask your agent to sort them.
 
-Windows support is experimental in this beta: the setup scripts and the whole test suite pass on Windows in the project's CI, but they have not been tried by hand on Windows hardware. Linux and macOS are the supported systems for now. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
+Windows support is experimental in this beta. On Windows, the project's CI installs the release, saves a first note, pushes a backup and updates from an earlier release. The tests pass there too, but some do not apply to Windows and are skipped. Nobody has tried it by hand on Windows hardware yet. Linux and macOS are the supported systems for now. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
 
 ### Installing from the release zip
 
@@ -142,7 +142,7 @@ git add -A
 git commit -m "first note"
 ```
 
-The pre-commit hook runs the audit and the tests of the files you staged. It also refuses a new project in `01-Projects/` that lacks the files of the project template or of an installed pack's scaffold. Two more refusals are for new notes in `01-Projects/`: a note put directly under it or directly in a project folder, where only the project's own pages belong, and a project page without the parts of its template. If it blocks, the message says which note, test or name to fix, and prints the commands that mend it. The `fix:` lines are commands for a POSIX shell (on Windows, Git Bash). A backup by the Obsidian Git plugin is warned, not refused.
+The pre-commit hook runs the audit and the tests of the files you staged that differ from the release. It also refuses a new project in `01-Projects/` that lacks the files of the project template or of an installed pack's scaffold. Two more refusals are for new notes in `01-Projects/`: a note put directly under it or directly in a project folder, where only the project's own pages belong, and a project page without the parts of its template. If it blocks, the message says which note, test or name to fix, and prints the commands that mend it. The `fix:` lines are commands for a POSIX shell (on Windows, Git Bash). A backup by the Obsidian Git plugin is warned, not refused.
 
 A new file or folder whose name has a non-English character is saved, and the hook prints a line that names it, for up to 20 names in one save. A project folder in `01-Projects/` needs an English name. Elsewhere such a name is refused only under `AI-Agent/` and in a top-level folder that starts with a dot, except `.obsidian/`. A name that holds a hidden direction mark is refused everywhere, because it can read as another name.
 

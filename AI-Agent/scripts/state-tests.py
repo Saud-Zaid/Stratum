@@ -11,10 +11,21 @@ def _U(s):
 
 import sys
 import datetime
+from pathlib import Path
 
 import state as S
+from _vaultlib import rmtree_force
 
 R = []
+
+
+def _sweep(folder: str | Path) -> None:
+    """Remove the folder of some cases at their end. On Windows another program may still hold a file of it; that
+    leaves the folder to the test runner and must not end the suite before its verdict."""
+    try:
+        rmtree_force(folder)
+    except OSError as e:
+        print(f"LEFT {folder}: {e}")
 
 
 def ok(name, cond, got=""):
@@ -128,9 +139,7 @@ ok("T21-main-delta", ret == 0, f"exit={ret}")
 
 # --- T-02c: upgrade alerts (read-only), profile-driven headings, check_on, hubs without arch_contract ---
 import json
-import shutil
 import tempfile
-from pathlib import Path
 
 _tmp = Path(tempfile.mkdtemp(prefix="state-t02c-"))
 try:
@@ -149,7 +158,7 @@ try:
     _pr.write_text('["a"]', encoding="utf-8")
     ok("T26-alerts-wrong-shape-no-crash", S.upgrade_alerts(_tmp)[0].startswith("WARN\t"), S.upgrade_alerts(_tmp))
 finally:
-    shutil.rmtree(_tmp, ignore_errors=True)
+    _sweep(_tmp)
 
 if RELEASE:
     ok("T27-default-headings-unchanged", S.NEXT == ("Next Steps",) and S.LOG == ("Progress Log", "Changelog"), (S.NEXT, S.LOG))
@@ -214,7 +223,7 @@ try:
     (_v / S.VENV_STAMP).write_text(_hl.sha256(b"lock-v2").hexdigest(), encoding="utf-8")
     ok("T38-venv-alert-clears-after-refresh", S.venv_lock_alert(_v) == [])
 finally:
-    shutil.rmtree(_v, ignore_errors=True)
+    _sweep(_v)
 
 # T-05: the net-preflight line goes to $STRATUM_NET_LOG when it is set, and the default log is left alone
 import os as _os
@@ -302,7 +311,7 @@ def _state_cli(notes, *args):
         r = _sp.run([sys.executable, S.__file__, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120)
         return r.returncode, r.stdout + r.stderr
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        _sweep(root)
 
 
 ok("T70-line-date-impossible-iso-is-none", _noexc(lambda: S.line_date("- 2026-02-30 typo")) is None, repr(_noexc(lambda: S.line_date("- 2026-02-30 typo"))))
@@ -374,7 +383,7 @@ try:
        and "72h ago with 1 paths staged" in _w[0], _w)
     ok("T81-backup-silent-within-24-hours", S.backup_stall_alert(_bk, now=_T0 + 23 * 3600) == [])
 finally:
-    shutil.rmtree(_bk, ignore_errors=True)
+    _sweep(_bk)
 
 # T82-T86 (S11 B1a, M28): the store-backup warning speaks only when stratum-data/ exists and its last ok backup line is
 # missing or older than 35 days
@@ -414,7 +423,7 @@ try:
     _sp.run(["git", "-C", str(_bv), "remote", "add", "origin", "https://example.invalid/v.git"], check=True)
     ok("T89-remote-alert-silent-with-a-remote", S.backup_remote_alert(_bv) == [])
 finally:
-    shutil.rmtree(_bv, ignore_errors=True)
+    _sweep(_bv)
 
 
 # T90-T91 (SPT-T01): active_streams and stale_state name the rule run_default had inline
@@ -483,10 +492,10 @@ try:
     (_fv / "AI-Agent/owner.md").write_text("# Owner\n\n- folder_check: off\n", encoding="utf-8")
     ok("T95-folder-alert-silent-when-the-switch-is-off", S.folder_check_alert(_fv, _fnow) == [])
 finally:
-    shutil.rmtree(_fv, ignore_errors=True)
+    _sweep(_fv)
 _fv = Path(tempfile.mkdtemp(prefix="state-folder-"))
 ok("T96-folder-alert-silent-where-git-fails", S.folder_check_alert(_fv, _fnow) == [])
-shutil.rmtree(_fv, ignore_errors=True)
+_sweep(_fv)
 
 # T97-T99 (SHW-T05, condition 25): what happened to a local note is told once at the session start, under one heading
 import contextlib
@@ -523,7 +532,7 @@ try:
     ok("T99-local-files-a-value-typed-back-leaves-the-list", _was == ["health.md"] and PL.listed(_pv) == []
        and "health.md" in _said, (_was, _said))
 finally:
-    shutil.rmtree(_pv, ignore_errors=True)
+    _sweep(_pv)
 
 # T100-T101 (SHW-T51): an old hook is named once at the session start, with the doctor's command
 _ov = Path(tempfile.mkdtemp(prefix="state-hooks-")).resolve()
@@ -542,7 +551,7 @@ try:
     (_ov / ".githooks/pre-push").write_text("#!/bin/sh\n" + _step.format("push-check"), encoding="utf-8")
     ok("T101-old-hooks-silent-with-the-new-ones", S.old_hooks_alert(_ov) == [], S.old_hooks_alert(_ov))
 finally:
-    shutil.rmtree(_ov, ignore_errors=True)
+    _sweep(_ov)
 
 # T102-T114 (SHW-T36): the notes in a new root folder are told once, with what a sort of them starts with
 _uv = Path(tempfile.mkdtemp(prefix="state-outside-")).resolve() / "vault"
@@ -576,7 +585,7 @@ try:
        and "a commit of this folder. Then each note moves to 00-Inbox, 01-Projects," in _told()
        and "not to new folders in here. " in _told() and "vault-writer/SKILL.md, section 8." in _told()
        and "\n" not in _told(), _told())
-    shutil.rmtree(_uv / "my-notes")
+    rmtree_force(_uv / "my-notes")
     for _f in ("00-Inbox/a.md", "05-Zettelkasten/a.md", "06-MOCs/a.md", "Private/a.md", "Templates/a.md", "docs/jev.md",
                ".hidden/a.md", "root.md", "code/README.md", "code/a.py", "Excalidraw/d.excalidraw.md",
                "repo/.stratum-project", "repo/a.md"):
@@ -628,10 +637,10 @@ try:
     ok("T112-outside-a-heading-of-its-own-only-with-a-row",
        _said.getvalue() == "## notes outside the vault's folders\nROW\n\n", _said.getvalue())
     _fgit(_uv.parent, "init", "-q")
-    shutil.rmtree(_uv / ".git")
+    rmtree_force(_uv / ".git")
     ok("T113-outside-unsaved-also-in-a-vault-below-another-repository", ", not saved yet. " in _told(), _told())
 finally:
-    shutil.rmtree(_uv.parent, ignore_errors=True)
+    _sweep(_uv.parent)
 
 # T115-T129 (SHW-T67): what git ignores is never saved, so it is not named; every other new folder still is
 _uv = Path(tempfile.mkdtemp(prefix="state-ignored-")).resolve() / "vault"
@@ -663,17 +672,17 @@ try:
     ok("T118-outside-the-whole-script-prints-the-row", _w.returncode == 0
        and "## notes outside the vault's folders\nNOTE\tmy-notes/\t1 note, not saved yet. " in _w.stdout,
        (_w.stdout + _w.stderr)[-600:])
-    shutil.rmtree(_uv / "my-notes")
+    rmtree_force(_uv / "my-notes")
     for _f in ("mixed/a.md", "mixed/b.md", "mixed/off/c.md"):
         _put(_f)
     _w = _named("mixed", "1 note, not saved yet. ")
     _fgit(_uv, "add", "-f", "mixed/b.md")
     ok("T119-ignored-notes-are-not-counted-but-a-saved-one-is", _w and _named("mixed", "2 notes, "), _told())
     _fgit(_uv, "rm", "-q", "--cached", "mixed/b.md")
-    shutil.rmtree(_uv / "mixed")
+    rmtree_force(_uv / "mixed")
     _put(f"{_ar}/{_ar}.md")
     ok("T120-ignored-an-arabic-folder-is-still-named", _named(_ar, "1 note, not saved yet. "), _told())
-    shutil.rmtree(_uv / _ar)
+    rmtree_force(_uv / _ar)
     for _f in ("Old Vault/a.md", "Old Vault/sub/b.md"):
         _put(_f)
     _fgit(_uv / "Old Vault", "init", "-q")
@@ -697,7 +706,7 @@ try:
     (_uv / "letters/a.md").rename(_uv / "letters/n")
     (_uv / "letters/n").rename(_uv / "letters/A.md")
     ok("T125-ignored-so-is-a-note-renamed-in-case-only", "\tletters/\t1 note. " in _told(), _told())
-    shutil.rmtree(_uv / "letters")
+    rmtree_force(_uv / "letters")
     ok("T126-ignored-the-two-forms-of-a-letter-are-one",
        S._as_git_says(_U(r"e\u0301/\u0627\u0654.md")) == S._as_git_says(_U(r"\u00c9/\u0623.md")), "")
     _put("my-notes/Old Vault/a.md")
@@ -717,7 +726,7 @@ try:
         _put("a*/a.md")
         ok("T129-outside-a-star-in-a-name-is-not-a-pattern", "\ta*/\t1 note, not saved yet. " in _told(_ulater),
            _told(_ulater))
-        shutil.rmtree(_uv / "a*")
+        rmtree_force(_uv / "a*")
     if sys.platform == "linux":   # the only system here that takes a name in an old code page
         _w = os.fsdecode(b"\xe6\xd5\xdd")
         (_uv / _w).mkdir()
@@ -725,7 +734,7 @@ try:
         ok("T127-ignored-a-name-in-an-old-code-page-is-still-named",
            "\t1 note, not saved yet. " in _told(_ulater), ascii(_told(_ulater)))
 finally:
-    shutil.rmtree(_uv.parent, ignore_errors=True)
+    _sweep(_uv.parent)
 
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)

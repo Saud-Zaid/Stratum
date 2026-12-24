@@ -50,7 +50,11 @@ All notable changes to this project are documented in this file. The format foll
 - The lead's check no longer reports the release's credential pattern file, links to notes that exist, or the setup commits made before team mode was on. Findings saved by beta.12 are judged again at the next run that reaches GitHub.
 - The plugin line of setup counts plugins and not files: 14 installed, 13 enabled.
 - Setup downloads a damaged tokenizer vocabulary again. Until now you had to delete it by hand.
+- The save after an update no longer runs the tests of files that are the release's own, unchanged; the project's CI ran them. A file you changed still runs its tests, and the audit checks every save.
 - Windows: `.\setup.cmd` works in a PowerShell 7 terminal. Until now it could stop there because Windows PowerShell did not find its own commands, such as `Get-FileHash`.
+- Windows: `vault_move.py`, which moves a whole area or project, no longer ends with an error after it moved a folder with an Arabic name. The move was done; only its report failed, when the tool ran on Windows' own Python.
+- Windows: `AI-Agent/vault-python`, run in Git Bash, uses the vault's own Python. Until now it did not find `.venv\Scripts\python.exe`, asked for setup again and took another Python, which could lack the vault's libraries. It also finds the tokenizer vocabulary that setup downloaded, and works in a folder with an apostrophe or a bracket in its name.
+- Windows: the decision ledger no longer loses a row when two processes write to it at the same moment. It now takes a real lock there, as it already did on Linux and macOS.
 - Windows: a note with an Arabic name is moved and its links follow, also when `vault_mv.py` is started with Windows' own Python.
 
 ## [1.0.0-beta.12] - 2026-12-19

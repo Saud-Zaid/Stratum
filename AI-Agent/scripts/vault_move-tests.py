@@ -221,6 +221,22 @@ r = subprocess.run(
 )
 ok("T14-help-names-lessons-ack", r.returncode == 0 and "--lessons-ack" in r.stdout, r.stdout[:200])
 
+# T14b: the report is UTF-8 where Python's own output is a code page, as on Windows
+# decoded at run time: a shipped file holds no Arabic text
+ARABIC = r"\u0627\u0644\u0639\u0645\u0644".encode("ascii").decode("unicode_escape")
+for word, folder in (("accented", "caf\u00e9"), ("arabic", ARABIC)):
+    root = TOP / f"t14b-{word}"
+    (root / folder).mkdir(parents=True)
+    (root / folder / "a.md").write_text("# a\n", encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, str(HERE / "vault_move.py"), "--tree", str(root), "--lessons-ack", "none: t", folder, "new"],
+        capture_output=True,
+        env={**ENV, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        check=False,
+    )
+    good = r.returncode == 0 and f'"old": "{folder}"'.encode() in r.stdout and (root / "new/a.md").is_file()
+    ok(f"T14b-the-report-of-a-move-is-utf-8-{word}", good, (r.returncode, r.stdout[:120], r.stderr[-200:]))
+
 root, base = repo()
 (root / ".vault-release/base/01-Projects").mkdir(parents=True)
 (root / ".vault-release/base/01-Projects/n.md").write_text("see 01-Projects/Proj/a.md\n", encoding="utf-8")
@@ -544,7 +560,7 @@ def l10_a_write_that_fails() -> None:
 def l11_every_undone_move_leaves_the_list() -> None:
     v = local_vault("l11")
     own = v.root / ".git/info/exclude"
-    own.write_text("my-own-line\n" + own.read_text(encoding="utf-8"), encoding="utf-8")
+    own.write_bytes(b"my-own-line\n" + own.read_bytes())  # not write_text: on Windows it changes the line ends
     before, edited, during = state(v), [], []
 
     def edit(rel: str) -> None:
@@ -575,6 +591,24 @@ def l11_every_undone_move_leaves_the_list() -> None:
     v.write(MAP, "not json")
     before = state(v)
     ok("L11-a-table-that-cannot-be-read", "undone" in in_process(v) and state(v) == before)
+
+
+@local_case
+@alone
+def l11_a_list_with_windows_line_ends() -> None:
+    """A list that an editor on Windows saved: an undone move gives the lines of the tool new ends and loses nothing."""
+    v = local_vault("l11w")
+    own = v.root / ".git/info/exclude"
+    own.write_bytes(b"my-own-line\r\n" + own.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    before, listed, text = state(v), v.entries(), own.read_bytes()
+    v.write(MAP, "not json")
+    said = in_process(v)
+    (v.root / MAP).unlink()
+    ok("L11-windows-line-ends-every-entry-is-back", "undone" in said and v.entries() == listed and listed, said)
+    mine = text[: text.index(b"# stratum: local files")]
+    ok("L11-windows-line-ends-the-members-lines-are-as-they-were", own.read_bytes().startswith(mine), own.read_bytes())
+    own.write_bytes(text)
+    ok("L11-windows-line-ends-nothing-else-changed", state(v) == before)
 
 
 @local_case

@@ -208,18 +208,22 @@ def test_setup_cmd(folder: Path) -> None:
     without = "\n".join(line for line in text.splitlines() if "PSModulePath=" not in line)
     ok("M17-a-setup-cmd-that-does-not-is-seen", not clears_first(without), without)
     t = M.Trial(folder)
-    t.env["PSModulePath"] = "of-version-7"
+    t.env = M.with_changes(t.env, {"PSModulePath": "of-version-7"})
     show = [sys.executable, "-c", "import os; print({k.upper(): v for k, v in os.environ.items()}.get('PSMODULEPATH'))"]
     (kept, _), (dropped, _) = (
         logged(lambda: t.run(show, folder)),
         logged(lambda: t.run(show, folder, PSModulePath=None)),
     )
     ok("M18-the-trial-can-leave-a-variable-out", (kept.text.strip(), dropped.text.strip()) == ("of-version-7", "None"))
+    base, more = {"PSMODULEPATH": "inherited", "KEPT": "1"}, {"PSModulePath": None, "Kept": "2"}
+    got = M.with_changes(base, more, any_case=True), M.with_changes(base, more, any_case=False)
+    want = {"Kept": "2"}, {**base, "Kept": "2"}
+    ok("M25-windows-takes-two-spellings-of-a-name-for-one", got == want, got)
     if os.name != "nt":
         return
     shutil.copy(shipped, folder / "setup.cmd")
     M.write(folder / "setup.ps1", "Write-Output $env:PSModulePath\nWrite-Output $args\nexit 3\n")
-    env = {**os.environ, "PSModulePath": str(folder / "of-version-7")}
+    env = M.with_changes(dict(os.environ), {"PSModulePath": str(folder / "of-version-7")})
     r = subprocess.run([*M.SETUP, "--check"], cwd=folder, env=env, capture_output=True, check=False)
     good = r.returncode == 3 and b"--check" in r.stdout and b"of-version-7" not in r.stdout
     ok("M19-on-windows-the-inherited-path-is-gone-and-the-exit-code-comes-back", good, r)
@@ -243,8 +247,44 @@ def test_workflows() -> None:
     ok("M21-a-workflow-that-does-is-seen", seen == [1, 1, 1, 0, 0, 0], seen)
 
 
+def started(folder: Path, wrapper: str) -> list[str]:
+    """The failures of the agent's start in a vault whose vault-python is this script."""
+    vault = folder / "Omar's vault"
+    path = vault / "AI-Agent/vault-python"
+    M.write(path, "#!/bin/sh\n" + wrapper)
+    path.chmod(0o755)
+    trial = M.NewUser(M.Trial(folder), argparse.Namespace(source="clone"))
+    trial.vault = vault
+    logged(trial.agent_start)
+    return trial.t.failures
+
+
+def test_agent_start(folder: Path) -> None:
+    """The bash of Git for Windows is found, and a vault-python that takes another Python is seen."""
+    M.write(folder / "Git/bin/bash.exe", "")
+    found = M.shell_beside(folder / "Git/mingw64/libexec/git-core")
+    ok("M22-the-bash-beside-git-is-found", Path(found) == folder / "Git/bin/bash.exe", found)
+    if M.WINDOWS:
+        return  # the stand-in below is a shell script for the other systems; there the new-user jobs run the real one
+    env = 'if [ "$1" = --env ]; then printf \'python="%s"\\nVAULT="%s"\\n\' "$PWD/PYTHON" "$PWD"; exit 0; fi\n'
+    state = "printf '## git (last 7 days)\\nhead\\tHEAD\\nGATE CLEAR blocking=0\\n'\n"
+    good = env.replace("PYTHON", ".venv/bin/python") + state.replace("HEAD", "1a2b3c4")
+    ok("M23-a-sound-start-has-no-failure", started(folder / "good", good) == [])
+    warning = "echo 'vault-python: no .venv or pinned library folder found' >&2\n"
+    bad = env.replace("PYTHON", "usr/python3") + warning + state.replace("HEAD", "unavailable").replace("CLEAR", "RED")
+    seen = started(folder / "bad", bad)
+    ok("M24-another-python-a-warning-and-a-lost-state-are-seen", len(seen) == 4, seen)
+
+
 def main() -> int:
-    for test in (test_two_faults, test_update_that_does_nothing, test_comparisons, test_download, test_setup_cmd):
+    for test in (
+        test_two_faults,
+        test_update_that_does_nothing,
+        test_comparisons,
+        test_download,
+        test_setup_cmd,
+        test_agent_start,
+    ):
         with tempfile.TemporaryDirectory(prefix="mtt") as name:
             test(Path(name).resolve())
     test_start()

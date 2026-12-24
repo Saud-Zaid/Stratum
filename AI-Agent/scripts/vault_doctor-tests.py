@@ -8,7 +8,10 @@ as the global git config, and no network. The names C01 to C19 are the plan's ac
 
 Four cases run at a time, and the lines come out in the order of `CASES` (SHW-T92). A case with several starting states
 is one case for each state. One that replaces a function in this process stands in `ALONE` and runs after the others; a
-case does not change the current folder or an environment value."""
+case does not change the current folder or an environment value.
+
+On Windows the cases that need the sandbox's own programs are not applicable, and each prints a SKIP line with its
+reason. There the member trial of CI runs setup.cmd, and through it vault_doctor.py, on a real install."""
 
 from __future__ import annotations
 
@@ -38,6 +41,12 @@ scrub_git_env()  # hook variables must not reach the temporary repositories
 R: list[tuple[str, bool, object]] = []
 TMPS: list[Path] = []
 OWN = threading.local()  # the results of the case that this thread runs
+WINDOWS = os.name == "nt"
+NO_STUB = "the sandbox's uv and the runtime that it builds are shell scripts, which Windows cannot start"
+NO_CLOSED_PATH = (
+    "a member there runs setup.cmd, and the sh of Git for Windows adds its own folders to PATH, so setup.sh finds the "
+    "real git and curl in place of the sandbox's and downloads uv"
+)
 PUBLIC = "https://github.com/Saud-Zaid/Stratum"
 FORMS = (
     PUBLIC,
@@ -107,6 +116,10 @@ elif "run" in args:
     script = next(i for i, a in enumerate(args) if a.endswith(".py"))
     os.execv(sys.executable, [sys.executable, *args[script:]])
 """
+
+
+class NotApplicable(Exception):
+    """This system cannot do the rest of the case; the text is the reason."""
 
 
 def ok(name: str, cond: object, got: object = "") -> None:
@@ -241,6 +254,8 @@ class Box:
         return vault
 
     def build(self, vault: Path, **env: str) -> None:
+        if WINDOWS:
+            raise NotApplicable(NO_STUB)
         r = self.run([self.bin / "uv", "sync"], vault, **env)
         if r.returncode:
             raise AssertionError(r.stderr)
@@ -439,6 +454,17 @@ def c03_old_git() -> None:
     )
 
 
+def c26_windows_form() -> None:
+    box = Box()
+    vault = edited("pre-commit")(box, box.unpack("My Vault"))
+    lines = D.new_hooks_line(vault, "windows", {"pre-commit": "no"})
+    want = (
+        "Set-Location -LiteralPath '",
+        "; Copy-Item -LiteralPath .vault-release/conflicts/.githooks/pre-commit.upstr",
+    )
+    ok("C26-windows-has-its-own-form", all(w in lines for w in want) and "chmod" not in lines, lines)
+
+
 def c26_old_hooks() -> None:
     """hooks-old: what it says, the order of its line, and the two cases with no command."""
     box = Box()
@@ -457,12 +483,6 @@ def c26_old_hooks() -> None:
     edited("pre-commit")(box, vault)
     line = box.findings(vault)["hooks-old"]["fix"]
     ok("C26-a-second-copy-gets-another-name", "pre-commit.own-2" in line, line)
-    lines = D.new_hooks_line(vault, "windows", {"pre-commit": "no"})
-    want = (
-        "Set-Location -LiteralPath '",
-        "; Copy-Item -LiteralPath .vault-release/conflicts/.githooks/pre-commit.upstr",
-    )
-    ok("C26-windows-has-its-own-form", all(w in lines for w in want) and "chmod" not in lines, lines)
     for case, plant, level in (
         ("no-parked-file", edited("pre-commit", parked=False), "stop"),
         ("a-parked-file-of-an-older-release", edited("pre-commit", parked=False), "stop"),
@@ -632,6 +652,13 @@ ME = ("--git-name", "A Member", "--git-email", "member@example.org")
 
 
 def setup(box: Box, vault: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    if WINDOWS:
+        raise NotApplicable(NO_CLOSED_PATH)
+    return setup_arguments(box, vault, *args, **env)
+
+
+def setup_arguments(box: Box, vault: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """setup.sh with arguments that it answers before it looks for any program: this works on Windows too."""
     return box.run(["sh", "setup.sh", *args], vault, **env)
 
 
@@ -752,6 +779,9 @@ def c08() -> None:
         and re.search(r"https://astral\.sh/uv/\d+\.\d+\.\d+/install\.sh", " ".join(lines)),
         (lines, said(r)),
     )
+
+
+def c08_no_sudo() -> None:
     ok("C08-setup-never-calls-sudo", "sudo" not in (ROOT / "setup.sh").read_text(encoding="utf-8"))
 
 
@@ -1225,13 +1255,13 @@ def c18() -> None:
     box = Box()
     vault = box.unpack()
     before = tree_of(vault)
-    r = setup(box, vault, "--repair", "--no-such-argument")
+    r = setup_arguments(box, vault, "--repair", "--no-such-argument")
     ok(
         "C18-an-unknown-argument-stops-with-the-usage-line-and-exit-2-before-any-change",
         r.returncode == 2 and "usage:" in r.stderr and tree_of(vault) == before and not (vault / ".git").exists(),
         said(r),
     )
-    r = setup(box, vault, "--help")
+    r = setup_arguments(box, vault, "--help")
     ok("C18-help-lists-every-argument", r.returncode == 0 and all(a in r.stdout for a in ARGUMENTS), said(r))
 
 
@@ -1444,7 +1474,7 @@ def c23_unknown_argument() -> None:
     box = Box()
     vault = box.unpack()
     for case, argument, told in cases:
-        r = setup(box, vault, argument)
+        r = setup_arguments(box, vault, argument)
         ok(
             f"C23-{case}-is-refused-with-no-part-of-its-value",
             r.returncode == 2 and told in r.stderr and "s3cr3t" not in r.stdout + r.stderr,
@@ -1491,6 +1521,9 @@ def c25_stand_in_git() -> None:
                 "fix: xcode-select --install || brew install git\n" in r.stderr,
                 said(r),
             )
+
+
+def c25_the_tool() -> None:
     f = D.check_git("macos", (0, 0))
     ok("C25-the-tool-names-the-same-line-for-no-git-on-a-mac", f.fix == "xcode-select --install || brew install git", f)
 
@@ -1510,7 +1543,7 @@ CASES = (
     *each(c03, FAULTS),
     *one(c03_old_git),
     *each(c04, [row[:3] for row in FAULTS]),
-    *one(c04_old_git, c05, c06, c07, c08, c09, c11, c12, c13),
+    *one(c04_old_git, c05, c06, c07, c08, c08_no_sudo, c09, c11, c12, c13),
     *each(c14_done, DONE),
     *one(c14_open, c14_open_no_repository),
     *each(c14_refused_readme, (("from-a-clone", lambda w: w.clone()), ("from-the-zip", lambda w: w.zip()))),
@@ -1520,7 +1553,8 @@ CASES = (
     *each(c21_backup_ahead, (("origin-already",), ("not-origin-yet",))),
     *one(c21_not_comparable, c22_locked_index, c23_token),
     *each(c23_no_answer, (("a-token", SECRET), ("an-ssh-user", "git@127.0.0.1:notes.git"))),
-    *one(c23_the_origin_has_the_token, c23_unknown_argument, c24_missing_script, c25_stand_in_git, c26_old_hooks),
+    *one(c23_the_origin_has_the_token, c23_unknown_argument, c24_missing_script),
+    *one(c25_stand_in_git, c25_the_tool, c26_windows_form, c26_old_hooks),
 )
 ALONE = {"c06"}  # it replaces privacy_local.hook_runs
 
@@ -1531,13 +1565,16 @@ def collect(fn: Callable, args: tuple, results: list) -> None:
 
 
 def run_cases(cases: list, workers: int) -> dict[str, list]:
-    """{name: results}. A case that ends with an exception of any kind is a failure with its name."""
+    """{name: results}. A case that ends with an exception of any kind is a failure with its name; one that this system
+    cannot do prints its reason, and the checks before that point count."""
     out: dict[str, list] = {name: [] for name, _, _ in cases}
     with ThreadPoolExecutor(workers) as pool:
         jobs = {name: pool.submit(collect, fn, args, out[name]) for name, fn, args in cases}
     for name, job in jobs.items():
         e = job.exception()
-        if e is not None:
+        if isinstance(e, NotApplicable):
+            print(f"SKIP {name}: not applicable on Windows: {e}")
+        elif e is not None:
             out[name].append((f"{name.upper()}-ran", False, f"{type(e).__name__}: {e}"))
     return out
 

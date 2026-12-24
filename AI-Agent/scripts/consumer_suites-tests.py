@@ -129,7 +129,7 @@ def _repo():
 def _w(root, rel, text):
     f = os.path.join(root, rel)
     os.makedirs(os.path.dirname(f), exist_ok=True)
-    with open(f, "w", encoding="utf-8") as fh:
+    with open(f, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
         fh.write(text)
 
 CFG = {"prefixes": [("AI-Agent/scripts/audit.py", ["audit"])], "fallback": ["audit"], "stem_prefix": "AI-Agent/scripts/", "time_cap_seconds": 60}
@@ -193,6 +193,145 @@ try:
 finally:
     CS.run_plan, CS.staged_paths = _orig_run, _orig_staged
 ok("T20 --staged --run really calls run_plan with the staged paths", rc_run == 0 and _ran == [["AI-Agent/scripts/state.py"]], _ran)
+
+# T21-T37 (SHW-T09): a staged file that is the release's own asks for no suite. Each case is one whole run of the script
+# in a throwaway vault, where every tool's suite fails with its own word, so a suite that ran shows.
+import hashlib
+import json
+from pathlib import Path
+
+from _vaultlib import rmtree_force
+
+HERE = Path(__file__).resolve().parent
+TOOLS = "AI-Agent/scripts/"
+AR = TOOLS + chr(0x645) + ".py"  # the name in Arabic; no Arabic text stands in a shipped source
+MADE: list[str] = []
+
+
+def _vault(manifest: str | None = "", policy: str = "replace", **changed: str) -> str:
+    """A vault with a release staged: `foo.py`, `bar.py` and a tool with an Arabic name, each with a suite that fails.
+    `manifest` replaces the release's own, None leaves it out; `policy` is what an update does with `foo.py`; `changed`
+    gives a tool another text after that."""
+    root = tempfile.mkdtemp(prefix="cs-rel-")
+    MADE.append(root)
+    _git(root, "init", "-q")
+    _w(root, ".gitattributes", "* text=auto eol=lf\n")
+    _w(root, TOOLS + "consumer_suites.py", (HERE / "consumer_suites.py").read_text(encoding="utf-8"))
+    _w(root, "AI-Agent/schema/consumer-map.yaml", 'suites:\n  stem_prefix: "AI-Agent/scripts/"\n  fallback: broad\n')
+    _w(root, TOOLS + "broad-tests.py", "raise SystemExit('ran the broad set')\n")
+    files = {TOOLS + "foo.py": "x = 1\ny = 2\n", TOOLS + "bar.py": "x = 1\n", AR: "x = 1\n"}
+    for rel in files:
+        _w(root, rel[:-3] + "-tests.py", "raise SystemExit('it ran')\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "before the update")
+    policies = {TOOLS + "foo.py": policy}
+    sums = {rel: {"sha256": hashlib.sha256(text.encode()).hexdigest(), "policy": policies.get(rel, "replace")}
+            for rel, text in files.items()}
+    if manifest is not None:
+        _w(root, "release_manifest.json", manifest or json.dumps({"files": sums}))
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "the manifest")
+    for rel, text in files.items():
+        _w(root, rel, changed.get(Path(rel).stem, text))
+    _git(root, "add", "-A")
+    return root
+
+
+def _save(root: str, *args: str) -> tuple[int, list[str]]:
+    """What the hook runs in that vault: (exit code, lines)."""
+    cmd = [sys.executable, os.path.join(root, TOOLS, "consumer_suites.py"), *(args or ("--staged", "--run"))]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                       env={**os.environ, "PYTHONUTF8": "1"})
+    return r.returncode, (r.stdout + r.stderr).splitlines()
+
+
+ALL = ["FAIL bar-tests it ran", "FAIL foo-tests it ran", f"FAIL {Path(AR).stem}-tests it ran"]
+SAID = "LEFT OUT {} of {} files: unchanged from the release, whose CI ran their suites"
+try:
+    R2 = _vault()
+    got = _save(R2)
+    ok("T21 the release's own files -> no suite, one line", got == (0, [SAID.format(3, 3)]), got)
+    got = _save(R2, "--staged")
+    ok("T22 --staged alone names no suite for them", got == (0, []), got)
+    got = _save(R2, "--check", TOOLS + "foo.py", "--run")
+    ok("T23 a path given by hand runs its suite", got == (1, ALL[1:2]), got)
+    _w(R2, TOOLS + "foo.py", "x = 1\ny = 3\n")
+    got = _save(R2)
+    ok("T24 a change on disk that is not staged is not judged", got == (0, [SAID.format(3, 3)]), got)
+    _git(R2, "add", "-A")
+    _w(R2, TOOLS + "foo.py", "x = 1\ny = 2\n")
+    got = _save(R2)
+    ok("T25 one byte changed in the index -> its suite, with the release's file on disk",
+       got == (1, [SAID.format(2, 3), ALL[1]]), got)
+    with open(os.path.join(R2, TOOLS, "foo.py"), "wb") as fh:
+        fh.write(b"x = 1\r\ny = 2\r\n")
+    _git(R2, "add", "-A")
+    got = _save(R2)
+    ok("T26 CRLF on disk, LF staged -> the release's own", got == (0, [SAID.format(3, 3)]), got)
+    _w(R2, TOOLS + "new.py", "x = 1\n")
+    _w(R2, "01-Projects/note.md", "x\n")
+    _git(R2, "add", "-A")
+    got = _save(R2)
+    ok("T27 a file that the release does not list -> its suite, and the broad set for a note",
+       got == (1, [SAID.format(3, 5), "SKIP new-tests (no suite file)", "FAIL broad ran the broad set"]), got)
+    got = _save(_vault(None))
+    ok("T28 no manifest -> every suite", got == (1, ALL), got)
+    broken = {
+        "not JSON": "{",
+        "a list": "[]",
+        "no files": "{}",
+        "files is a list": json.dumps({"files": [TOOLS + "foo.py"]}),
+        "no sum": json.dumps({"files": {TOOLS + "foo.py": {}}}),
+        "not UTF-8": "\udcff",
+    }
+    for why, text in broken.items():
+        got = _save(_vault(text))
+        ok(f"T29 a broken manifest ({why}) -> every suite", got == (1, ALL), got)
+    bad_line = "def (:\n"
+    own = {TOOLS + "foo.py": {"sha256": hashlib.sha256(bad_line.encode()).hexdigest()}}
+    got = _save(_vault(json.dumps({"files": own}), foo=bad_line))
+    ok("T30 the syntax check stays for the release's own file", got[0] == 1 and got[1][0] == SAID.format(1, 3)
+       and got[1][1].startswith(f"COMPILE FAIL {TOOLS}foo.py") and got[1][2:] == [ALL[0], ALL[2]], got)
+    _git(R2, "rm", "-q", "--cached", "release_manifest.json")
+    got = _save(R2)
+    ok("T31 a manifest that is not in the index counts as missing", got[0] == 1 and got[1][0].startswith("FAIL"), got)
+
+    def _updated(**kept: str) -> str:
+        """A vault where `foo.py` is as the member left it, all is committed, and `bar.py` comes from the update."""
+        root = _vault(bar="x = 0\n", **kept)
+        _git(root, "commit", "-q", "-m", "before the update")
+        _w(root, TOOLS + "bar.py", "x = 1\n")
+        _git(root, "add", "-A")
+        return root
+
+    one_of = SAID.format(1, 1)
+    MIXED = f"MIXED 1 shipped file(s) not as in the release, or gone: {TOOLS}foo.py"
+    R3 = _updated(foo="x = 9\n")
+    got = _save(R3)
+    ok("T32 a tool that the update kept -> its suite, beside the release's own",
+       got == (1, [one_of, MIXED, ALL[1]]), got)
+    _git(R3, "commit", "-q", "-m", "the update")
+    _w(R3, "01-Projects/note.md", "x\n")
+    _git(R3, "add", "-A")
+    got = _save(R3)
+    ok("T33 a later save of a note does not ask for the kept tool", got == (1, ["FAIL broad ran the broad set"]), got)
+    _git(R3, "commit", "-q", "-m", "a note")
+    text = Path(R3, "release_manifest.json").read_text(encoding="utf-8")
+    _w(R3, "release_manifest.json", text + "\n")
+    _git(R3, "add", "-A")
+    got = _save(R3)
+    ok("T34 the manifest alone -> the broad set, as ever", got == (1, ["FAIL broad ran the broad set"]), got)
+    R4 = _updated()
+    got = _save(R4)
+    ok("T35 the rest as in the release -> no suite", got == (0, [one_of]), got)
+    _git(R4, "rm", "-q", TOOLS + "foo.py")
+    got = _save(R4)
+    ok("T36 a shipped tool deleted in the same save -> its suite", got == (1, [one_of, MIXED, ALL[1]]), got)
+    got = _save(_updated(policy="merge", foo="x = 9\n"))
+    ok("T37 a file that an update merges may differ -> no suite", got == (0, [one_of]), got)
+finally:
+    for d in MADE:
+        rmtree_force(d)
 
 os.remove(p)
 print(f"consumer_suites-tests: {passed} passed, {failed} failed")

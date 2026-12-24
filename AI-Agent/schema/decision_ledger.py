@@ -15,6 +15,7 @@ One v1.0.0 unit serves insertion and checking together (the norm_v1 pattern — 
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -30,8 +32,9 @@ from pathlib import Path
 
 try:
     import fcntl
-except ImportError:  # Windows: no advisory locks; one whole os.write per line still appends with O_APPEND
+except ImportError:  # Windows: _exclusive locks with msvcrt there
     fcntl = None
+    import msvcrt
 
 LEDGER_VERSION = "1.0.0"
 VAULT = Path(__file__).resolve().parents[2]
@@ -50,6 +53,11 @@ _FP_KEY = "jsonl_fingerprint"  # meta keys of the cache; a ledger with neither i
 _MAX_LEGACY_KEY = "jsonl_max_legacy"
 _HEX = re.compile(r"[0-9a-f]{4,64}")
 _WRITER_CACHE: dict[str, str] = {}
+# The one byte that a Windows lock takes, close to 2 GB. Windows keeps every other program from reading locked bytes, so
+# it lies far behind the text of any ledger file; a byte past the end may be locked, and the file does not grow.
+_WINDOWS_LOCK_BYTE = 2**31 - 2
+_WINDOWS_LOCK_PAUSE = 0.01
+_WINDOWS_LOCK_LIMIT = 60.0  # seconds; a write or a rebuild holds the lock for far less
 
 
 class LedgerVersionError(RuntimeError):
@@ -209,15 +217,52 @@ def _lock_path(db: Path) -> Path:
     return db.with_name(db.name + ".lock")
 
 
+def _windows_lock(fd: int) -> None:
+    """Waits for the lock: msvcrt's own LK_LOCK gives up after ten tries. Only EACCES, a held lock, is waited out, and
+    not for ever: state.py, the first command of a session, must get an error that it can show. Any other error is
+    raised at once. Without the lock nothing is written."""
+    until = time.monotonic() + _WINDOWS_LOCK_LIMIT
+    os.lseek(fd, _WINDOWS_LOCK_BYTE, os.SEEK_SET)  # msvcrt locks from the current position
+    while True:
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as e:
+            if e.errno != errno.EACCES:
+                raise
+            if time.monotonic() > until:
+                raise TimeoutError(
+                    f"the decision ledger is still locked after {_WINDOWS_LOCK_LIMIT:.0f} s, and nothing was written: "
+                    "close the other program that uses this vault and try again. If there is none, the drive or the "
+                    "network folder of the vault may not be able to lock files."
+                ) from e
+        time.sleep(_WINDOWS_LOCK_PAUSE)
+
+
+@contextmanager
+def _exclusive(fd: int) -> Iterator[None]:
+    """The exclusive lock of an open file: flock, or msvcrt on Windows. Closing the file releases a flock. Windows may
+    release a lock late after a close, so there it is given back first."""
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+        return
+    _windows_lock(fd)
+    try:
+        yield
+    finally:
+        os.lseek(fd, _WINDOWS_LOCK_BYTE, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 @contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    """An exclusive fcntl.flock on `path` (no lock where fcntl is missing); closing the descriptor releases it."""
+    """The exclusive lock of `path`, which is made when it is missing."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        with _exclusive(fd):
+            yield
     finally:
         os.close(fd)
 
@@ -243,20 +288,20 @@ def _byte_at(fd: int, offset: int) -> bytes:
 
 
 def _write_line(path: Path, line: str) -> None:
-    """Appends one whole line with one O_APPEND write under flock, so lines of parallel writers never interleave."""
+    """Appends one whole line under the exclusive lock, so parallel writers neither mix nor overwrite their lines.
+    O_APPEND alone is not enough: on Windows it moves to the end first and writes after that, in two steps."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
     try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        data = line.encode("utf-8")
-        size = os.fstat(fd).st_size
-        if size and _byte_at(fd, size - 1) != b"\n":  # a file edited by hand without its last newline
-            data = b"\n" + data
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view) :]
-        os.fsync(fd)
+        with _exclusive(fd):
+            data = line.encode("utf-8")
+            size = os.fstat(fd).st_size
+            if size and _byte_at(fd, size - 1) != b"\n":  # a file edited by hand without its last newline
+                data = b"\n" + data
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view) :]
+            os.fsync(fd)
     finally:
         os.close(fd)
 
@@ -467,7 +512,7 @@ def ensure_built(db: Path = LEDGER_PATH) -> None:
     """Brings the SQLite cache up to date with the JSONL files; every direct SQLite reader calls it first.
 
     Returns at once when the stored fingerprint (name, size, mtime of each file) matches. Otherwise, under an
-    exclusive flock on `<db>.lock`, it checks again and rebuilds in one transaction. An old-format ledger (rows,
+    exclusive lock on `<db>.lock`, it checks again and rebuilds in one transaction. An old-format ledger (rows,
     no fingerprint, no legacy.jsonl) is migrated to legacy.jsonl first. No ledger folder and no old ledger: nothing.
     Raises LedgerFormatError on a line that does not parse and LedgerVersionError on a newer cache.
     """

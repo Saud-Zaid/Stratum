@@ -1025,6 +1025,9 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list | None = None) -> int:
     """Entry point: 0 moved or dry run, 2 refused, 3 changed after read."""
+    for stream in (sys.stdout, sys.stderr):  # Windows may give a code page that has no Arabic: the move, then a crash
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     a = parser().parse_args(argv)
     try:
         ack = None if a.dry_run else check_ack(Path(a.tree), a.lessons_ack)

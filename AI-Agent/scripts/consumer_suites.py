@@ -8,11 +8,19 @@ never in code. Standard (research 20261024a_c19b-standards, Q1): map-based regis
 mandatory broad-set fallback — a path the registry does not cover triggers the fallback
 suites, so silent drift has nowhere to hide (C19 D3/D6 lesson).
 
+A staged file whose content is the release's own, by its sha256 in the staged release_manifest.json, asks for no suite:
+the release's CI ran them all on it, and the save after an update is full of such files (SHW-T09). That holds only for
+the release as a whole, so in such a save each shipped code file that is not the release's own, or is gone, asks too:
+a tool that the update kept in conflict, or a deleted one. A changed or unlisted file asks for its suites as ever, and
+so does every file where that manifest is missing or cannot be read.
+
 Usage: consumer_suites --check <path> [<path>...]
        consumer_suites --plan <path> [<path>...]
        consumer_suites --staged [--run]      the paths in the git index; --run syntax-checks them and runs the planned suites
 Exit:  0 normally (and all suites green with --run); 1 a suite or compile failed; 2 an unknown option or the map is missing/broken (the caller must not proceed blindly).
 """
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -20,6 +28,7 @@ import sys
 import time
 
 MAP_REL = os.path.join("schema", "consumer-map.yaml")
+MANIFEST = "release_manifest.json"
 
 
 def map_path():
@@ -81,6 +90,21 @@ def load_config(path=None):
     return cfg
 
 
+def asking(paths: list[str], cfg: dict) -> list[str]:
+    """The paths that ask for their suites, by what against_release put into cfg: all but the release's own, and the
+    shipped code files that make the tree a mixed one."""
+    return [p for p in paths if p not in cfg.get("released", ())] + cfg.get("mixed", [])
+
+
+def left_out(cfg: dict, total: int) -> list[str]:
+    """The lines that say how many files asked for no suite and why, and which others asked; [] when nothing changed."""
+    same, mixed = len(cfg.get("released", ())), cfg.get("mixed", [])
+    lines = [f"LEFT OUT {same} of {total} files: unchanged from the release, whose CI ran their suites"] if same else []
+    more = f" and {len(mixed) - 3} more" if len(mixed) > 3 else ""
+    said = f"MIXED {len(mixed)} shipped file(s) not as in the release, or gone: {', '.join(mixed[:3])}{more}"
+    return [*lines, said] if mixed else lines
+
+
 def plan(paths, cfg):
     """Map changed paths to suites. Returns (suites_list, unknown_paths).
 
@@ -88,7 +112,7 @@ def plan(paths, cfg):
     the broad set runs, never nothing.
     """
     ordered, unknown = [], []
-    for p in paths:
+    for p in asking(paths, cfg):
         p = p.replace("\\", "/")
         matched = False
         stem_pre = cfg["stem_prefix"]
@@ -127,6 +151,43 @@ def staged_paths(root=None):
     return [x for x in r.stdout.splitlines() if x]
 
 
+def staged_blobs(paths: list[str], root: str) -> dict[str, bytes]:
+    """The content of each path in the git index, read by one git process; a path that is not there is left out."""
+    asked = "".join(f":0:{p}\n" for p in paths).encode("utf-8")
+    r = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "cat-file", "--batch"],
+                       input=asked, capture_output=True, check=False)
+    if r.returncode != 0:
+        raise OSError("git cat-file failed: " + r.stderr.decode("utf-8", "replace").strip())
+    out, at = {}, 0
+    for p in paths:
+        head, at = r.stdout[at : r.stdout.index(b"\n", at)], r.stdout.index(b"\n", at) + 1
+        if not head.endswith(b" missing"):
+            size = int(head.rsplit(b" ", 1)[1])
+            out[p], at = r.stdout[at : at + size], at + size + 1
+    return out
+
+
+def against_release(paths: list[str], cfg: dict, root: str | None = None) -> dict:
+    """{"released": the staged paths that are the release's own, "mixed": the shipped code files that are not, or are
+    gone}; {} when the manifest is missing or cannot be read. Code is what the map knows and an update replaces; a file
+    that an update merges differs in every healthy vault. Without a path of the release's own nothing is mixed: a save
+    of a note asks for nothing more. All is read from the index, never from the disk, which may hold other line ends on
+    Windows and is not what the commit takes. The manifest does not list itself, so it asks for the broad set."""
+    if not paths:
+        return {}
+    root = root or vault_root()
+    try:
+        files = json.loads(staged_blobs([MANIFEST], root)[MANIFEST])["files"]
+        code = [p for p, e in files.items() if e.get("policy") == "replace" and not plan([p], cfg)[1]]
+        sums = {p: files[p]["sha256"] for p in (*code, *paths) if p in files}
+        blobs = staged_blobs(list(sums), root)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    same = {p for p, data in blobs.items() if hashlib.sha256(data).hexdigest() == sums[p]}
+    released = same.intersection(paths)
+    return {"released": released, "mixed": [p for p in code if p not in same and p not in paths] if released else []}
+
+
 def suite_file(name, root=None):
     """AI-Agent/{scripts,schema}/<name>(-tests).py for a suite name from the map; None when no such file exists."""
     root = root or vault_root()
@@ -143,7 +204,7 @@ def run_plan(paths, cfg, root=None, python=None):
     A mapped suite with no file is a failure (the map is lying); a stem-derived `<stem>-tests` with no file is skipped."""
     root = root or vault_root()
     python = python or sys.executable
-    lines, bad, seen = [], False, set()
+    lines, bad, seen = left_out(cfg, len(paths)), False, set()
     for p in paths:
         if p.endswith(".py") and os.path.isfile(os.path.join(root, p)):
             try:
@@ -222,6 +283,7 @@ def main(argv=None):
         if staged:
             paths += staged_paths()
         cfg = load_config()
+        cfg.update(against_release(paths if staged else [], cfg))
     except (ValueError, OSError) as e:
         print("BLOCK consumer-suites: %s" % e, file=sys.stderr)
         return 2

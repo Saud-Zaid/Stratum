@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -82,6 +83,18 @@ class Result(NamedTuple):
     text: str
 
 
+def with_changes(base: dict[str, str], more: dict[str, str | None], any_case: bool = WINDOWS) -> dict[str, str]:
+    """`base` with the variables of `more`; None takes one away. Windows does not tell `Path` from `PATH`, and Python
+    lists its names in capitals, so there the two spellings must not both reach a command."""
+
+    def key(name: str) -> str:
+        return name.upper() if any_case else name
+
+    changed_names = {key(k) for k in more}
+    kept = {k: v for k, v in base.items() if key(k) not in changed_names}
+    return kept | {k: v for k, v in more.items() if v is not None}
+
+
 class Trial:
     """The record of one trial: its folder, its environment, and every failure."""
 
@@ -130,7 +143,7 @@ class Trial:
         r = subprocess.run(
             [str(c) for c in command],
             cwd=cwd,
-            env={k: v for k, v in {**self.env, **env}.items() if v is not None},
+            env=with_changes(self.env, env),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -194,6 +207,14 @@ def manifest_of(folder: Path) -> dict:
 def vault_python(vault: Path) -> str:
     """The interpreter of the vault's own runtime."""
     return str(vault / (".venv/Scripts/python.exe" if WINDOWS else ".venv/bin/python"))
+
+
+def shell_beside(git_programs: Path) -> str:
+    """The bash that Git for Windows brings, found from git's own folder: a bare `bash` there can be the one of WSL."""
+    for folder in git_programs.parents:
+        if (folder / "bin/bash.exe").is_file():
+            return str(folder / "bin/bash.exe")
+    raise TrialError(f"no bin/bash.exe beside git, whose programs are in {git_programs}")
 
 
 def unpack(archive: Path, target: Path) -> None:
@@ -277,7 +298,7 @@ class NewUser:
     def __init__(self, t: Trial, args: argparse.Namespace) -> None:
         self.t, self.args = t, args
         self.zip = args.source == "zip"
-        self.vault = t.folder / (ARABIC if self.zip else "stratum")
+        self.vault = t.folder / (ARABIC if self.zip else "Omar's vault")
         self.public, self.backup = t.folder / "public.git", t.folder / "backup.git"
         self.public_head = ""
 
@@ -291,6 +312,7 @@ class NewUser:
         t.stage("look only", self.look_only, ("setup",))
         t.stage("setup a second time", self.second_setup, ("setup",))
         t.stage("the first save", self.first_save, ("setup",))
+        t.stage("an agent's start", self.agent_start, ("the first save",))
         t.stage("a note with a fault", self.faulty_note, ("setup",))
         t.stage("the backup repository", self.connect, ("the first save",))
         t.stage("a fresh clone of the backup", self.fresh_clone, ("the backup repository",))
@@ -367,6 +389,30 @@ class NewUser:
         saved = t.git_list(vault, "ls-tree", "-r", "--name-only", "HEAD")
         t.check("the ordinary note is in the commit", "00-Inbox/first-note.md" in saved)
         t.check("the note marked privacy: local is not in the commit", "00-Inbox/local-note.md" not in saved)
+
+    def agent_start(self) -> None:
+        """AI-Agent/vault-python, in git's own bash on Windows, takes the vault's Python and prints the state."""
+        t, vault = self.t, self.vault
+        shell = shell_beside(Path(t.git(vault, "--exec-path"))) if WINDOWS else "bash"
+        unset = dict.fromkeys(("VAULT", "VAULT_PYTHON", "PYTHONPATH", "TIKTOKEN_CACHE_DIR"))
+        r = t.run([shell, "-c", "AI-Agent/vault-python --env"], vault, **unset)
+        said = dict(re.findall(r'(?m)^(\w+)="(.*)"\r?$', r.text))
+        own = "/.venv/Scripts/python.exe" if WINDOWS else "/.venv/bin/python"
+        t.check("vault-python takes the vault's own Python", said.get("python", "").endswith(own), r.text)
+        named = said.get("VAULT", "")
+        plain = not WINDOWS or re.match(r"[A-Za-z]:/", named)
+        t.check("vault-python names the vault as this system does", named and plain and vault.samefile(named), named)
+        if WINDOWS:
+            cache = f"{t.env['LOCALAPPDATA']}/tiktoken".replace("\\", "/")
+            have = said.get("TIKTOKEN_CACHE_DIR", "")
+            t.check("vault-python uses the vocabulary that setup downloaded", have.lower() == cache.lower(), have)
+        r = t.run([shell, "-c", "AI-Agent/vault-python AI-Agent/scripts/state.py"], vault, **unset)
+        lines = r.text.splitlines()
+        warned = [line for line in lines if line.startswith("vault-python:")]
+        t.check("vault-python has nothing to warn of", not warned, warned)
+        head = [line for line in lines if line.startswith("head\t")]
+        t.check("the state shows the last commit", head and "unavailable" not in head[0], head)
+        t.check(f"the state prints its git part and {CLEAR}", {"## git (last 7 days)", CLEAR} <= set(lines))
 
     def faulty_note(self) -> None:
         """The hook refuses a note whose frontmatter breaks the rules, and names it. The rules leave 00-Inbox out."""

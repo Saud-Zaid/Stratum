@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vault-python — the single entry point for running AI-Agent/scripts reliably across macOS and Linux.
+# vault-python — the single entry point for running AI-Agent/scripts reliably across macOS, Linux and Git's bash on Windows.
 #
 # Resolves VAULT, the Python interpreter (preferring the vault's .venv), PYTHONPATH extensions, and
 # the offline tiktoken cache directory without overwriting caller-supplied environment variables:
@@ -7,6 +7,10 @@
 #   VAULT              $VAULT, else the vault root containing this wrapper (AI-Agent/..)
 #   PYTHONPATH         caller's PYTHONPATH plus optional library folders ($VAULT_PYLIB, $VAULT/AI-Agent/pylib, /opt/pylib)
 #   TIKTOKEN_CACHE_DIR $TIKTOKEN_CACHE_DIR, else ${XDG_CACHE_HOME:-$HOME/.cache}/tiktoken
+#
+# In Git's bash on Windows (it has cygpath) the three are written as Windows writes them, C:/..., with ; in the list, and
+# the cache is in %LOCALAPPDATA%, where setup puts it. Git's bash rewrites a /c/... value itself, but not one that holds
+# an apostrophe or a bracket, and none when MSYS_NO_PATHCONV is set.
 #
 # Usage: AI-Agent/vault-python AI-Agent/scripts/state.py [args]
 #        AI-Agent/vault-python --env
@@ -21,24 +25,40 @@ here="$(cd "$(dirname "$self")" && pwd)"
 VAULT="${VAULT:-$(cd "$here/.." && pwd)}"
 export VAULT
 
+sep=":"
+setup="./setup.sh"
+windows=""
+if command -v cygpath >/dev/null 2>&1; then
+  windows=1
+  sep=";"
+  setup="./setup.cmd"
+  case "${PYTHONPATH:-}" in "" | *\;* | [A-Za-z]:[/\\]*) ;; *) PYTHONPATH="$(cygpath -m -p "$PYTHONPATH")" ;; esac
+  if [ -z "${TIKTOKEN_CACHE_DIR:-}" ] && [ -n "${LOCALAPPDATA:-}" ]; then TIKTOKEN_CACHE_DIR="$LOCALAPPDATA/tiktoken"; fi
+fi
+
 pylibs=""
 for cand in "${VAULT_PYLIB:-}" "$VAULT/AI-Agent/pylib" "/opt/pylib"; do
   if [ -n "$cand" ] && [ -d "$cand" ]; then
-    if [ -z "$pylibs" ]; then pylibs="$cand"; else pylibs="$pylibs:$cand"; fi
+    if [ -n "$windows" ]; then cand="$(cygpath -m "$cand")"; fi
+    if [ -z "$pylibs" ]; then pylibs="$cand"; else pylibs="$pylibs$sep$cand"; fi
   fi
 done
 if [ -n "$pylibs" ]; then
-  PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$pylibs"
+  PYTHONPATH="${PYTHONPATH:+$PYTHONPATH$sep}$pylibs"
   export PYTHONPATH
 fi
 
 export PYTHONUTF8="${PYTHONUTF8:-1}"
 export TIKTOKEN_CACHE_DIR="${TIKTOKEN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tiktoken}"
 
+# The vault's own Python, in the order of the hooks; the second is where Windows has it.
+own="$VAULT/.venv/bin/python"
+if [ -n "$windows" ] && [ ! -x "$own" ] && [ -x "$VAULT/.venv/Scripts/python.exe" ]; then own="$VAULT/.venv/Scripts/python.exe"; fi
+
 if [ -n "${VAULT_PYTHON:-}" ]; then
   py="$VAULT_PYTHON"
-elif [ -x "$VAULT/.venv/bin/python" ]; then
-  py="$VAULT/.venv/bin/python"
+elif [ -x "$own" ]; then
+  py="$own"
 elif command -v python3.13 >/dev/null 2>&1; then
   py="$(command -v python3.13)"
 elif command -v uv >/dev/null 2>&1 && uv_py="$(uv python find 3.13 2>/dev/null || true)" && [ -n "$uv_py" ] && [ -x "$uv_py" ]; then
@@ -47,17 +67,23 @@ else
   py="python3"
 fi
 
-if [ "$py" != "$VAULT/.venv/bin/python" ] && [ -z "${PYTHONPATH:-}" ] && [ -z "$pylibs" ]; then
-  echo "vault-python: no .venv or pinned library folder found — run ./setup.sh first." >&2
+if [ "$py" != "$own" ] && [ -z "${PYTHONPATH:-}" ] && [ -z "$pylibs" ]; then
+  echo "vault-python: no .venv or pinned library folder found — run $setup first." >&2
 fi
 
 # Lock stamp: setup writes sha256(uv.lock) to .venv/.stratum-lock-sha256. Warn once if stale when using .venv.
-if [ "$py" = "$VAULT/.venv/bin/python" ] && [ -f "$VAULT/uv.lock" ] && [ -f "$VAULT/.venv/.stratum-lock-sha256" ]; then
-  if command -v sha256sum >/dev/null 2>&1; then want="$(sha256sum "$VAULT/uv.lock" | cut -d' ' -f1)"; else want="$(shasum -a 256 "$VAULT/uv.lock" | cut -d' ' -f1)"; fi
+if [ "$py" = "$own" ] && [ -f "$VAULT/uv.lock" ] && [ -f "$VAULT/.venv/.stratum-lock-sha256" ]; then
+  if command -v sha256sum >/dev/null 2>&1; then want="$(sha256sum < "$VAULT/uv.lock" | cut -d' ' -f1)"; else want="$(shasum -a 256 < "$VAULT/uv.lock" | cut -d' ' -f1)"; fi
   have="$(tr -d '[:space:]' < "$VAULT/.venv/.stratum-lock-sha256")"
   if [ "$want" != "$have" ]; then
-    echo "vault-python: .venv is older than uv.lock — run ./setup.sh to refresh it." >&2
+    echo "vault-python: .venv is older than uv.lock — run $setup to refresh it." >&2
   fi
+fi
+
+# last, because the lines above look for files under the shell's own form of the path
+if [ -n "$windows" ]; then
+  VAULT="$(cygpath -m "$VAULT")"
+  TIKTOKEN_CACHE_DIR="$(cygpath -m "$TIKTOKEN_CACHE_DIR")"
 fi
 
 if [ "${1:-}" = "--env" ]; then
