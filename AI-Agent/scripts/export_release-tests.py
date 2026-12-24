@@ -951,21 +951,42 @@ try:
     _f20 = E.check_tree(_p20d, privacy_patterns=_deny20, **NOGUARD)
     ok("R20-manifest-privacy-denylist-catches-planted-leak", bool(_deny20) and any(g == "privacy" for g, _, _ in _f20), (_deny20[:3], _f20))
 
-    # S14 F0: a member's first commit stages every file, so the built tree's own hook runs every suite the tree maps
-    # (R14 above runs the audit alone). On a copy, so the tree the other rows read stays uncommitted.
+    # S14 F0: a member's first commit stages every file and passes the built tree's own hook (R14 above runs the audit
+    # alone). A file that is still the release's asks for no suite. Those that the manifest does not list, itself and
+    # the update's own records, ask for the broad set of the map. One changed tool brings its own suite back, and the
+    # one that the map asks of every tool. That every suite passes on a built tree is shown elsewhere: run_tests.py in
+    # the release's ci.yml runs them all, and the trial of used vaults runs them all in a hook.
+    # On a copy, so the tree the other rows read stays uncommitted.
     _c14 = e2e / "first-commit"
     shutil.copytree(e2e / "tree", _c14, symlinks=True)
     _env14 = {k: v for k, v in os.environ.items() if k != "VAULT" and not k.startswith("GIT_")}
-    _fc14 = subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "install"],
-        cwd=_c14, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env14, check=False,
-    )
-    _out14 = (_fc14.stdout + _fc14.stderr).splitlines()
-    _passed14 = {ln.split()[1] for ln in _out14 if ln.startswith("PASS ") and len(ln.split()) > 1}
-    _bad14 = [ln[:160] for ln in _out14 if ln.startswith(("FAIL ", "MISSING ", "TIMEOUT ", "COMPILE FAIL ", "BLOCK"))]
-    ok("R14b-the-built-tree-first-commit-runs-every-suite-and-passes",
-       _fc14.returncode == 0 and not _bad14 and len(_passed14) >= 40 and "large_attachments-tests" in _passed14,
-       (_fc14.returncode, len(_passed14), _bad14[:6]))
+
+    def _commit14() -> tuple[int, set[str], list[str], list[str]]:
+        """(exit code, suites that passed, lines of a failure, the LEFT OUT and MIXED lines) of a commit in the copy."""
+        r = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "a save"],
+            cwd=_c14, capture_output=True, text=True, encoding="utf-8", errors="replace", env=_env14, check=False,
+        )
+        out = (r.stdout + r.stderr).splitlines()
+        bad = [ln[:160] for ln in out if ln.startswith(("FAIL ", "MISSING ", "TIMEOUT ", "COMPILE FAIL ", "BLOCK"))]
+        words = [ln.split() for ln in out if ln.startswith("PASS ")]
+        passed = {w[1].removesuffix("-tests") for w in words if len(w) > 1}
+        return r.returncode, passed, bad, [ln[:160] for ln in out if ln.startswith(("LEFT OUT ", "MIXED "))]
+
+    _docs14 = yaml.safe_load_all((_c14 / "AI-Agent/schema/consumer-map.yaml").read_text(encoding="utf-8"))
+    _map14 = next(d["suites"] for d in _docs14 if d and "suites" in d)
+    _broad14 = {s.strip().removesuffix("-tests") for s in _map14["fallback"].split(",")}
+    _got14 = _commit14()
+    ok("R14b-the-built-tree-first-commit-passes-and-runs-the-broad-set-alone",
+       _got14[0] == 0 and len(_broad14) >= 3 and _got14[1] == _broad14 and not _got14[2]
+       and len(_got14[3]) == 1 and _got14[3][0].startswith("LEFT OUT "), (_got14, sorted(_broad14)))
+    _tool14 = "AI-Agent/scripts/large_attachments.py"
+    with (_c14 / _tool14).open("a", encoding="utf-8", newline="") as _f14:
+        _f14.write("# a member's own line\n")
+    subprocess.run(["git", "add", _tool14], cwd=_c14, env=_env14, check=True)
+    _got14 = _commit14()
+    ok("R14c-a-changed-file-of-the-release-brings-its-suites-back",
+       _got14[0] == 0 and _got14[1] == {"large_attachments", "cli_contract"} and _got14[2:] == ([], []), _got14)
 
 finally:
     for t in tmps:

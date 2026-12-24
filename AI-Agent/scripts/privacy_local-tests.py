@@ -99,6 +99,7 @@ exec "{Path(sys.executable).as_posix()}" "$@"
 # Most of the time of a start goes into the imports of the tool, and the cases start it 2,000 times. Where the system
 # can copy a running process, one that has the imports done waits at a socket and copies itself for each start; the copy
 # gets the folder, the words, the environment and the three streams of the caller, and runs the tool's own `main`.
+# Only on Linux: on GitHub's Mac the suite did not end within 900 seconds with it, and a client waits without a limit.
 DOOR = TMP / "door"
 CLIENT = f"""{CLIENT_MARK}
 import _socket, os, struct, sys
@@ -293,7 +294,7 @@ def wait_at_the_door() -> Callable:
 
 def open_the_door() -> Callable:
     """Use the process that is ready where the system can have one. What comes back ends it."""
-    if hasattr(os, "fork") and hasattr(socket, "recv_fds"):
+    if sys.platform.startswith("linux") and hasattr(os, "fork") and hasattr(socket, "recv_fds"):
         try:
             end = wait_at_the_door()
         except OSError:  # no such sockets on this disk, or the name is too long for one
@@ -2933,9 +2934,11 @@ def main() -> int:
         close_the_door()
         shutil.rmtree(TMP, ignore_errors=True)
     failed = [(n, g) for n, c, g in R if not c]
-    print(f"PRIVACY-LOCAL-TESTS {len(R) - len(failed)}/{len(R)}")
     for name, got in failed:
         print(f"FAIL {name} :: {got}")
+    way = "copies of a ready process" if WAY["text"] == CLIENT else "a new Python for each start"
+    first = f", first failed: {failed[0][0]}" if failed else ""
+    print(f"PRIVACY-LOCAL-TESTS {len(R) - len(failed)}/{len(R)}, WAY {way}{first}")
     return 1 if failed else 0
 
 

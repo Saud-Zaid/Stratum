@@ -16,6 +16,10 @@ from pathlib import Path
 import state as S
 from _vaultlib import rmtree_force
 
+# The notices about local files are shown once and then cleared. Some cases print the whole report on this vault, and
+# its owner would lose them, so only T97-T99 call the real function, on a vault of their own.
+_print_local_files, S.print_local_files = S.print_local_files, lambda: None
+
 R = []
 
 
@@ -276,8 +280,19 @@ ok("T64-boundary-day-is-fresh", len(S.active_rows("p.md", _nxt, ["- %s - x" % _e
 _over = (_today - datetime.timedelta(days=S.STALE_DAYS + 1)).isoformat()
 ok("T65-day-after-boundary-is-stale", len(S.active_rows("p.md", _nxt, ["- %s - x" % _over], _today)) == 2)
 import subprocess as _sp
-_d = _sp.run([sys.executable, S.__file__], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
-_f = _sp.run([sys.executable, S.__file__, "--full"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+_code = (
+    "import sys; sys.path.insert(0, sys.argv.pop(1)); import state as S; "
+    "S.print_local_files = lambda: None; sys.exit(S.main(sys.argv[1:]))"
+)
+
+
+def _report(*args: str) -> str:
+    """What state.py prints on this vault, without the notices about local files."""
+    cmd = [sys.executable, "-c", _code, str(Path(S.__file__).parent), *args]
+    return _sp.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False).stdout
+
+
+_d, _f = _report(), _report("--full")
 _nt = lambda o: "\n".join(l for l in o.splitlines() if not l.startswith("PREFLIGHT"))      # the preflight line carries a timing whose digits differ between two runs
 ok("T66-cli-full-not-smaller-than-default", len(_nt(_f)) >= len(_nt(_d)) and "## active work" in _d and "## active work" in _f, (len(_nt(_d)), len(_nt(_f))))
 # 2026-11-19 (Stratum): in a fresh release the notes are empty; --full must still be a superset of the default for every stream shape
@@ -508,7 +523,7 @@ def _started(vault: Path) -> str:
     kept, S.VAULT = S.VAULT, vault
     try:
         with contextlib.redirect_stdout(io.StringIO()) as said:
-            S.print_local_files()
+            _print_local_files()
     finally:
         S.VAULT = kept
     return said.getvalue()

@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - `new_project.py` makes the other files of a project from their templates: `--idea`, `--research`, `--decision` and `--agents-file`. `--report` lists what each project lacks, and `--complete <name>` adds it without changing a file that is there.
 - `archive_candidates.py --files` also judges single notes under `01-Projects/`, and `--stale` lists active projects whose log has gone quiet. Both only report.
 - `state.py` names a new folder outside the vault's own folders that holds notes, for 14 days after its first save, and says how a sort starts. In a team vault it counts only your own unsaved notes. It leaves out notes that git ignores, such as a private folder in `.gitignore` or a note marked `privacy: local`.
+- Every release is now installed, saved, pushed and updated from an earlier release on Ubuntu, macOS and Windows runners before it is published.
 
 ### Changed
 - The commit check refuses a new project that does not match the project template or an installed pack; until now it warned. The message prints the commands that mend it. A new file or folder whose name has a non-English character is saved, with a line that names it; a project folder needs an English name. Two more kinds of name are refused: one that holds a hidden direction mark, and a non-English one under `AI-Agent/` or in a top-level folder that starts with a dot, except `.obsidian/`. A backup by the Obsidian Git plugin is warned, not refused. In `AI-Agent/owner.md`, `- folder_check: block` refuses every non-English name, `warn` only warns about projects too, and `off` turns the check off.
@@ -56,6 +57,9 @@ All notable changes to this project are documented in this file. The format foll
 - Windows: `AI-Agent/vault-python`, run in Git Bash, uses the vault's own Python. Until now it did not find `.venv\Scripts\python.exe`, asked for setup again and took another Python, which could lack the vault's libraries. It also finds the tokenizer vocabulary that setup downloaded, and works in a folder with an apostrophe or a bracket in its name.
 - Windows: the decision ledger no longer loses a row when two processes write to it at the same moment. It now takes a real lock there, as it already did on Linux and macOS.
 - Windows: a note with an Arabic name is moved and its links follow, also when `vault_mv.py` is started with Windows' own Python.
+
+### Security
+- On Windows, the optional agent guard (`repo_guard.py` as an agent's pre-tool hook, with `repo_guard: block`) can let a command through when the command holds certain non-Latin letters, for example the Arabic letter fa (U+0641). Until this is mended, start the hook with `PYTHONUTF8=1` in its environment. The release notes list the other known issues.
 
 ## [1.0.0-beta.12] - 2026-12-19
 

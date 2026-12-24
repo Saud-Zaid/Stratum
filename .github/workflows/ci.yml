@@ -45,14 +45,15 @@ jobs:
         run: mkdir "$RUNNER_TEMP/t"
       - name: Run the tests (macOS and Linux)
         # --allow-skip names the files that have to skip here; any other skip fails, and so does a file left in the temp folder
-        # --timeout: vault_doctor-tests.py takes three minutes on a busy Linux machine, too near the default of 280 seconds
+        # --timeout: vault_doctor-tests.py takes three minutes on a busy Linux machine, too near the default of 280 seconds,
+        # and the suite of the local files starts Python 2,000 times on a Mac and on Windows
         if: runner.os != 'Windows'
         env:
           TMPDIR: ${{ runner.temp }}/t
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 900
+          .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 1500
           --allow-skip AI-Agent/scripts/export_release-tests.py
       - name: Run the tests (Windows)
         if: runner.os == 'Windows'
@@ -61,7 +62,7 @@ jobs:
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 900
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
       - name: Run the pre-commit hook
@@ -102,7 +103,7 @@ jobs:
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 900
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
 

@@ -740,6 +740,7 @@ def stub_installer(box: Box) -> Path:
 
 
 def c08() -> None:
+    line = "xcode-select --install || brew install git" if sys.platform == "darwin" else "apt-get install git"
     for extra in ((), ("--install-tools",)):
         box = Box()
         vault = box.unpack()
@@ -750,7 +751,7 @@ def c08() -> None:
             f"C08-no-git{''.join(extra)}-prints-the-install-line-and-runs-no-installer-for-git",
             r.returncode == 1
             and "[git-missing]" in r.stderr
-            and "apt-get install git" in r.stderr
+            and line in r.stderr
             and not log.exists()
             and not (vault / ".venv").exists(),
             said(r),
