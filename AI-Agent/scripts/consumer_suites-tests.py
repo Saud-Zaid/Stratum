@@ -194,7 +194,7 @@ finally:
     CS.run_plan, CS.staged_paths = _orig_run, _orig_staged
 ok("T20 --staged --run really calls run_plan with the staged paths", rc_run == 0 and _ran == [["AI-Agent/scripts/state.py"]], _ran)
 
-# T21-T37 (SHW-T09): a staged file that is the release's own asks for no suite. Each case is one whole run of the script
+# T21-T39 (SHW-T09): a staged file that is the release's own asks for no suite. Each case is one whole run of the script
 # in a throwaway vault, where every tool's suite fails with its own word, so a suite that ran shows.
 import hashlib
 import json
@@ -306,10 +306,11 @@ try:
 
     one_of = SAID.format(1, 1)
     MIXED = f"MIXED 1 shipped file(s) not as in the release, or gone: {TOOLS}foo.py"
+    WAY_OUT = CS.way_out(True, {"mixed": ["x"]})[0]
     R3 = _updated(foo="x = 9\n")
     got = _save(R3)
     ok("T32 a tool that the update kept -> its suite, beside the release's own",
-       got == (1, [one_of, MIXED, ALL[1]]), got)
+       got == (1, [one_of, MIXED, ALL[1], WAY_OUT]), got)
     _git(R3, "commit", "-q", "-m", "the update")
     _w(R3, "01-Projects/note.md", "x\n")
     _git(R3, "add", "-A")
@@ -326,9 +327,16 @@ try:
     ok("T35 the rest as in the release -> no suite", got == (0, [one_of]), got)
     _git(R4, "rm", "-q", TOOLS + "foo.py")
     got = _save(R4)
-    ok("T36 a shipped tool deleted in the same save -> its suite", got == (1, [one_of, MIXED, ALL[1]]), got)
+    ok("T36 a shipped tool deleted in the same save -> its suite", got == (1, [one_of, MIXED, ALL[1], WAY_OUT]), got)
     got = _save(_updated(policy="merge", foo="x = 9\n"))
     ok("T37 a file that an update merges may differ -> no suite", got == (0, [one_of]), got)
+    names = [f"{TOOLS}m{i}.py" for i in range(5)]
+    got = CS.left_out({"released": {"a"}, "mixed": names}, 1)
+    ok("T38 the MIXED line names every file", all(n in got[1] for n in names), got)
+    R5 = _updated(foo="x = 9\n")
+    _w(R5, TOOLS + "foo-tests.py", "print('fine')\n")
+    got = _save(R5)
+    ok("T39 a mixed tree whose suites pass -> no way out is named", got == (0, [one_of, MIXED, "PASS foo-tests "]), got)
 finally:
     for d in MADE:
         rmtree_force(d)

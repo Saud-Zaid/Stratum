@@ -541,11 +541,11 @@
     },
     "AI-Agent/scripts/consumer_suites-tests.py": {
       "policy": "replace",
-      "sha256": "cf85aa59da92841ba1aaf8b67ceac93069898aa73ca86bb9e39ba62832f66a9d"
+      "sha256": "7bc6eb33942215282a72288fd93f67b3362953d50b25ed31b148a55846742ac1"
     },
     "AI-Agent/scripts/consumer_suites.py": {
       "policy": "replace",
-      "sha256": "a24b22ec0af90ed97d8ffbb36f6f990863dab0a06aa32190c7f3201cce86bdcb"
+      "sha256": "3d151dd017b830faf69b442b82ad5081ee886972830cc5fb14c8b8600f3f835e"
     },
     "AI-Agent/scripts/derive_live_arch-tests.py": {
       "policy": "replace",

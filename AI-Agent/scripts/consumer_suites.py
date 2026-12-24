@@ -100,9 +100,18 @@ def left_out(cfg: dict, total: int) -> list[str]:
     """The lines that say how many files asked for no suite and why, and which others asked; [] when nothing changed."""
     same, mixed = len(cfg.get("released", ())), cfg.get("mixed", [])
     lines = [f"LEFT OUT {same} of {total} files: unchanged from the release, whose CI ran their suites"] if same else []
-    more = f" and {len(mixed) - 3} more" if len(mixed) > 3 else ""
-    said = f"MIXED {len(mixed)} shipped file(s) not as in the release, or gone: {', '.join(mixed[:3])}{more}"
+    said = f"MIXED {len(mixed)} shipped file(s) not as in the release, or gone: {', '.join(mixed)}"
     return [*lines, said] if mixed else lines
+
+
+def way_out(bad: bool, cfg: dict) -> list[str]:
+    """The last line of a refused save with a mixed tree: what the member can do. The update parks a copy only of a file
+    that it kept back, and HEAD holds a deleted file as it was before the save, so the line says both."""
+    said = ("If a suite above failed because of the MIXED files: put the release's copy in place, or mend yours, then "
+            "save again. The copy of a file that the update kept back is .vault-release/conflicts/<path>.upstream; any "
+            "other is in the release's zip. A deleted file comes back as it was before this save with "
+            "git checkout HEAD -- <path>")
+    return [said] if bad and cfg.get("mixed") else []
 
 
 def plan(paths, cfg):
@@ -243,7 +252,7 @@ def run_plan(paths, cfg, root=None, python=None):
             ok, tail = False, ["timed out"]
         bad = bad or not ok
         lines.append("%s %s %s" % ("PASS" if ok else "FAIL", name, "" if ok else tail[0][:160]))
-    return (1 if bad else 0), lines
+    return (1 if bad else 0), lines + way_out(bad, cfg)
 
 
 def failed_suites(lines):
