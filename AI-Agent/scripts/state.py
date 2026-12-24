@@ -13,7 +13,8 @@ import subprocess
 import sys
 import time
 import unicodedata
-from pathlib import Path
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
 
 from _vaultlib import force_utf8_stdio, locale_value, standard_parser, VAULT, Pause, load_profile, frontmatter, iter_md, normalize_ar, parse, pause_window, read, rel as vrel, sections
 from _vaultlib import is_project_dir, run_git
@@ -108,12 +109,17 @@ def latest(lines: list[str], n: int = 2) -> list[str]:
 STALE_DAYS = 21   # AD13 B2: a work stream with no log line for this long prints one line, not five (state.py is the mandatory session-start command)
 
 
+def stale_state(log: list[str], today: datetime.date) -> tuple[datetime.date | None, bool]:
+    """The newest dated line of `log` or None, and whether a stream with this log is stale on `today`."""
+    last = max((line_date(ln) for ln in log if line_date(ln)), default=None)
+    return last, not (last is not None and (today - last).days <= STALE_DAYS)
+
+
 def active_rows(name: str, nxt: list[str], log: list[str], today: datetime.date, full: bool = False) -> list[str]:
     """Rows for one active work stream. Fresh streams print up to 3 next steps and the 2 latest log lines; a stream whose
     newest log line is older than STALE_DAYS (or has none) prints its open count, first next step and last date only."""
-    last = max((line_date(l) for l in log if line_date(l)), default=None)
+    last, stale = stale_state(log, today)
     head = f"- {name}\topen {len(nxt)}"
-    stale = not (last is not None and (today - last).days <= STALE_DAYS)
     if full or not stale:
         if full:      # --full is a superset of the default: the same last-date and stale marker (a fresh release has empty notes)
             head += f"\tlast {last or 'none'}" + (" (stale)" if stale else "")
@@ -140,10 +146,10 @@ def section_lines(text: str, titles: tuple) -> list[str]:
     return [l for l in out if l.strip()]
 
 
-def hubs() -> list[Path]:
+def hubs(vault: Path = VAULT) -> list[Path]:
     """Project notes, folder notes, and Area notes: the places where a work stream's state lives."""
     found = []
-    for p in sorted((VAULT / "01-Projects").glob("*.md")):
+    for p in sorted((vault / "01-Projects").glob("*.md")):
         if p.name != "README.md":
             found.append(p)
     homes = list(PROFILE["paths"]["system_homes"])
@@ -153,16 +159,28 @@ def hubs() -> list[Path]:
             homes = list(C.SYSTEM_HOMES)
         except ImportError:
             homes = []
-    for top in dict.fromkeys([VAULT / "01-Projects"] + [VAULT / h for h in homes]):
+    for top in dict.fromkeys([vault / "01-Projects"] + [vault / h for h in homes]):
         subs = [x for x in top.iterdir() if x.is_dir() and not is_project_dir(x)] if top.is_dir() else []
         for d in sorted(subs):   # S16: a marked project folder is its own repository, not a vault system
             note = d / f"{d.name}.md"
             if note.is_file():
                 found.append(note)
-    for p in sorted((VAULT / "02-Areas").glob("*.md")):
-        if (frontmatter(read(p)) or {}).get("type") == "area":
+    for p in sorted((vault / "02-Areas").glob("*.md")):
+        if p.is_file() and (frontmatter(read(p)) or {}).get("type") == "area":
             found.append(p)
     return found
+
+
+def active_streams(vault: Path = VAULT) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """(path, open next steps, latest log lines) of every hub whose status is `active`; a dangling link is skipped."""
+    for p in hubs(vault):
+        if not p.is_file():
+            continue
+        text = read(p)
+        if (frontmatter(text) or {}).get("status") != "active":
+            continue
+        nxt = [OPEN.match(ln).group(1) for ln in section_lines(text, NEXT) if OPEN.match(ln)]
+        yield p, nxt, latest(section_lines(text, LOG))
 
 
 def rel(p: Path) -> str:
@@ -404,6 +422,31 @@ def backup_remote_alert(vault: Path = VAULT) -> list[str]:
     return [f"WARN\tbackup-remote\t{warning}"] if warning else []
 
 
+FOLDER_CHECK_DAYS = 7   # a path that entered longer ago is counted, not shown
+
+
+def folder_check_alert(vault: Path = VAULT, now: float | None = None) -> list[str]:
+    """SHW-T01: one WARN row when names or projects the commit check refuses are in the history all the same (an
+    Obsidian backup, a commit no hook saw). Shows up to three paths of the last FOLDER_CHECK_DAYS days, a project first
+    and then the newest; the older ones are one count. Silent when folder_check is off or git fails."""
+    import folder_check
+    try:
+        found = [] if folder_check.setting(vault) == "off" else folder_check.report(vault)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    if not found:
+        return []
+    since = (time.time() if now is None else now) - FOLDER_CHECK_DAYS * 86400
+    recent = sorted((p for p in found if p.when >= since), key=lambda p: (p.finding.rule != "NEWP", -p.when))
+    paths = list(dict.fromkeys(p.finding.path for p in recent))
+    total = len({p.finding.path for p in found})
+    parts = [", ".join(folder_check.shown(p) for p in paths[:3])] if paths else []
+    if total > len(paths):
+        parts.append(f"{total - len(paths)} older than {FOLDER_CHECK_DAYS} days")
+    return [f"WARN\tfolder-check\t{total} name(s) or project(s) entered past the commit check: {'; '.join(parts)}. See "
+            "`AI-Agent/vault-python AI-Agent/scripts/folder_check.py --report` and tell the owner"]
+
+
 def team_watch_lines(vault: Path = VAULT, script: Path | None = None, timeout: int = 60) -> list[str]:
     """The lead's check of the new commits on main (S19c, T-4): team_watch.py's report under its own heading. Empty for
     anyone but the team lead. A crash, a timeout or an unexpected exit prints one warning; the start routine goes on."""
@@ -434,15 +477,143 @@ def print_team_watch() -> None:
     print("".join(f"{x}\n" for x in lines) + ("\n" if lines else ""), end="")
 
 
+def old_hooks_alert(vault: Path = VAULT) -> list[str]:
+    """One line when a hook of this vault does not surely keep a note marked `privacy: local` on this machine: a member
+    who edited a hook keeps the old file at an update (SHW-T51)."""
+    import privacy_local
+    if not (vault / ".git").exists():
+        return []
+    try:
+        old = privacy_local.old_hooks(vault)
+    except (privacy_local.Refused, OSError):
+        return []
+    if not old:
+        return []
+    names = ", ".join(f".githooks/{name}" for name in old)
+    return [f"WARN\told hooks\ta note marked privacy: local can go up to GitHub, because {names} may not look "
+            f"for such notes. Before the owner marks a note, run {privacy_local.DOCTOR} and do what it says about "
+            "the hooks"]
+
+
+OWN_FOLDERS = {"00-Inbox", "01-Projects", "02-Areas", "03-Resources", "04-Archive", "05-Zettelkasten", "06-MOCs",
+               "AI-Agent", "Attachments", "Private", "Templates"}   # the vault's; the rest comes from the manifest
+NEW_FOLDER_DAYS = 14   # a folder the owner keeps for good is named no longer than this after its first commit
+
+
+def _git_said(vault: Path, *args: str) -> str:
+    """What git prints for one question about paths; an OSError when it does not answer."""
+    r = run_git(vault, *args)
+    if r.returncode:
+        raise OSError(r.stderr)
+    return r.stdout
+
+
+def _as_git_says(name: str) -> str:
+    """A path as it compares between the disk and git's answer: a name in an old code page reads with the same
+    replacement signs, and neither the two forms of a letter nor its case make a difference."""
+    return unicodedata.normalize("NFC", os.fsencode(name).decode("utf-8", "replace")).casefold()
+
+
+def _not_ignored(vault: Path, folder: str, notes: set[str]) -> set[str]:
+    """`notes` without those that git ignores: no commit ever saves them (SHW-T67). A folder with a git of its own, at
+    any depth, is one entry in git's answer, `Old Vault/`, or `Old Vault` once it is saved; so a note stays when the
+    answer holds it or a folder above it, since the owner did not ask git to leave it out. `icase` finds a folder that
+    git still knows by its name in other letters."""
+    said = _git_said(vault, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
+                     f":(icase,literal){folder}")
+    known = {_as_git_says(x).rstrip("/") for x in said.split("\0")}
+    return {n for n in notes if any(_as_git_says(str(p)) in known for p in (n, *PurePosixPath(n).parents))}
+
+
+def _new_folder_notes(vault: Path, folder: str, old: int) -> tuple[set[str], set[str]]:
+    """The notes of a root folder and those of them that git has not saved; none when a commit of the folder is older
+    than `old`. A README, an Excalidraw drawing and what git ignores are not counted."""
+    from _vaultlib import is_readme, walk_vault
+    try:
+        notes = {(Path(at) / n).relative_to(vault).as_posix()
+                 for at, _, names in walk_vault(vault, folder) for n in names
+                 if n.endswith(".md") and not n.endswith(".excalidraw.md") and not is_readme(n)}
+    except OSError:   # a folder that cannot be read is left out, never a failed start
+        return set(), set()
+    path = f":(literal){folder}"
+    if not notes or _git_said(vault, "log", "--all", "-1", f"--before=@{old}", "--format=%h", "--", path).strip():
+        return set(), set()
+    notes = _not_ignored(vault, folder, notes)
+    above = len(_git_said(vault, "rev-parse", "--show-prefix").strip())   # git's paths start at its repository's root
+    status = _git_said(vault, "status", "--porcelain", "-z", "-uall", "--", path)
+    new = {_as_git_says(x[3 + above:]) for x in status.split("\0")}
+    return notes, {n for n in notes if _as_git_says(n) in new}
+
+
+def _outside_row(found: dict[str, int], unsaved: int) -> str:
+    """The NOTE row for the folders in `found`, each with its number of notes: the first three names and a count."""
+    from folder_check import shown
+    names = ", ".join(f"{shown(f)}/" for f in list(found)[:3])
+    more = f" and {len(found) - 3} more" if len(found) > 3 else ""
+    total, one = sum(found.values()), len(found) == 1
+    return (f"NOTE\t{names}{more}\t{total} note{'' if total == 1 else 's'}{', not saved yet' if unsaved else ''}. "
+            f"A sort that the owner asks for starts with a commit of {'this folder' if one else 'these folders'}. "
+            "Then each note moves to 00-Inbox, 01-Projects, 02-Areas, 03-Resources or 04-Archive, "
+            f"not to new folders in {'here' if one else 'them'}. "
+            "The steps: AI-Agent/skills/vault-writer/SKILL.md, section 8.")
+
+
+def outside_notes(vault: Path = VAULT, now: float | None = None) -> list[str]:
+    """SHW-T36: one NOTE row for the notes in a new root folder that is not the vault's own. It states how a sort that
+    the owner asks for goes (the save first, then the vault's folders), because an agent that only moves files does not
+    open the writer skill. New means: no commit of the folder is older than NEW_FOLDER_DAYS. In a team vault only this
+    member's unsaved notes count. Silent without a release manifest, which names the folders the release brought,
+    and where git does not answer."""
+    from owner_settings import team_mode_on
+    from release_files import listed_paths
+    found: dict[str, int] = {}
+    unsaved = 0
+    try:
+        shipped = listed_paths(vault)
+        if shipped is None:
+            return []
+        own = OWN_FOLDERS | {p.split("/", 1)[0] for p in shipped if "/" in p}
+        team = team_mode_on(vault)
+        old = int((time.time() if now is None else now) - NEW_FOLDER_DAYS * 86400)
+        for d in sorted(vault.iterdir()):
+            if d.name.startswith(".") or d.is_symlink() or not d.is_dir():
+                continue
+            if unicodedata.normalize("NFC", d.name) in own:
+                continue
+            notes, new = _new_folder_notes(vault, d.name, old)
+            if n := len(new if team else notes):
+                found[d.name] = n
+                unsaved += len(new)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [_outside_row(found, unsaved)] if found else []
+
+
+def print_outside_notes() -> None:
+    """Print the notes outside the vault's folders under a heading of their own; print nothing when there are none."""
+    print("".join(f"{x}\n" for x in outside_notes() for x in ("## notes outside the vault's folders", x, "")), end="")
+
+
+def print_local_files() -> None:
+    """Print what happened to the notes marked `privacy: local` since the last start, each line once (SHW-T05). A vault
+    with no such line, or with no git, prints nothing."""
+    import privacy_local
+    lines = privacy_local.session_lines(VAULT) if (VAULT / ".git").exists() else []
+    if lines:
+        print("\n".join(["## local files", *lines, ""]))
+
+
 def run_default(days: int = 7, full: bool = False):
     alerts = upgrade_alerts() + venv_lock_alert() + ledger_cutover_alert() + backup_stall_alert()
-    alerts += store_backup_alert() + backup_remote_alert()
+    alerts += store_backup_alert() + backup_remote_alert() + folder_check_alert() + old_hooks_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
             print(row)
         print()
     print_team_watch()
+    print_local_files()
+    print_outside_notes()
     # 1. Git: what changed, and when
     print(f"## git (last {days} days)")
     head = git("log", "-1", "--format=%h %ci %s").strip()
@@ -475,13 +646,7 @@ def run_default(days: int = 7, full: bool = False):
 
     # 3. Active work streams: next steps + latest progress, from the notes themselves
     print("\n## active work (status: active)")
-    for p in hubs():
-        text = read(p)
-        fm = frontmatter(text) or {}
-        if fm.get("status") != "active":
-            continue
-        nxt = [OPEN.match(l).group(1) for l in section_lines(text, NEXT) if OPEN.match(l)]
-        log = latest(section_lines(text, LOG))
+    for p, nxt, log in active_streams():
         for row in active_rows(rel(p), nxt, log, datetime.date.today(), full):
             print(row)
 

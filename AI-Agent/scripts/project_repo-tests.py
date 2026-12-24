@@ -17,10 +17,12 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import privacy_local as PL  # noqa: E402
 import project_repo as PR  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -168,12 +170,33 @@ ok(
     lines == [f"project\t{AR}\t1 unpushed commit(s), 1 uncommitted file(s)"],
     lines,
 )
-t0 = time.perf_counter()
-for _ in range(5):
+# The state line runs at each session start, once for each project. Its cost is the number of git calls and the work
+# beside them, so the calls are counted. The time is held to 100 ms or, where git itself starts slowly (Windows, or a
+# machine with other suites beside this one), to twice what as many of the plainest git calls take there.
+calls: list = []
+real_git = PR.git
+
+
+def counted(*a: object, **k: object) -> str:
+    calls.append(a)
+    return real_git(*a, **k)
+
+
+def seconds(fn: Callable) -> float:
+    t0 = time.perf_counter()
+    fn()
+    return time.perf_counter() - t0
+
+
+PR.git = counted
+try:
     PR.status(proj)
-per = (time.perf_counter() - t0) / 5
-# Windows starts each git process more slowly; one Windows CI run measured 116.8 ms
-limit = 0.25 if os.name == "nt" else 0.1
+finally:
+    PR.git = real_git
+ok("T8-status-takes-at-most-three-git-calls", 0 < len(calls) <= 3, calls)
+rounds = [(seconds(lambda: PR.status(proj)), seconds(lambda: real_git(proj, "--version"))) for _ in range(5)]
+per, plain = (min(column) for column in zip(*rounds, strict=True))  # the quietest of five: load only adds time
+limit = max(0.1, 2 * 3 * plain)
 ok("T8-status-under-100-ms-per-project", per < limit, f"{per * 1000:.1f} ms (limit {limit * 1000:.0f} ms)")
 rc, out = cli(v, "status")
 ok("T8b-status-table", rc == 0 and f"{AR}\t" in out and "\t1\t1\t" in out, out)
@@ -228,6 +251,29 @@ ok(
     and git(w / "01-Projects/Urban", "rev-list", "--count", "HEAD").strip() == "3",
     (out, git(w / "01-Projects/Urban", "log")),
 )
+
+# T13b (SHW-T05): a folder that holds a local file is not adopted; the refusal names it
+w = vault()
+note = w / "01-Projects/Urban/notes/health.md"
+note.write_text("---\ntype: note\nprivacy: local\n---\nmine\n", encoding="utf-8")
+before = (git(w, "ls-files"), PR.tree_hash(w / "01-Projects/Urban"))
+rc, out = cli(w, "adopt", "01-Projects/Urban", "--apply", "--confirm", "Urban")
+ok(
+    "T13b-a-folder-with-a-local-note-is-refused-by-name",
+    rc != 0
+    and "01-Projects/Urban/notes/health.md" in out
+    and not (w / "01-Projects/Urban/.git").exists()
+    and (git(w, "ls-files"), PR.tree_hash(w / "01-Projects/Urban")) == before,
+    (rc, out),
+)
+note.unlink()
+scan = w / "01-Projects/Urban/scan.pdf"
+scan.write_bytes(b"%PDF")
+exclude = w / ".git/info/exclude"
+exclude.parent.mkdir(exist_ok=True)
+exclude.write_text(PL.write_block("", ["01-Projects/Urban/scan.pdf"]), encoding="utf-8")
+rc, out = cli(w, "adopt", "01-Projects/Urban")
+ok("T13c-a-listed-attachment-is-refused-too", rc != 0 and "01-Projects/Urban/scan.pdf" in out, (rc, out))
 
 # T14-T16: doctor (P6/P7): an unmarked nested .git, the link guard, people named apart, frontmatter not counted, off
 (v / "03-Resources/clone").mkdir(parents=True)
@@ -365,7 +411,9 @@ ok(
     and len(bl) == 1
     and "git remote add origin" in bl[0]
     and "push without asking" in bl[0]
-    and " no " in bl[0],
+    and " no " in bl[0]
+    and "privacy: local" in bl[0]
+    and "ask the owner whether that repository is private" in bl[0],
     (rc, bl),
 )
 rc, bl = backup_lines(v, OWN.format(push="yes", backup="git@example.invalid:sam/vault.git"))
@@ -496,6 +544,44 @@ ok(
     and "bp-capstone/SKILL.md" in suggested(out),
     suggested(out),
 )
+
+# SHW-T06 step 7: the first branch of a project repository is main, whatever git's own default is
+home = Path(tempfile.mkdtemp(prefix="pr-home-"))
+TMP.append(home)
+(home / ".gitconfig").write_text("[init]\n\tdefaultBranch = master\n", encoding="utf-8")
+before_env = {k: ENV.get(k) for k in ("HOME", "XDG_CONFIG_HOME")}
+ENV.update(HOME=str(home), XDG_CONFIG_HOME=str(home))
+
+
+def branch(p: Path) -> str:
+    return git(p, "symbolic-ref", "--short", "HEAD").strip()
+
+
+probe = home / "probe"
+git(home, "init", "-q", str(probe))
+ok("B0-git-alone-would-name-it-master", branch(probe) == "master", branch(probe))
+v = vault()
+rc, out = cli(v, "new", "01-Projects/fresh")
+ok("B1-new-names-the-first-branch-main", rc == 0 and branch(v / "01-Projects/fresh") == "main", out)
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--apply", "--confirm", "Urban")
+ok("B2-adopt-of-a-folder-with-no-git-names-it-main", rc == 0 and branch(v / "01-Projects/Urban") == "main", out)
+v = vault()
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--keep-history", "--apply", "--confirm", "Urban")
+u = v / "01-Projects/Urban"
+ok(
+    "B3-adopt-with-keep-history-names-it-main-and-carries-the-split",
+    rc == 0 and branch(u) == "main" and git(u, "rev-list", "--count", "main").strip() == "3",
+    (out, git(u, "branch", "-a")),
+)
+for label, extra in (("plain", []), ("keep-history", ["--keep-history"])):
+    v = vault()
+    u = v / "01-Projects/Urban"
+    git(u, "init", "-q")
+    git(u, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    rc, out = cli(v, "adopt", "01-Projects/Urban", *extra, "--apply", "--confirm", "Urban")
+    ok(f"B4-a-folder-with-its-own-git-keeps-its-branch-{label}", rc == 0 and branch(u) == "trunk", (out, branch(u)))
+for k, val in before_env.items():
+    ENV.pop(k, None) if val is None else ENV.update({k: val})
 
 for t in TMP:
     shutil.rmtree(t, ignore_errors=True)

@@ -349,6 +349,14 @@ try:
     except ValueError:
         raised = True
     ok("T40-bad-mode-raises", raised)
+    fin = []   # SHW-T52: a release whose profile lost the line still has the release's value
+    for text in ("mode: vault\n", "mode: release\n", "mode: release\nmarkdown:\n  faults_in_notes: error\n"):
+        (prof_dir / "release_profile.yaml").write_text(text, encoding="utf-8")
+        fin.append(L.load_profile(TMP)["markdown"]["faults_in_notes"])
+    ok("T40b-faults-in-notes-by-mode", fin == ["error", "warn", "error"], fin)
+    bad_faults = [L.validate_profile(L._merge_patch(L._PROFILE_DEFAULTS, {"markdown": {"faults_in_notes": v}}))
+                  for v in ("off", True, [])]
+    ok("T40c-faults-in-notes-wrong-value", all(any("faults_in_notes" in e for e in x) for x in bad_faults), bad_faults)
     (prof_dir / "release_profile.yaml").write_text("checks:\n  disabled: [secrets]\n", encoding="utf-8")
     try:
         L.load_profile(TMP)
@@ -406,6 +414,29 @@ try:
             L._O200K_URL = _orig_url
             ok("T53-download-verifies-and-writes-atomically", _got is True and _dst.is_file()
                and _h.sha256(_dst.read_bytes()).hexdigest() == L._O200K_SHA256 and not [x for x in (TMP / "tk3").iterdir() if x != _dst])
+        # T53b-d (SHW-T55): a damaged file is fetched again; the download is a stub and the hash is that of its bytes
+        import io as _io55
+        import urllib.request as _ur
+        L.os.environ["TIKTOKEN_CACHE_DIR"] = str(TMP / "tk4")
+        (TMP / "tk4").mkdir()
+        _bad = TMP / "tk4" / _h.sha1(L._O200K_URL.encode()).hexdigest()
+        _open_real, _sha_real, _good = _ur.urlopen, L._O200K_SHA256, b"the whole vocabulary"
+        def _no_net(*a: object, **k: object) -> None:
+            raise OSError("no network")
+        try:
+            L._O200K_SHA256 = _h.sha256(_good).hexdigest()
+            for _name, _stub, _want in (
+                ("T53b-damaged-file-and-a-failed-download-keep-the-file", _no_net, (False, b"damaged")),
+                ("T53c-damaged-file-and-wrong-bytes-keep-the-file", lambda *a, **k: _io55.BytesIO(b"other"),
+                 (False, b"damaged")),
+                ("T53d-damaged-file-is-fetched-again", lambda *a, **k: _io55.BytesIO(_good), (True, _good)),
+            ):
+                _bad.write_bytes(b"damaged")
+                _ur.urlopen = _stub
+                _ans = (L.ensure_o200k_cache(timeout=0.1), _bad.read_bytes())
+                ok(_name, _ans == _want and list((TMP / "tk4").iterdir()) == [_bad], _ans)
+        finally:
+            _ur.urlopen, L._O200K_SHA256 = _open_real, _sha_real
     finally:
         L.os.environ.clear()
         L.os.environ.update(_env)
@@ -998,6 +1029,224 @@ try:
 except _sq.OperationalError:
     _gave_up = len(_n) == 3
 ok("T88b-other-errors-raise-at-once-and-a-lasting-lock-gives-up-after-the-attempts", _other_raised and _gave_up, (_other_raised, _gave_up))
+# T88c-e (SHW-T55): Windows refuses to delete a store that another process holds open
+_db55 = Path(tempfile.mkdtemp(prefix="vlib-t55-")) / "idx.sqlite3"
+_unlink55, _tries55 = Path.unlink, []
+def _store55(version: int, note: str) -> None:
+    """A store of the given version that holds one row."""
+    for suffix in ("", "-wal", "-shm"):
+        _unlink55(Path(str(_db55) + suffix), missing_ok=True)
+    c = L.get_vault_index_db(_db55)
+    c.execute("INSERT INTO vault_files (path, stem, stem_norm, updated_at) VALUES (?, 's', 's', 0)", (note,))
+    c.execute(f"PRAGMA user_version = {version}")
+    c.commit()
+    c.close()
+def _held55(times: int, meanwhile: L.Callable = lambda: None) -> L.Callable:
+    """Path.unlink that Windows refuses the first `times` times."""
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if str(self) == str(_db55):
+            _tries55.append(1)
+            if len(_tries55) <= times:
+                meanwhile()
+                raise PermissionError(13, "the file is in use", str(self))
+        return _unlink55(self, missing_ok=missing_ok)
+    return unlink
+def _open55(times: int, meanwhile: L.Callable = lambda: None) -> tuple:
+    """(the paths in the store or the error's name, its version, the tries, what was said)."""
+    import contextlib
+    import io
+    _tries55.clear()
+    said = io.StringIO()
+    Path.unlink = _held55(times, meanwhile)
+    try:
+        with contextlib.redirect_stderr(said):
+            c = L.get_vault_index_db(_db55, attempts=4, pause=0.0)
+        rows = [r[0] for r in c.execute("SELECT path FROM vault_files")]
+        got = (rows, c.execute("PRAGMA user_version").fetchone()[0])
+        c.close()
+    except PermissionError as exc:
+        got = (type(exc).__name__, None)
+    finally:
+        Path.unlink = _unlink55
+    return (*got, len(_tries55), said.getvalue().count("rebuilt"))
+_store55(1, "old.md")
+_got55 = _open55(2)
+ok("T88c-a-held-store-is-rebuilt-at-the-third-try", _got55 == ([], L.INDEX_SCHEMA_VERSION, 3, 1), _got55)
+_store55(1, "old.md")
+_got55 = _open55(99)
+ok("T88d-a-store-that-stays-held-ends-with-the-error-after-the-tries",
+   _got55 == ("PermissionError", None, 4, 0), _got55)
+_store55(1, "old.md")
+_got55 = _open55(1, lambda: _store55(L.INDEX_SCHEMA_VERSION, "made-by-the-other.md"))
+ok("T88e-a-store-that-another-audit-made-meanwhile-is-used",
+   _got55 == (["made-by-the-other.md"], L.INDEX_SCHEMA_VERSION, 1, 0), _got55)
+L.rmtree_force(_db55.parent)
+# --- SHW-T15: only setup fetches the tokenizer vocabulary; every other caller looks in the cache alone ---
+import hashlib as _h15
+import subprocess as _sp15
+
+_ROOT15 = Path(L.__file__).resolve().parents[2]
+_VOCAB_NAME = _h15.sha1(L._O200K_URL.encode()).hexdigest()
+_VOCAB_REAL = L.default_tiktoken_cache_dir() / _VOCAB_NAME
+_tmp15 = Path(tempfile.mkdtemp(prefix="vlib-t15-"))
+_env15, _sha15 = dict(os.environ), L._O200K_SHA256
+try:
+    _guard15 = L.ConnectionGuard()
+    ok("T89-guard-counts-a-connection-of-a-started-program", _guard15.catches_child() and _guard15.requests == [],
+       _guard15.requests)
+    os.environ.pop("STRATUM_SKIP_NET", None)
+    os.environ["TIKTOKEN_CACHE_DIR"] = str(_tmp15 / "none")
+    _got15 = L.ensure_o200k_cache(timeout=2)
+    ok("T89b-guard-counts-a-connection-of-this-process-and-setup-s-function-still-fetches",
+       _got15 is False and len(_guard15.requests) == 1, _guard15.requests)
+    _guard15 = L.ConnectionGuard()
+    L._O200K_SHA256 = _h15.sha256(b"ok-vocab").hexdigest()
+    os.environ["TIKTOKEN_CACHE_DIR"] = str(_tmp15 / "tk")
+    (_tmp15 / "tk").mkdir()
+    ok("T90-cached-missing-file-false", L.o200k_cached() is False)
+    (_tmp15 / "tk" / _VOCAB_NAME).write_bytes(b"damaged")
+    ok("T90b-cached-damaged-file-false", L.o200k_cached() is False)
+    (_tmp15 / "tk" / _VOCAB_NAME).write_bytes(b"ok-vocab")
+    ok("T90c-cached-published-hash-true", L.o200k_cached() is True)
+    for _unset in (None, ""):   # tiktoken looks elsewhere, or keeps no cache at all, unless the check names its folder
+        os.environ.pop("TIKTOKEN_CACHE_DIR", None)
+        if _unset is not None:
+            os.environ["TIKTOKEN_CACHE_DIR"] = _unset
+        L.o200k_cached()
+        ok(f"T90d-cached-names-its-folder-for-tiktoken-{_unset!r}",
+           os.environ.get("TIKTOKEN_CACHE_DIR") == str(L.default_tiktoken_cache_dir()))
+    ok("T90e-cached-never-connects", _guard15.requests == [], _guard15.requests)
+    if _VOCAB_REAL.is_file():
+        (_tmp15 / "home" / "tiktoken").mkdir(parents=True)
+        shutil.copy(_VOCAB_REAL, _tmp15 / "home" / "tiktoken" / _VOCAB_NAME)
+        _child15 = {k: v for k, v in os.environ.items() if k not in ("TIKTOKEN_CACHE_DIR", "DATA_GYM_CACHE_DIR")}
+        _child15.update(XDG_CACHE_HOME=str(_tmp15 / "home"), LOCALAPPDATA=str(_tmp15 / "home"), TMPDIR=str(_tmp15))
+        _code15 = ("import _vaultlib as L, tiktoken; print(L.o200k_cached(),"
+                   " len(tiktoken.get_encoding('o200k_base').encode('hello world')))")
+        _run15 = _sp15.run([sys.executable, "-c", _code15], cwd=Path(L.__file__).parent, env=_child15, check=False,
+                           capture_output=True, text=True, encoding="utf-8", timeout=60)
+        ok("T91-variable-unset-the-count-after-the-check-never-connects",
+           _run15.stdout.split() == ["True", "2"] and _guard15.requests == [],
+           (_run15.stdout, _run15.stderr[-200:], _guard15.requests))
+    else:
+        print(f"SKIP T91-variable-unset-the-count-after-the-check-never-connects: {L.VOCABULARY_MISSING}")
+finally:
+    L._O200K_SHA256 = _sha15
+    os.environ.clear()
+    os.environ.update(_env15)
+    shutil.rmtree(_tmp15, ignore_errors=True)
+
+
+def _calls15(node: ast.AST, names: set) -> list:
+    return [c for c in ast.walk(node) if isinstance(c, ast.Call)
+            and getattr(c.func, "attr", getattr(c.func, "id", "")) in names]
+
+
+def _leaves_when_missing(node: ast.AST, checks: set) -> bool:
+    """`if not <check>(): ... return` (or raise)."""
+    return (isinstance(node, ast.If) and isinstance(node.test, ast.UnaryOp) and isinstance(node.test.op, ast.Not)
+            and node.test.operand in _calls15(node.test, checks) and isinstance(node.body[-1], (ast.Return, ast.Raise)))
+
+
+def _encodings15(src: str) -> tuple:
+    """(every line that calls get_encoding, those with no cache check before them in their function)."""
+    tree = ast.parse(src)
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    checks = {"o200k_cached", "_vocabulary_cached"}
+    checks |= {f.name for f in funcs for r in ast.walk(f)
+               if isinstance(r, ast.Return) and r.value is not None and r.value in _calls15(r, checks)}
+    calls = _calls15(tree, {"get_encoding"})
+    safe = {id(c) for f in funcs for c in _calls15(f, {"get_encoding"})
+            if any(_leaves_when_missing(n, checks) and n.lineno < c.lineno for n in ast.walk(f))}
+    return [c.lineno for c in calls], [c.lineno for c in calls if id(c) not in safe]
+
+
+def _shipped_python() -> list:
+    """The Python files the release ships: from the export plan here, every one on disk in an installed release."""
+    if not (_ROOT15 / "AI-Agent" / "config" / "export-manifest.yaml").is_file():
+        found = [Path(d) / f for d, _, fs in L.walk_vault(_ROOT15, "AI-Agent") for f in fs if f.endswith(".py")]
+        return sorted(found)
+    import export_release as E
+    overlay = _ROOT15 / "AI-Agent" / "release-overlay"
+    names = [p for p, (action, _, _) in E.classify(_ROOT15)["files"].items() if action != "drop" and p.endswith(".py")]
+    return [overlay / p if (overlay / p).is_file() else _ROOT15 / p for p in sorted(names)]
+
+
+_found15 = {f.name: _encodings15(f.read_text(encoding="utf-8")) for f in _shipped_python()}
+_bare15 = {n: bare for n, (_, bare) in _found15.items() if bare}
+_with15 = {n for n, (calls, _) in _found15.items() if calls}
+ok("T92-no-shipped-file-reaches-the-tokenizer-without-the-check",
+   not _bare15 and _with15 == {"audit.py", "decision_ledger.py", "g04_search.py", "g07_tokens.py", "validate.py"},
+   (_bare15, _with15))
+_planted15 = "def f(t):\n    import tiktoken\n    return tiktoken.get_encoding('o200k_base').encode(t)\n"
+_late15 = _planted15 + "\n\ndef g():\n    if not o200k_cached():\n        return 0\n    return f('')\n"
+ok("T92b-a-bare-call-is-found", _encodings15(_planted15)[1] == [3] and _encodings15(_late15)[1] == [3],
+   (_encodings15(_planted15), _encodings15(_late15)))
+
+# --- SHW-T15: a colon inside an unquoted value gets the key, the line in the file and the corrected line ---
+_AR15 = _U(r"\u0627\u0644\u062e\u0637\u0629: \u0627\u0644\u062e\u0637\u0648\u0629")
+_BS15 = chr(92)
+_FIXED15 = {   # case: (block, key, line in the file, the value as typed, the corrected line)
+    "plain": ("summary: Plan: the first step", "summary", 2, "Plan: the first step",
+              'summary: "Plan: the first step"'),
+    "double-quote": ('summary: Plan: the "first" step', "summary", 2, 'Plan: the "first" step',
+                     f'summary: "Plan: the {_BS15}"first{_BS15}" step"'),
+    "windows-path": (f"summary: C:{_BS15}temp: note", "summary", 2, f"C:{_BS15}temp: note",
+                     f'summary: "C:{_BS15}{_BS15}temp: note"'),
+    "arabic": (f"summary: {_AR15}", "summary", 2, _AR15, f'summary: "{_AR15}"'),
+    "colon-at-the-end": ("summary: Plan:", "summary", 2, "Plan:", 'summary: "Plan:"'),
+    "colon-and-tab": ("summary: Plan:\tthe step", "summary", 2, "Plan:\tthe step", 'summary: "Plan:\tthe step"'),
+    "second-key": ("tags:\n  - a\ntitle: One: two\nx: 1", "title", 4, "One: two", 'title: "One: two"'),
+    "nested-key": ("a:\n  b: One: two\n  c: 1", "b", 3, "One: two", '  b: "One: two"'),
+}
+_KEPT15 = {   # the text stays the YAML error's first line: the corrected line would be wrong, or would not be enough
+    "tab-in-the-indentation": "a:\n\tb: 1",
+    "unclosed-quote": 'summary: "Plan',
+    "the-next-line-is-deeper": "summary: Things to buy:\n  - milk",
+    "the-next-line-goes-on": "summary: Plan: the first\n\n  and the second",
+    "the-next-line-is-a-deeper-comment": "summary: Plan: x\n  # a remark",
+    "a-list-under-the-key": "summary: Things to buy:\n- milk",
+    "the-line-itself-goes-on-a-value": "summary: the first\n  second: third: fourth",
+    "a-second-line-with-a-colon": "title: One: two\nsummary: Plan: x",
+    "a-list": "tags: [a: b: c]",
+    "an-open-list": "tags: [a, b\nsummary: Plan: x",
+    "a-map": "tags: {a: b: c}",
+    "a-quoted-value": 'summary: "Plan": the step',
+    "a-list-item": "tags:\n  - Plan: the: step",
+}
+_FINE15 = {
+    "repeated-key": ("a: 1\na: 2", {"a": 2}),
+    "quoted-value": ('summary: "Plan: x"', {"summary": "Plan: x"}),
+    "url": ("source: https://example.com/a", {"source": "https://example.com/a"}),
+    "time": ("at: 10:30\nb: 10:30 today", {"at": 630, "b": "10:30 today"}),
+}
+_loader15 = L._YAML_LOADER
+try:
+    for _ld in dict.fromkeys((L.yaml.SafeLoader, getattr(L.yaml, "CSafeLoader", L.yaml.SafeLoader))):
+        L._YAML_LOADER = _ld
+        for _case, (_raw, _key, _line, _typed, _good) in _FIXED15.items():
+            _err = L.load_frontmatter(_raw)[1]
+            _back = L.yaml.load(_good.strip(), Loader=_ld)
+            ok(f"T93-colon-{_case}-{_ld.__name__}",
+               _err.startswith(f"key {_key!r}, line {_line} of the file: ") and _err.endswith(f": {_good}")
+               and "\n" not in _err and _back == {_key: _typed}, (_err, _back))
+        for _case, _raw in _KEPT15.items():
+            try:
+                L.yaml.load(_raw, Loader=_ld)
+                _want = "no error"
+            except L.yaml.YAMLError as _e:
+                _want = str(_e).splitlines()[0]
+            _err = L.load_frontmatter(_raw)[1]
+            ok(f"T94-text-kept-{_case}-{_ld.__name__}", _err == _want, (_err, _want))
+        for _case, (_raw, _want) in _FINE15.items():
+            ok(f"T95-no-error-{_case}-{_ld.__name__}", L.load_frontmatter(_raw) == (_want, ""),
+               L.load_frontmatter(_raw))
+        _note15 = L.parse("---\ntags:\n  - a\nsummary: Plan: x\n---\n\n# T\n")
+        ok(f"T96-the-number-is-the-line-of-the-note-{_ld.__name__}", "line 4 of the file" in _note15.fm_error,
+           _note15.fm_error)
+finally:
+    L._YAML_LOADER = _loader15
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"VAULTLIB-TESTS {P}/{len(R)}")
 for name, c, got in R:

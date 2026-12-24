@@ -9,6 +9,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _vaultlib import VOCABULARY_MISSING, ConnectionGuard, o200k_cached
+
+# Without the vocabulary no program may try to fetch it (SHW-T15); the guard starts before the import below.
+GUARD = None if o200k_cached() else ConnectionGuard()
 import g03_session as G
 
 R = []
@@ -17,6 +21,10 @@ R = []
 def ok(name, cond, got=""):
     R.append((name, bool(cond), got))
 
+
+# Without the vocabulary a stand-in count (length / 4) serves every case but a comparison of two real counts.
+if GUARD:
+    G.tokens_of = lambda text: len(text) // 4
 
 TMP = Path(tempfile.mkdtemp())
 G.MEMLOG = TMP / "session-memory.jsonl"
@@ -106,7 +114,11 @@ ok("T13-git-compact", "head abc1234 msg" in body and "uncommitted 1 files" in bo
 ok("T14-tokens", w["warmstart_tokens"] == w["handoff_tokens"] + w["compact_tokens"], str(w))
 
 # T15: full state tokens > compact tokens (compression happened)
-ok("T15-compression", w["full_tokens"] > w["compact_tokens"], f"full={w['full_tokens']} compact={w['compact_tokens']}")
+if GUARD:
+    print(f"SKIP T15-compression: {VOCABULARY_MISSING}")
+else:
+    ok("T15-compression", w["full_tokens"] > w["compact_tokens"],
+       f"full={w['full_tokens']} compact={w['compact_tokens']}")
 
 # T16: ms is a non-negative float
 ok("T16-ms", isinstance(w["ms"], float) and w["ms"] >= 0, str(w["ms"]))
@@ -137,6 +149,10 @@ ok("T22-help-rc0", _cli("--help").returncode == 0 and _cli("-h").returncode == 0
 ok("T23-unknown-flag-rc2", _cli("--bogus").returncode == 2)
 ok("T24-mem-bad-subcommand-rc2", _cli("mem", "nonsense").returncode == 2)
 ok("T25-mem-check-without-file-rc2", _cli("mem", "check").returncode == 2)
+
+if GUARD:
+    ok("guard: a connection of a started program is counted", GUARD.catches_child())
+    ok("guard: nothing connected while the vocabulary is missing", not GUARD.requests, GUARD.requests)
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"G03-TESTS {P}/{len(R)}")

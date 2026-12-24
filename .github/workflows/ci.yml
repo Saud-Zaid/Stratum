@@ -8,15 +8,19 @@ on:
 permissions:
   contents: read
 
+# No job and no step may fail and still look green: nothing here has `continue-on-error`, no matrix stops at its first
+# failure, and a command whose failure bash would swallow writes its output to a file first. The release is published
+# after .github/scripts/ci_results.py has read the result of every job named here.
+# This file ships with the release: the condition keeps its jobs from running in a member's own repository.
 jobs:
   test:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Windows is experimental in the beta: its result is shown but does not fail the build
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     env:
       PYTHONUTF8: "1"
       UV_NO_EDITABLE: "1"   # uv run would otherwise re-install the project editable (.pth)
@@ -35,29 +39,157 @@ jobs:
         # the --no-editable install must keep working when the folder carries the hidden flag that breaks editable .pth files
         if: runner.os == 'macOS'
         run: chflags -R hidden .venv
+      - name: Make an empty temp folder for the tests
+        # --temp-check looks for new names in it; the system's own folder is used by other programs of the runner too
+        shell: bash
+        run: mkdir "$RUNNER_TEMP/t"
       - name: Run the tests (macOS and Linux)
+        # --allow-skip names the files that have to skip here; any other skip fails, and so does a file left in the temp folder
+        # --timeout: vault_doctor-tests.py takes three minutes on a busy Linux machine, too near the default of 280 seconds,
+        # and the suite of the local files starts Python 2,000 times on a Mac and on Windows
         if: runner.os != 'Windows'
-        run: .venv/bin/python AI-Agent/scripts/run_tests.py
+        env:
+          TMPDIR: ${{ runner.temp }}/t
+          TEMP: ${{ runner.temp }}/t
+          TMP: ${{ runner.temp }}/t
+        run: >-
+          .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 1500
+          --allow-skip AI-Agent/scripts/export_release-tests.py
       - name: Run the tests (Windows)
         if: runner.os == 'Windows'
-        run: .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py
-      - name: Run the tests without UTF-8 mode (Windows)
-        # shows what a console without PYTHONUTF8 would hit; the job is experimental on Windows, so it informs and does not block
-        if: runner.os == 'Windows'
-        continue-on-error: true
         env:
-          PYTHONUTF8: ""
-        run: .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py
+          TMPDIR: ${{ runner.temp }}/t
+          TEMP: ${{ runner.temp }}/t
+          TMP: ${{ runner.temp }}/t
+        run: >-
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
+          --allow-skip AI-Agent/scripts/export_release-tests.py
+          --allow-skip AI-Agent/scripts/team_watch-tests.py
       - name: Run the pre-commit hook
+        if: ${{ !cancelled() }}   # a failed test must not hide what the next steps find
         shell: bash
         run: |
           git config user.name ci
           git config user.email ci@example.invalid
           sh .githooks/pre-commit
       - name: Check the README (blocking here; warn-only in the commit hook)
+        if: ${{ !cancelled() }}
         run: uv run --no-project python AI-Agent/scripts/readme_check.py
       - name: Audit the dependencies
+        if: ${{ !cancelled() }}
         run: uvx pip-audit
+
+  # A Windows console without UTF-8 mode, which is what a member has: text files and pipes default to cp1252 there.
+  test-no-utf8:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 40
+    runs-on: windows-latest
+    env:
+      UV_NO_EDITABLE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install the locked environment
+        run: uv sync --locked --no-dev --no-editable
+      - name: Run the setup script
+        run: .\setup.ps1
+      - name: Make an empty temp folder for the tests
+        # --temp-check looks for new names in it; the system's own folder is used by other programs of the runner too
+        shell: bash
+        run: mkdir "$RUNNER_TEMP/t"
+      - name: Run the tests without UTF-8 mode
+        env:
+          TMPDIR: ${{ runner.temp }}/t
+          TEMP: ${{ runner.temp }}/t
+          TMP: ${{ runner.temp }}/t
+        run: >-
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
+          --allow-skip AI-Agent/scripts/export_release-tests.py
+          --allow-skip AI-Agent/scripts/team_watch-tests.py
+
+  # The release's archive, packed once: a runner that starts from nothing has no library to pack it with.
+  package:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    env:
+      UV_NO_EDITABLE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Pack this checkout
+        run: |
+          uv run python AI-Agent/scripts/export_release.py --package --dist "$RUNNER_TEMP/release"
+          cp VERSION release_manifest.json "$RUNNER_TEMP/release/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            ${{ runner.temp }}/release/full.zip
+            ${{ runner.temp }}/release/VERSION
+            ${{ runner.temp }}/release/release_manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # A new user, from a clone and from the ZIP: install from nothing, save through the hook, connect a backup repository.
+  # The environment is a member's: no PYTHONUTF8 and no UV_NO_EDITABLE, which the trial checks. The zip legs have no
+  # setup-uv: the runner's own Python starts the trial, and setup installs uv (--install-tools).
+  new-user:
+    timeout-minutes: 40
+    needs: [package]
+    if: ${{ !cancelled() && github.repository == 'Saud-Zaid/Stratum' }}   # the clone legs need no archive, so a failed package job must not hide them
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        source: [clone, zip]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the clone leg pushes this checkout to a stand-in of the public repository
+      - uses: astral-sh/setup-uv@v7
+        if: matrix.source == 'clone'
+      - uses: actions/download-artifact@v8
+        if: matrix.source == 'zip'
+        with:
+          name: release
+          path: release-under-test
+      - name: A new user from a clone (macOS and Linux)
+        if: runner.os != 'Windows' && matrix.source == 'clone'
+        run: python3 .github/scripts/member_trial.py new-user --source clone
+      - name: A new user from a clone (Windows)
+        if: runner.os == 'Windows' && matrix.source == 'clone'
+        run: python .github/scripts/member_trial.py new-user --source clone
+      - name: A new user from the ZIP (macOS and Linux)
+        if: runner.os != 'Windows' && matrix.source == 'zip'
+        run: >-
+          python3 .github/scripts/member_trial.py new-user --source zip --install-tools
+          --archive release-under-test/full.zip --expect release-under-test
+      - name: A new user from the ZIP (Windows)
+        if: runner.os == 'Windows' && matrix.source == 'zip'
+        run: >-
+          python .github/scripts/member_trial.py new-user --source zip --install-tools
+          --archive release-under-test/full.zip --expect release-under-test
+
+  # A member of the last published release updates to this checkout: private notes still go up, local ones stay.
+  update-from-published:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Update from the published release (macOS and Linux)
+        if: runner.os != 'Windows'
+        run: python3 .github/scripts/member_trial.py update --from-release v1.0.0-beta.12
+      - name: Update from the published release (Windows)
+        if: runner.os == 'Windows'
+        run: python .github/scripts/member_trial.py update --from-release v1.0.0-beta.12
 
   # The update a member runs, between two builds of this checkout (S14 D19): this checkout is packed as release N and
   # installed as a member does, notes are edited and committed through the vault's hook, a next version N+1 is packed
@@ -65,12 +197,13 @@ jobs:
   # AI-Agent/scripts/upgrade_core.py). The update must keep the member's lines, raise no conflict, keep the hook
   # executable, commit through the member's hook, and the framework backup must restore the bytes from before it.
   update-from-last-release:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     env:
       PYTHONUTF8: "1"
       UV_NO_EDITABLE: "1"
@@ -84,7 +217,9 @@ jobs:
         run: uv run python AI-Agent/scripts/export_release.py --package --dist "$RUNNER_TEMP/n"
       - name: Pack a next version N+1 from the same tree, with one changed note
         run: |
-          mkdir -p "$RUNNER_TEMP/next" && git archive HEAD | (cd "$RUNNER_TEMP/next" && tar -x)
+          mkdir -p "$RUNNER_TEMP/next"
+          # cd, not tar -C: on Windows tar reads the backslashes of the path as escapes
+          git archive HEAD | (cd "$RUNNER_TEMP/next" && tar -x)
           uv run python - "$RUNNER_TEMP/next" "$RUNNER_TEMP/n1" <<'PY'
           import re, sys
           from pathlib import Path
@@ -102,9 +237,14 @@ jobs:
         run: |
           # python -m zipfile, not unzip (not assumed on Windows); it drops the 0755 bits, which setup gives back
           uv run --no-project python -m zipfile -e "$RUNNER_TEMP/n/full.zip" "$RUNNER_TEMP/n-x"
-          mv "$RUNNER_TEMP"/n-x/stratum-* "$RUNNER_TEMP/vault" && cd "$RUNNER_TEMP/vault"
-          git init -q && git config user.name ci && git config user.email ci@example.invalid
-          git add -A && git commit -q -m "release N as installed"
+          # one command a line: bash goes on after a failure on the left of &&
+          mv "$RUNNER_TEMP"/n-x/stratum-* "$RUNNER_TEMP/vault"
+          cd "$RUNNER_TEMP/vault"
+          git init -q
+          git config user.name ci
+          git config user.email ci@example.invalid
+          git add -A
+          git commit -q -m "release N as installed"
           if [ "$RUNNER_OS" = "Windows" ]; then pwsh -File setup.ps1; else sh ./setup.sh; fi
           tr -d '\r\n' < VERSION > "$RUNNER_TEMP/old-version"
           # S16 P12 (the P0 case): a project repository with its own git, marked and ignored, whose note breaks the
@@ -113,10 +253,12 @@ jobs:
           export GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.invalid GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.invalid
           "$py" AI-Agent/scripts/project_repo.py new 01-Projects/team-site
           printf '# Meeting\nNo frontmatter: the vault rules do not apply here.\n' > 01-Projects/team-site/meeting.md
-          git -C 01-Projects/team-site add -A && git -C 01-Projects/team-site commit -q -m meeting
+          git -C 01-Projects/team-site add -A
+          git -C 01-Projects/team-site commit -q -m meeting
           printf '\nA line the member adds.\n' >> README.md
           printf '\nmy-private/\n' >> .gitignore
-          git add -A && git commit -q -m "member notes" 2>&1 | tee "$RUNNER_TEMP/member.log"
+          git add -A
+          git commit -q -m "member notes" 2>&1 | tee "$RUNNER_TEMP/member.log"
           grep -q "GATE CLEAR blocking=0" "$RUNNER_TEMP/member.log"
       - name: Update to N+1 with the vault's own engine
         run: |
@@ -125,15 +267,20 @@ jobs:
           VAULT="$PWD" "$py" -B AI-Agent/scripts/upgrade_core.py --from "$RUNNER_TEMP/n1/full.zip" --yes | tee "$RUNNER_TEMP/update.log"
           grep -q "UPGRADE verify: GATE CLEAR" "$RUNNER_TEMP/update.log"
           if grep -q "CONFLICT" "$RUNNER_TEMP/update.log"; then echo "the update raised a conflict" >&2; exit 1; fi
-          grep -q "A line the member adds." README.md && grep -qx "my-private/" .gitignore
+          grep -q "A line the member adds." README.md
+          grep -qx "my-private/" .gitignore
           grep -q "A line the next release adds." GETTING-STARTED.md
           if [ "$RUNNER_OS" != "Windows" ]; then test -x .githooks/pre-commit; fi
-          test -z "$(git -C 01-Projects/team-site status --porcelain)"   # S16: the update changes no project file
-          grep -qx "01-Projects/team-site/" .gitignore && test -z "$(git ls-files 01-Projects/team-site)"
+          git -C 01-Projects/team-site status --porcelain > "$RUNNER_TEMP/site-status"
+          test ! -s "$RUNNER_TEMP/site-status"   # S16: the update changes no project file
+          grep -qx "01-Projects/team-site/" .gitignore
+          git ls-files 01-Projects/team-site > "$RUNNER_TEMP/site-files"
+          test ! -s "$RUNNER_TEMP/site-files"
       - name: Commit the update through the member's own hook
         run: |
           cd "$RUNNER_TEMP/vault"
-          git add -A && git commit -q -m "update" 2>&1 | tee "$RUNNER_TEMP/commit.log"
+          git add -A
+          git commit -q -m "update" 2>&1 | tee "$RUNNER_TEMP/commit.log"
           grep -q "GATE CLEAR blocking=0" "$RUNNER_TEMP/commit.log"   # the hook really ran (git skips a non-executable hook with a hint only)
       - name: Undo returns the bytes from before the update
         run: |
@@ -146,5 +293,10 @@ jobs:
           # misreads staged deletions); paths and bytes only: setup gives the hook, the wrapper and itself their
           # executable bits, so their modes differ from what a mode-dropping unzip committed
           git add -A   # .venv and the backups are git-ignored
-          diff <(git ls-tree -r --format='%(objectname) %(path)' HEAD~1 | grep -v ' \.vault-release/') \
-               <(git ls-files --format='%(objectname) %(path)' | grep -v ' \.vault-release/')
+          # each list goes to a file first: a git that fails stops the step, and so does an empty list
+          git ls-tree -r --format='%(objectname) %(path)' HEAD~1 > "$RUNNER_TEMP/before.all"
+          git ls-files --format='%(objectname) %(path)' > "$RUNNER_TEMP/after.all"
+          grep -v ' \.vault-release/' "$RUNNER_TEMP/before.all" > "$RUNNER_TEMP/before.txt"
+          grep -v ' \.vault-release/' "$RUNNER_TEMP/after.all" > "$RUNNER_TEMP/after.txt"
+          test -s "$RUNNER_TEMP/before.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt"

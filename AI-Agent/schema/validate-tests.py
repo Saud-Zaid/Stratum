@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -138,27 +141,49 @@ def test_ledger_detects_folder_missing() -> None:
             bk.rename(p)
 
 
-def test_ledger_detects_log_missing():
-    log = validate.VAULT / "AI-Agent" / "state" / "injection-log.jsonl"
-    bk_log = log.with_suffix(".jsonl.bak")
-    log.rename(bk_log)
-    try:
-        rc, msg = validate.check_ledger()
+def _ledger_copy(root: Path, mode: str) -> Path:
+    """The files the ledger check reads, copied to `root` with `team mode: <mode>` and no injection log. The vault this
+    runs in may be in team mode, where a missing log is allowed, and a colleague's clone has no log at all."""
+    src, dst = validate.VAULT / "AI-Agent", root / "AI-Agent"
+    for d in ("schema", "scripts"):
+        shutil.copytree(src / d, dst / d, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(src / "state" / "ledger", dst / "state" / "ledger")
+    shutil.copy(src / "g06_baseline.json", dst / "g06_baseline.json")
+    owner = re.sub(r"(?m)^- team mode\b.*\n?", "", (src / "owner.md").read_text(encoding="utf-8"))
+    line = f"- team mode (a team shares this vault, yes or no): {mode}\n"
+    (dst / "owner.md").write_text(owner.rstrip("\n") + "\n" + line, encoding="utf-8")
+    return dst
+
+
+def _ledger_check(agent: Path) -> tuple[int, str]:
+    """The ledger check of a copy, in its own process: the modules it loads take their paths from their own folder."""
+    cmd = [sys.executable, str(agent / "schema" / "validate.py"), "--target", "ledger"]
+    r = subprocess.run(cmd, cwd=agent.parent, capture_output=True, encoding="utf-8", errors="replace", check=False)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_ledger_detects_log_missing() -> None:
+    with _tmpdir() as d:
+        rc, msg = _ledger_check(_ledger_copy(Path(d), "no"))
         assert rc == 2 and "injection log missing" in msg, (rc, msg)
-    finally:
-        bk_log.rename(log)
 
 
-def test_ledger_detects_baseline_mismatch():
-    orig_bytes = validate.BASELINE.read_bytes()
-    data = json.loads(orig_bytes.decode("utf-8"))
-    try:
+def test_ledger_allows_log_missing_in_team_mode() -> None:
+    with _tmpdir() as d:
+        rc, msg = _ledger_check(_ledger_copy(Path(d), "yes"))
+        assert rc == 0 and "team mode keeps the injection log" in msg, (rc, msg)
+
+
+def test_ledger_detects_baseline_mismatch() -> None:
+    with _tmpdir() as d:
+        agent = _ledger_copy(Path(d), "no")
+        log = agent / "state" / "injection-log.jsonl"   # with its opening line, so the check gets as far as the numbers
+        log.write_text('{"kind": "static_childhood", "tokens": 443}\n', encoding="utf-8")
+        data = json.loads((agent / "g06_baseline.json").read_text(encoding="utf-8"))
         data["metrics"]["static_childhood_tokens"] = 999
-        validate.BASELINE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        rc, msg = validate.check_ledger()
-        assert rc == 2 and "baseline" in msg, (rc, msg)
-    finally:
-        validate.BASELINE.write_bytes(orig_bytes)
+        (agent / "g06_baseline.json").write_text(json.dumps(data), encoding="utf-8")
+        rc, msg = _ledger_check(agent)
+        assert rc == 2 and "does not match baseline 999" in msg, (rc, msg)
 
 
 def test_pl_passes():

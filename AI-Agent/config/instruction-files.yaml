@@ -7,9 +7,11 @@ files:
   - {path: AGENTS.md, owner: owner, review_by: 2027-06-16}
   - {path: CLAUDE.md, owner: owner, review_by: 2027-06-16}
   - {path: .cursor/rules/stratum.mdc, owner: owner, review_by: 2027-06-16}
+  - {path: .gemini/settings.json, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/handoff.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/rules.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/owner.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/team-mode.md, owner: owner, review_by: 2027-06-16}
   - {path: 03-Resources/Second-Brain-User-Guide.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/agent-launch/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/blueprints/SKILL.md, owner: owner, review_by: 2027-06-16}

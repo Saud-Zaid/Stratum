@@ -58,8 +58,10 @@ def repo(files: dict) -> Path:
     return root
 
 
-def check(root: Path, writes: dict, owner: str | None = None) -> tuple:
-    """Stage writes (and an owner.md), pipe the staged diff into the tool: (exit code, stdout)."""
+def check(root: Path, writes: dict, owner: str | None = None, **extra: str) -> tuple:
+    """Stage writes (and an owner.md), pipe the staged diff into the tool: (exit code, stdout).
+
+    extra: more environment."""
     for rel, text in writes.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
@@ -75,7 +77,7 @@ def check(root: Path, writes: dict, owner: str | None = None) -> tuple:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=ENV,
+        env=ENV | extra,
         check=False,
     )
     return r.returncode, r.stdout
@@ -127,6 +129,13 @@ rc, out = check(
 ok("T9-owner-switch-warn-warns", rc == 0 and "Alpha" in out, (rc, out))
 rc, out = check(repo(BASE), {"00-Inbox/n.md": "# n\nmore\n", "01-Projects/top.md": "x\n"})
 ok("T10-outside-a-project-folder-ignored", rc == 0 and out == "", (rc, out))
+rc, out = check(
+    repo(BASE | {odd: note("Gamma")}),
+    {odd: note("Gamma", "- 2026-12-16 — done\n"), "01-Projects/Beta/sub/part.md": "# Part\n\ny\n"},
+    PYTHONIOENCODING="cp1252",
+    PYTHONUTF8="0",
+)
+ok("T11-the-diff-is-read-as-utf-8-in-a-cp1252-console", rc == 0 and "Beta" in out and "Gamma" not in out, (rc, out))
 
 F, Pn = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"PROGRESS-CHECK-TESTS {Pn}/{len(R)}")

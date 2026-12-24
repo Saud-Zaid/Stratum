@@ -203,6 +203,36 @@ try:
         (_r.returncode, _r.stdout[-400:], _r.stderr[-200:]),
     )
 
+    # SHW-T04: one line that counts plugins and files and says how many are enabled, each read from its own list
+    v8 = vault()
+    pair = json.loads(json.dumps(lock))
+    pair["plugins"]["off"] = json.loads(json.dumps(lock["plugins"]["demo"]))
+    for pid in pair["plugins"]:
+        (v8 / ".obsidian/plugins" / pid).mkdir(parents=True)
+        (v8 / ".obsidian/plugins" / pid / "main.js").write_bytes(MAIN)
+        (v8 / ".obsidian/plugins" / pid / "manifest.json").write_bytes(MANI)
+    (v8 / "lock.json").write_text(json.dumps(pair), encoding="utf-8")
+
+    def count_line(*enabled: str) -> str:
+        """The count line of --check when community-plugins.json enables `enabled`."""
+        (v8 / ".obsidian/community-plugins.json").write_text(json.dumps(list(enabled)), encoding="utf-8")
+        out = cli("--check", "--lock", str(v8 / "lock.json"), root=v8).stdout.splitlines()
+        return next((ln for ln in out if ln.startswith("INSTALL-PLUGINS ")), "")
+
+    ok4 = "4 files: ok"
+    got = count_line("demo", "not-in-the-lock")
+    ok("T23-the-line-counts-plugins-enabled-and-files", got == f"INSTALL-PLUGINS 2 plugins (1 enabled), {ok4}", got)
+    got = count_line("demo", "off")
+    ok("T24-the-enabled-number-follows-the-enabled-list", got == f"INSTALL-PLUGINS 2 plugins (2 enabled), {ok4}", got)
+    (v8 / ".obsidian/plugins/off/main.js").unlink()
+    (v8 / ".obsidian/plugins/off/manifest.json").unlink()
+    got = count_line("demo")
+    ok(
+        "T25-a-failed-plugin-is-counted-as-one-plugin",
+        got == "INSTALL-PLUGINS 2 plugins (1 enabled), 4 files: 1 plugin failed",
+        got,
+    )
+
     # S6 B2 (D5, D14): setup offline on a tree whose modes were dropped (a zipfile extract) finishes, lists the retry
     # and leaves the hook, the wrapper and setup itself executable; uv and the venv's Python are stand-ins
     if os.name != "nt" and shutil.which("sh") and shutil.which("git"):

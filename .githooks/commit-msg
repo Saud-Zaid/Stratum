@@ -1,0 +1,27 @@
+#!/bin/sh
+# commit-msg (SHW-T05): the name of a note marked `privacy: local` leaves the commit message. Obsidian Git lists the
+# changed files there before pre-commit takes such a note out of the commit. Git gives the message file as $1.
+HOOKDIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+cd "$ROOT" || exit 1
+# The library beside this hook holds the check for local notes: with none, or an older one, the commit stops (SHW-T05).
+if [ -f "$HOOKDIR/stratum-hooklib.sh" ]; then . "$HOOKDIR/stratum-hooklib.sh"; fi
+if ! command -v stratum_privacy >/dev/null 2>&1; then
+  echo "error: the commit is stopped: $HOOKDIR/stratum-hooklib.sh is missing or from an older release, and without it a" \
+    "note marked privacy: local could go up. Nothing is lost. fix: copy the whole .githooks folder of your release there" \
+    "(it is in full.zip), or, if .githooks in your vault is whole, run: git config core.hooksPath .githooks" >&2
+  exit 1
+fi
+VAULT="$ROOT"
+PYTHONUTF8=1
+PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export VAULT PYTHONUTF8 PATH
+if [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+elif [ -x .venv/Scripts/python.exe ]; then
+  PY=.venv/Scripts/python.exe
+else
+  PY=AI-Agent/vault-python
+fi
+stratum_privacy commit "$PY" AI-Agent/scripts/privacy_local.py message "$1" || exit 1
+exit 0

@@ -7,12 +7,16 @@ def _U(s):
     return s.encode("ascii").decode("unicode_escape")
 
 
+from _vaultlib import VAULT, VOCABULARY_MISSING, ConnectionGuard, force_utf8_stdio, o200k_cached, parse
+
+# Without the vocabulary the audit measures no tokens, and no program may try to fetch it (SHW-T15). The guard starts
+# before the imports below, so it sees them too.
+GUARD = None if o200k_cached() else ConnectionGuard()
 import audit
 try:
     import club_rules  # audit imports it lazily (T-02b), so the test imports it itself
 except ImportError:   # a release does not ship the club rules
     club_rules = None
-from _vaultlib import VAULT, parse
 
 R = []
 
@@ -30,6 +34,14 @@ def aok(name, cond, got=""):
         ok(name, cond, got)
     else:
         print(f"SKIP {name}: no Arabic locale in this tree")
+
+
+def vok(name: str, cond: object, got: object = "") -> None:
+    """ok(), run only where the tokenizer vocabulary is installed."""
+    if GUARD:
+        print(f"SKIP {name}: {VOCABULARY_MISSING}")
+    else:
+        ok(name, cond, got)
 
 
 def rules(path, text, checks=("links", "adr")):
@@ -259,6 +271,22 @@ ok("katex: block math passes", katex_of("$$\ne = mc^2\n$$") == [])
 ok("katex: escaped dollar passes", katex_of("price is \\$5 only") == [])
 ok("katex: dollar in inline code passes", katex_of("run `grep $HOME` now") == [])
 ok("katex: dollar in fence passes", katex_of("```bash\necho $HOME\n```") == [])
+# SHW-T84: a finding names the real line and column, and the properties at the top hold none
+for _kname, _ktext, _kwant in (
+        ("after a code block of five lines", "a\n```\n1\n2\n3\n```\nit cost $5\n", [(7, 9)]),
+        ("after a formula block of several lines", "$$\nx\ny\n$$\nit cost $5\n", [(5, 9)]),
+        ("after inline code", "run `ls -la` for $5\n", [(1, 18)]),
+        ("after an escaped sign", "\\$4 or $5\n", [(1, 8)]),
+        ("on two lines", "one $5\ntwo $6\n", [(1, 5), (2, 5)]),
+        ("twice on one line", "from $5 to $10\n", []),
+        ("around a code block, on its fence lines", "a $5 ```\nx\n``` b $6\n", []),
+        ("in the properties", '---\nprice: "$5"\n---\nText.\n', []),
+        ("in the text under the properties", '---\nprice: "$5"\n---\nIt cost $6.\n', [(4, 9)]),
+        ("under two lines that hold no properties", "---\n---\nIt cost $6.\n", [(3, 9)]),
+        ("between two rules in the text", "Text.\n\n---\nIt cost $6.\n---\n", [(4, 9)]),
+        ("under a header that is never closed", "---\nprice: $5\n", [(2, 8)])):
+    _kgot = [(f[3], int(f[5].split("(column ")[1].split(")")[0])) for f in katex_of(_ktext)]
+    ok(f"katex: a dollar sign {_kname}", _kgot == _kwant, _kgot)
 _A.read = _orig_read
 
 # --- T-02b: profile gating, lazy rule imports, genesis HEAD, overlay skip ---
@@ -331,12 +359,16 @@ try:
         _roots2.append(v)
         return _run_audit(v, "--check", "g06", "--min", "info")
     o_off = _ops_vault(0)
-    ok("T-02d: ceiling off keeps the drift rule on operations.md", "G06-tokens-loaded" in o_off and "G06-ops-ceiling" not in o_off, o_off[-300:])
+    vok("T-02d: ceiling off keeps the drift rule on operations.md",
+        "G06-tokens-loaded" in o_off and "G06-ops-ceiling" not in o_off, o_off[-300:])
     o_low = _ops_vault(100)
-    ok("T-02d: over the ceiling warns G06-ops-ceiling and skips the drift rule",
-       "G06-ops-ceiling" in o_low and not [l for l in o_low.splitlines() if "G06-tokens-loaded" in l and "operations_md_tokens" in l], o_low[-300:])
+
+    def _drift(out: str) -> list[str]:
+        return [row for row in out.splitlines() if "G06-tokens-loaded" in row and "operations_md_tokens" in row]
+    vok("T-02d: over the ceiling warns G06-ops-ceiling and skips the drift rule",
+        "G06-ops-ceiling" in o_low and not _drift(o_low), o_low[-300:])
     o_hi = _ops_vault(25000)
-    ok("T-02d: under the ceiling is silent", "G06-ops-ceiling" not in o_hi and not [l for l in o_hi.splitlines() if "G06-tokens-loaded" in l and "operations_md_tokens" in l], o_hi[-300:])
+    vok("T-02d: under the ceiling is silent", "G06-ops-ceiling" not in o_hi and not _drift(o_hi), o_hi[-300:])
 finally:
     for _r in _roots2:
         _shutil.rmtree(_r, ignore_errors=True)
@@ -765,7 +797,422 @@ try:
 finally:
     _shutil.rmtree(_skv, ignore_errors=True)
 
+# --- SHW-T51: the audit is the guard behind a pre-commit that a member edited ---
+import privacy_local as _PL
+
+_LN = "---\ntype: note\nprivacy: %s\n---\n# N\nmy own text\n"
+_SURE = '#!/bin/sh\n"$PY" AI-Agent/scripts/privacy_local.py %s || exit 1\n'
+_lgenv = {k: v for k, v in _os.environ.items() if not k.startswith("GIT_")}
+_LQ = _LN % "private" + "\nprivacy: local\n"
+_lv = _tmp_vault(_PROF % "[]", {"00-Inbox/my health.md": _LN % "local", "00-Inbox/how.md": _LQ})
+
+
+def _lgit(*a: str) -> str:
+    _who = ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null")
+    return _sp.run(["git", "-C", str(_lv), *_who, *a], capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", env=_lgenv, check=True).stdout
+
+
+def _laudit() -> tuple:
+    env = dict(_lgenv, VAULT=str(_lv))
+    r = _sp.run([_sys.executable, str(_P(_A.__file__)), "--no-cache", "--check", "secrets", "--ratchet"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120, check=False)
+    return r.returncode, r.stdout
+
+
+def _lhook(name: str, text: str) -> None:
+    (_lv / ".githooks").mkdir(exist_ok=True)
+    (_lv / ".githooks" / name).write_text(text, encoding="utf-8")
+    (_lv / ".githooks" / name).chmod(0o755)
+
+
+try:
+    _l0 = _laudit()
+    ok("local notes: silent where there is no git repository", _l0[0] == 0 and "LOCAL-" not in _l0[1], _l0)
+    _lgit("init", "-q", "-b", "main")
+    _lhook("pre-commit", "#!/bin/sh\nAI-Agent/vault-python AI-Agent/scripts/audit.py --ratchet || exit 1\n")
+    _lgit("add", "00-Inbox")
+    _l1 = _laudit()
+    _lcmd = _PL.COMMAND + " set '00-Inbox/my health.md'"
+    ok("local notes: an error with an old pre-commit, for the note that says so in its header alone",
+       _l1[0] == 1 and "error\tLOCAL-in-git\t00-Inbox/my health.md" in _l1[1] and "how.md" not in _l1[1]
+       and _lcmd in _l1[1], _l1)
+    _lt = _l1[1].rstrip("\n").split("\n")
+    _lfirst = "Nothing was saved to GitHub: this backup was stopped."
+    _lat = max(i for i, x in enumerate(_lt) if x.startswith(_lfirst) or i == 0)
+    _lb = "\n".join(_lt[_lat:-1])
+    _lparts = ("Nothing was saved to GitHub", "00-Inbox/my health.md is marked to stay", "Nothing is lost")
+    _lp = [_lb.find(w) for w in (*_lparts, "tell your agent", _lcmd, "still on GitHub")]
+    ok("local notes: the plain words are in their order, with no word of git", -1 not in _lp and _lp == sorted(_lp)
+       and not [w for w in ("index", "hook", "ratchet", "staged") if w in _lb.lower()], (_lp, _lb))
+    ok("local notes: the plain words are the last lines", _lt[_lat - 1] == "" and len(_lt) - _lat == 7
+       and _lt[-1].startswith("For a technical reader") and "  " + _lcmd in _lt[_lat:], _lt[_lat:])
+    _lhook("pre-commit", _SURE % "--staged")
+    _l2 = _laudit()
+    ok("local notes: a warning and exit 0 with the new pre-commit", _l2[0] == 0 and "warn\tLOCAL-in-git" in _l2[1]
+       and "GATE CLEAR" in _l2[1] and "Nothing was saved" not in _l2[1], _l2)
+    _lgit("rm", "-q", "--cached", "00-Inbox/my health.md")
+    _lgit("commit", "-q", "-m", "no local note")
+    ok("local notes: nothing to say when the index holds none", "LOCAL-" not in _laudit()[1])
+    _arab = "00-Inbox/" + _U(r"\u0635\u062d\u062a\u064a") + ".md"
+    for _rel in ("00-Inbox/my health.md", _arab, "00-Inbox/gone.md"):
+        (_lv / _rel).write_text(_LN % "local", encoding="utf-8")
+        _lgit("add", "-f", _rel)
+    (_lv / "00-Inbox/gone.md").unlink()
+    _lhook("pre-commit", "#!/bin/sh\nexit 0\n")
+    _l3 = _laudit()
+    _lrun = [x[2:] for x in _l3[1][_l3[1].index("Nothing was saved"):].split("\n") if x.startswith("  ")]
+    _lpy = f'#!/bin/sh\nexec "{_P(_sys.executable).as_posix()}" "$@"\n'
+    (_lv / "AI-Agent/vault-python").write_text(_lpy, encoding="utf-8")
+    (_lv / "AI-Agent/vault-python").chmod(0o755)
+    (_lv / "AI-Agent/scripts").mkdir()
+    for _m in ("privacy_local.py", "_vaultlib.py", "owner_settings.py"):
+        _shutil.copy(_P(_A.__file__).parent / _m, _lv / "AI-Agent/scripts" / _m)
+    _lenv = _lgenv | {"VAULT": str(_lv)}
+    _lrs = [_sp.run(["sh", "-c", x], cwd=_lv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    env=_lenv, check=False) for x in _lrun]
+    _lrc = [(r.returncode, r.stderr) for r in _lrs]
+    _lgit("add", "-A", "00-Inbox")
+    _l4 = _laudit()
+    ok("local notes: the printed lines, run as they are, clear the error, also after git add -A",
+       _l3[0] == 1 and len(_lrun) == 3 and [c for c, _e in _lrc] == [0, 0, 0] and _l4[0] == 0
+       and "LOCAL-" not in _l4[1] and (_lv / _arab).is_file(), (_lrun, _lrc, _l4))
+    (_lv / ".git" / "HEAD").unlink()
+    _l5 = _laudit()
+    ok("local notes: what cannot be read is an error, not a silence",
+       _l5[0] == 1 and "LOCAL-unread" in _l5[1] and "Traceback" not in _l5[1], _l5)
+finally:
+    _shutil.rmtree(_lv, ignore_errors=True)
+
+# --- SHW-T52: a fault in a member's note stops no save where the profile says `faults_in_notes: warn` ---
+_NREL = "mode: release\nlanguage: en\n"   # no line for the setting: the release's own value holds (an edited profile)
+_NKEY = "gh" + "p_" + "Zk3vQ9pLw7Rt2Xy8Nb4Mc6Hj1Fd5Gs0AqWe7"
+_NFORM = {
+    "dup": ("R1-dup", "# T\n\n## same\n\nx\n\n## same\n\ny\n"),
+    "glued": ("R13-glued", "I ate two [[dup]]s today.\n"),
+    "open": ("R13-unbalanced", "I wanted to write [[ but forgot\n"),
+    "gone": ("R12-missing", "# T\n\nSee [[#Old part]].\n"),
+    "nested": ("R12-nested", "See [[dup#T#same]].\n"),
+    "yaml": ("FM-yaml", "---\ntitle: Meeting: the budget\n---\nText.\n"),
+    "team1": ("FM-team-format", "---\nteam: Marketing\n---\nText.\n"),
+    "team2": ("FM-team-link", "---\nteam:\n  - Ann\n---\nText.\n"),
+    "team3": ("FM-team-missing", "---\nteam:\n  - '[[No One]]'\n---\nText.\n"),
+    "team4": ("FM-team-location", "---\nteam:\n  - '[[dup]]'\n---\nText.\n"),
+    "curl": ("G13-free-curl", "curl is allowed on the school wifi.\n"),
+    "browser": ("G13-unsafe-browser", "browserRunCodeUnsafe is a long word.\n"),
+    "channel": ("G13-local-classify", "How to classify a channel on YouTube.\n"),
+    "waive": ("D14-waiver-format", "---\naudit_waive: yes\n---\nText.\n"),
+}
+_NSAFE = {
+    "key": ("SECRET-", f"token: {_NKEY}\n"),
+    "bidi": ("BIDI-control", "a \u202bpasted\u202c line\n"),
+    "bom": ("BOM-midfile", "# A\n\ntext\n\n\ufeff# B\n"),
+}
+_NAR = _U(r"\u062f\u0641\u062a\u0631")
+_NDUP, _NYAML, _NBAD = _NFORM["dup"][1], _NFORM["yaml"][1], _NSAFE["key"][1]
+_NGUIDE = "03-Resources/Second-Brain-User-Guide.md"
+_nroots: list = []
+
+
+def _nvault() -> _P:
+    root = _tmp_vault(_NREL, {"seed.md": "# Seed\n"})
+    _nroots.append(root)
+    (root / "release_manifest.json").write_text('{"files": {"%s": "x", "AGENTS.md": "x"}}' % _NGUIDE, encoding="utf-8")
+    _ngit(root, "init", "-q", "-b", "main")
+    _ngit(root, "add", "-A")
+    _ngit(root, "commit", "-q", "-m", "start")
+    return root
+
+
+def _ngit(root: _P, *a: str) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null")
+    return _sp.run(["git", "-C", str(root), *who, *a], capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", env=_lgenv, check=True).stdout
+
+
+def _nput(root: _P, files: dict, add: bool = False) -> None:
+    for name, body in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(body, encoding="utf-8")
+    if add:
+        _ngit(root, "add", "-f", "--", *files)
+
+
+def _naudit(root: _P, more: str = "") -> tuple[dict, list, int, str]:
+    """({(path, rule): severity} of the errors and warnings, the NOTE lines, exit code, output) of the commit gate."""
+    checks = "headings,frontmatter,links,g13,waivers,schema,secrets" + more
+    args = ("--no-cache", "--ratchet", "--limit", "9999", "--check", checks)
+    r = _sp.run([_sys.executable, str(_P(_A.__file__)), *args],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=dict(_lgenv, VAULT=str(root)),
+                timeout=120, check=False)
+    rows = [x.split("\t") for x in r.stdout.splitlines() if x.startswith(("error\t", "warn\t"))]
+    found = {(x[2].rsplit(":", 1)[0], x[1]): x[0] for x in rows}
+    return found, [x for x in r.stdout.splitlines() if x.startswith("NOTE ")], r.returncode, r.stdout + r.stderr
+
+
+def _nsoft(root: _P, *faults: tuple[str, str]) -> list[str]:
+    """What soften_notes makes of an error (path, rule) in the vault, with its own git. This suite runs at each save of
+    a member's note, so only the first three cases below start the whole audit."""
+    def git(*a: str) -> str | None:
+        r = _sp.run(["git", "-C", str(root), "-c", "core.quotepath=off", *a], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", env=_lgenv, check=False)
+        return r.stdout if r.returncode == 0 else None
+    return [f[0] for f in _A.soften_notes([("error", r, p, 1, "", "") for p, r in faults], root, git)[0]]
+
+
+def _nsev(found: dict, path: str, rule: str) -> str:
+    return next((s for (p, r), s in found.items() if p == path and r.startswith(rule)), "absent")
+
+
+try:
+    # 1. notes that git does not hold: they stop no save, also with an Arabic name or signs in it that git reads
+    _nv = _nvault()
+    _nall = {f"my-notes/{k}.md": v for k, v in (_NFORM | _NSAFE).items()}
+    _nput(_nv, {k: b for k, (_r, b) in _nall.items()} | {f"my-notes/{_NAR}.md": _NBAD})
+    if _os.name != "nt":   # Windows has no such names
+        _nput(_nv, {"my-notes/a[b]*c.md": _NBAD, ":a.md": _NBAD})
+    _nput(_nv, {"00-Inbox/old.md": _NYAML, "01-Projects/p/notes/old.md": _NBAD})
+    _n1, _nl, _nrc, _no = _naudit(_nv)
+    _nbad = {k: _nsev(_n1, k, r) for k, (r, _b) in _nall.items() if _nsev(_n1, k, r) != "warn"}
+    ok("notes: each fault in a note that git does not hold is a warning", not _nbad and _nrc == 0, (_nbad, _no[-600:]))
+    ok("notes: so is one with an Arabic name, and one in a sorted folder",
+       [_nsev(_n1, p, "") for p in (f"my-notes/{_NAR}.md", "00-Inbox/old.md", "01-Projects/p/notes/old.md")]
+       == ["warn"] * 3 and "error" not in _n1.values(), _n1)
+    ok("notes: a note outside the save gets no line of its own", _nl == [], _nl)
+
+    # 2. the same notes in the save: a fault of form is a warning with its line, the three others stop it
+    _ngit(_nv, "add", "-A", "my-notes")
+    _n2, _nl, _nrc, _no = _naudit(_nv)
+    _nbad = {k: _nsev(_n2, f"my-notes/{k}.md", r) for k, (r, _b) in _NFORM.items()}
+    ok("notes: a fault of form in a saved note is a warning", set(_nbad.values()) == {"warn"}, _nbad)
+    _nmiss = [k for k in _NFORM if sum(x.startswith(f"NOTE my-notes/{k}.md:") for x in _nl) != 1]
+    ok("notes: each of them has its line, before the audit's list", not _nmiss and len(_nl) == len(_NFORM)
+       and _no.index("NOTE ") < _no.index("\nAUDIT "), (_nmiss, _nl))
+    ok("notes: the line says that nothing is stopped, and where a link to a repeated heading leads",
+       all("This stops no save; the words stay as they are." in x for x in _nl)
+       and [x for x in _nl if "dup.md:7: a heading is there more than once (lines 3,7); a link to it leads to the first"
+            in x], _nl[:2])
+    _nbad = {k: _nsev(_n2, f"my-notes/{k}.md", r) for k, (r, _b) in _NSAFE.items()}
+    ok("notes: a key, hidden direction signs and a byte-order mark in a saved note stop the save",
+       _nrc == 1 and set(_nbad.values()) == {"error"}
+       and _nsev(_n2, f"my-notes/{_NAR}.md", "SECRET-") == "error", _nbad)
+    ok("notes: a file that git does not hold is still loose beside them",
+       _nsev(_n2, "01-Projects/p/notes/old.md", "SECRET-") == "warn", _n2)
+
+    # 3. folders where a header is asked for, and the files that instruct an agent
+    _nv = _nvault()
+    _nput(_nv, {p + "a.md": _NDUP for p in ("my-notes/", "00-Inbox/", "01-Projects/p/notes/")}
+          | {"my-notes/y.md": _NYAML, "00-Inbox/y.md": _NYAML, "my-notes/old/AGENTS.md": _NDUP,
+             "my-notes/older/AGENTS.md": _NYAML}, add=True)
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a repeated heading is a warning in every folder of notes", all(
+        _nsev(_n3, p + "a.md", "R1-dup") == "warn" for p in ("my-notes/", "00-Inbox/", "01-Projects/p/notes/")), _n3)
+    ok("notes: a header that does not parse passes only where no header is asked for",
+       (_nsev(_n3, "my-notes/y.md", "FM-yaml"), _nsev(_n3, "00-Inbox/y.md", "FM-yaml"), _nrc)
+       == ("warn", "error", 1), _n3)
+    ok("notes: an AGENTS.md inside a member's old notes is a note", (_nsev(
+        _n3, "my-notes/old/AGENTS.md", "R1"), _nsev(_n3, "my-notes/older/AGENTS.md", "FM-yaml"))
+        == ("warn", "warn"), _n3)
+    # an old AGENTS.md has a class by its name, so a property of its own is an unknown one; its folder asks for none
+    _nold = "---\n%s: x\n---\n# A\n"
+    _nkeys = {"title": "warn", "audience": "warn", "privacy": None, "Privacy": "error", "privcy": "error",
+              "privacy_": "error", "pravicy": "error", "private": "error", "prive": "error"}
+    _nv = _nvault()
+    _nput(_nv, {f"my-notes/{i}/AGENTS.md": _nold % k for i, k in enumerate(_nkeys)}
+          | {p: _nold % "zz" for p in ("01-Projects/p/AGENTS.md", "01-Projects/p/notes/n.md")}, add=True)
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    _ngot = {k: _nsev(_n3, f"my-notes/{i}/AGENTS.md", "FM-unknown") for i, k in enumerate(_nkeys)}
+    ok("notes: a property of a member's own in an old AGENTS.md is a warning, a misspelt `privacy` is not",
+       {k: v for k, v in _ngot.items() if k != "privacy"} == {k: v for k, v in _nkeys.items() if v}, _ngot)
+    ok("notes: such a property is said in a line", [x.split(": ")[0] for x in _nl] == [
+        "NOTE my-notes/0/AGENTS.md:1", "NOTE my-notes/1/AGENTS.md:1"], _nl)
+    ok("notes: an unknown property elsewhere is an error", all(_nsev(_n3, p, "FM-unknown") == "error" for p in (
+        "01-Projects/p/AGENTS.md", "01-Projects/p/notes/n.md")), _n3)
+    # a slip in `privacy: local`: the privacy step cannot read it, so the note would go up (checker-c, M1)
+    _nslips = {"no-colon": ("title: My year\nprivacy local", 3), "indented": ("title: My year\n privacy: local", 3),
+               "misspelt": ("title: Me: my year\nprivcy: local", 3), "value": ("privacy: lokal\ntitle: a: b", 2),
+               "longer": ("title: a: b\nnote-privacy: local", 3), "private": ("title: a: b\nprivate - local", 3),
+               "word": ("title: a: b\nprivacy: here only", 3), "first": ("local: yes\ntitle: a: b", 2),
+               "see": ("title: a: b\nvisibility: local", 3), "equals": ("title: a\nnote-privacy = local", 3),
+               "arabic": ("title: a: b\n" + _U(r"\u062e\u0635\u0648\u0635\u064a\u0629") + ": local", 3)}
+    _nplain = {"budget": "title: Meeting: the budget", "place": "title: a: b\nplace: the shop, local",
+               "read": "title: Privacy: what I read", "tags": "title: a: b\ntags: local",
+               "own": "title: a: b\nprivacy: private", "personal": "title: a: b\nprivacy: personal",
+               "yes": "title: a: b\nprivate: yes", "ends": "title: Food: eat local", "is": "title: a: b\nis_local: 1",
+               "topics": "title: a: b\ntopics: [privacy, law]", "lessons": "title: a: b\nprivate lessons: on Monday",
+               "notebook": f"title: a: b\n{_NAR}: local"}
+    _nv = _nvault()
+    _nput(_nv, {f"my-notes/{k}.md": f"---\n{h}\n---\n# A\n" for k, (h, _l) in _nslips.items()}
+          | {f"my-notes/{k}.md": f"---\n{h}\n---\n# A\n" for k, h in _nplain.items()}
+          | {"my-notes/s/AGENTS.md": "---\nmy_privacy: local\n---\n# A\n"}, add=True)
+    _nput(_nv, {"my-notes/loose.md": "---\ntitle: a: b\nprivacy local\n---\n# A\n"})
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    _ngot = {k: _nsev(_n3, f"my-notes/{k}.md", "FM-yaml") for k in (*_nslips, *_nplain, "loose")}
+    ok("notes: a broken header with a slip in `privacy: local` is an error, a plain one is not", _nrc == 1 and _ngot
+       == dict.fromkeys(_nslips, "error") | dict.fromkeys((*_nplain, "loose"), "warn"), _ngot)
+    ok("notes: so is `my_privacy: local` in an old AGENTS.md",
+       _nsev(_n3, "my-notes/s/AGENTS.md", "FM-unknown") == "error", _n3)
+    _nstop = {x.split(": ")[0] for x in _no.splitlines() if x.startswith("STOP ")
+              and "keep the note on this machine" in x and "`privacy: local`" in x and "`git add`" in x}
+    ok("notes: the save names the note and the line of the slip", _nstop == {"STOP my-notes/s/AGENTS.md:2"} | {
+        f"STOP my-notes/{k}.md:{n}" for k, (_h, n) in _nslips.items()}, _nstop)
+    _nheld = [(f"my-notes/{k}.md", "FM-yaml") for k in _nslips]
+    ok("notes: a slip is an error in a staged note", _nsoft(_nv, *_nheld) == ["error"] * len(_nheld))
+    _ngit(_nv, "commit", "-q", "-m", "held")
+    ok("notes: a slip in a note that git holds and that is not in this save is a warning",
+       _nsoft(_nv, *_nheld) == ["warn"] * len(_nheld), _nsoft(_nv, *_nheld))
+    _nmute = _A.soften_notes([("error", r, p, 1, "", "") for p, r in _nheld], _nv, lambda *a: None)[0]
+    ok("notes: when git does not say what is in the save, a slip is an error", {f[0] for f in _nmute} == {"error"})
+    # the same slip in a header that can be read, where nothing else is wrong (standards-b); beside it what must pass
+    _nslips = {"value": "privacy: lokal", "key": "privcy: local", "private": "private: local"}
+    _npass = {"public": "privacy: public", "yes": "private: yes", "primary": "primary: local",
+              "see": "visibility: local", "right": "privacy: local",
+              "comment": "privacy: private  # not local",
+              "values": "privacy: private # personal, private, shareable or local",
+              "tags": "private_tags: [local, food]", "school": "private school: the local one",
+              "vocal": "private lessons: vocal", "car": "private car: loyal customer card",
+              "policy": "privacy-policy: https://x.invalid/local"}
+    _nin = ("00-Inbox/", "01-Projects/p/notes/")   # folders whose notes have a class
+    _nat = {f"my-notes/{k}.md": 3 for k in _nslips} | {p + "slip.md": 2 for p in _nin}
+    _nv = _nvault()
+    _nput(_nv, {f"my-notes/{k}.md": f"---\ntitle: a\n{h}\n---\n# A\n" for k, h in (_nslips | _npass).items()}
+          | {p + "slip.md": "---\nprivacy: lokal\n---\n# A\n" for p in _nin}
+          | {p + "right.md": "---\nprivacy: local\n---\n# A\n" for p in _nin}
+          | {_NGUIDE: "---\nprivacy: lokal\n---\n# A\n", "AI-Agent/x.md": "---\nprivacy: lokal\n---\n# A\n"}, add=True)
+    _nput(_nv, {"my-notes/loose.md": "---\nprivcy: local\n---\n# A\n"})
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a slip in `privacy: local` alone in a saved note is an error, words near it are not", _nrc == 1 and
+       {p for p, r in _n3 if r == "LOCAL-slip"} == set(_nat), _n3)
+    ok("notes: the save names its line too, once", sorted(x.split(": ")[0] for x in _no.splitlines()
+        if x.startswith("STOP ")) == sorted(f"STOP {p}:{n}" for p, n in _nat.items()), _no[:900])
+    # what goes up is the text that was added: a note outside the save stops nothing, and a file that was corrected
+    # and not added again does (checker-c, M3 and M4)
+    _nbad = {"lokal": "privacy: lokal", "broken": "title: My year\nprivacy local",
+             "see": "title: a: b\nvisibility: local"}
+    _nbad = {f"my-notes/{k}.md": f"---\n{h}\n---\n# A\n" for k, h in _nbad.items()}
+    _nv = _nvault()
+    _nput(_nv, _nbad | {f"my-notes/edited-{i}.md": "# A\n" for i in range(3)}, add=True)
+    _ngit(_nv, "commit", "-q", "-m", "held")
+    _nput(_nv, {f"my-notes/edited-{i}.md": b for i, b in enumerate(_nbad.values())})
+    _nput(_nv, {"my-notes/next.md": "# N\n"}, add=True)
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a held note with a slip, untouched or edited and not added, stops no save", _nrc == 0
+       and "STOP " not in _no and "LOCAL-slip" not in _no, _no[:900])
+    _ngit(_nv, "rm", "-q", "--cached", "my-notes/lokal.md")
+    ok("notes: nor does a note with a slip that is taken out of git", _naudit(_nv)[2] == 0)
+    _nput(_nv, {"my-notes/one.md": _nbad["my-notes/lokal.md"]}, add=True)
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a slip stops a save alone", _nrc == 1
+       and [k for k, v in _n3.items() if v == "error"] == [("my-notes/one.md", "LOCAL-slip")], _no[:900])
+    _nv = _nvault()
+    _nput(_nv, _nbad, add=True)
+    _nput(_nv, dict.fromkeys(_nbad, "---\nprivacy: local\n---\n# A\n"))
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a slip that was corrected in the file and not added again is an error", _nrc == 1
+       and {p for p, r in _n3 if r == "LOCAL-slip"} == set(_nbad), _no[:900])
+    _nagent = ("AGENTS.md", "01-Projects/p/AGENTS.md", "01-Projects/p/CLAUDE.md", _NGUIDE, "AI-Agent/skills/x/SKILL.md")
+    for _nadd in (False, True):   # a file that an update brought is not in git yet
+        _nv = _nvault()
+        _nput(_nv, dict.fromkeys(_nagent, _NDUP), add=_nadd)
+        _n4 = _nsoft(_nv, *((p, "R1-dup") for p in _nagent))
+        ok(f"notes: a fault in a file that instructs, or that the release ships, is an error (staged: {_nadd})",
+           _n4 == ["error"] * 5, _n4)
+
+    # 4. what stops a save today still does
+    _nv = _nvault()
+    _nput(_nv, {"my-notes/held.md": "# A\n", "my-notes/k.md": _NBAD}, add=True)
+    (_nv / "my-notes/k.md").rename(_nv / "my-notes/k2.md")
+    _n5 = _nsoft(_nv, ("my-notes/k2.md", "SECRET-entropy"), ("my-notes/k2.md", "R1-dup"))
+    ok("notes: a staged key that was renamed on the disk stops the save", _n5 == ["error", "warn"], _n5)
+    _nv = _nvault()
+    _nput(_nv, {"my-notes/held.md": "# A\n"}, add=True)
+    _ngit(_nv, "commit", "-q", "-m", "held")
+    _nput(_nv, {"my-notes/new.md": _NBAD})
+    _nboth = (("my-notes/held.md", "SECRET-entropy"), ("my-notes/new.md", "SECRET-entropy"),
+              ("my-notes/new.md", "R1-dup"))
+    _n5 = _nsoft(_nv, *_nboth)
+    ok("notes: a key in a note that git holds stops the save, staged or not", _n5 == ["error", "warn", "warn"], _n5)
+    for _nname, _ntext in (("no manifest", ""), ("a broken manifest", "{"), ("an empty manifest", '{"files": {}}')):
+        (_nv / "release_manifest.json").write_text(_ntext, encoding="utf-8")
+        if not _ntext:
+            (_nv / "release_manifest.json").unlink()
+        ok(f"notes: with {_nname} each fault is an error", _nsoft(_nv, *_nboth) == ["error"] * 3)
+    (_nv / "release_manifest.json").write_text('{"files": {"AGENTS.md": "x"}}', encoding="utf-8")
+    (_nv / ".git/HEAD").unlink()
+    _n6 = _nsoft(_nv, *_nboth)
+    ok("notes: when git gives no answer, a key is an error and a fault of form stays a warning",
+       _n6 == ["error", "error", "warn"], _n6)
+    _shutil.rmtree(_nv / ".git", ignore_errors=True)
+    ok("notes: so it is without a repository", _nsoft(_nv, *_nboth) == ["error", "error", "warn"])
+    _none = [("error", "R1-dup", "my-notes/a.md", 1, "", "")]
+    _nreal, _A.VAULT = _A.VAULT, _nv
+    try:
+        _n7 = [_A.note_faults(_none, {"markdown": {"faults_in_notes": v}})[0][0][0] for v in ("error", "warn")]
+    finally:
+        _A.VAULT = _nreal
+    ok("notes: with the value `error` a fault of form is an error", _n7 == ["error", "warn"], _n7)
+    _nask: list = []
+    ok("notes: when git answers no question about the files, or only some, none is loose", _A._not_held(
+        lambda *a: "" if "diff" in a else _nask.append(a) or ("n1.md\0" if len(_nask) == 1 else None),
+        [f"n{i}.md" for i in range(150)]) == set() and len(_nask) == 2, _nask[:1])
+
+    # 5. a header that does not parse and says local: the privacy step takes text and name out of the commit
+    _nv = _nvault()
+    _nput(_nv, {"my-notes/diary.md": "---\ntitle: Me: my year\nprivacy: local\n---\nmine alone\n"}, add=True)
+    _nenv = dict(_lgenv, VAULT=str(_nv))
+    _npl = _sp.run([_sys.executable, str(_P(_PL.__file__)), "--staged"], cwd=_nv, capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", env=_nenv, timeout=120, check=False)
+    ok("notes: one with a broken header that says local stays on this machine", (_nv / "my-notes/diary.md").is_file()
+       and "diary" not in _ngit(_nv, "ls-files"), (_npl.returncode, _npl.stdout[-400:], _npl.stderr[-400:]))
+
+    # 6. a bare dollar sign (SHW-T84): a line for a member's note, still a refusal for the files that keep every error
+    _nfix = "AI-Agent/vault-python AI-Agent/scripts/katex_escape.py --fix "
+    _nhard = (_NGUIDE, "AI-Agent/x.md", "01-Projects/p/AGENTS.md")
+    _nown = {"my-notes/one.md": "It cost $5.\n", "my-notes/two.md": "It cost $5.\nThen $6.\n",
+             "my-notes/pair.md": "From $5 to $10.\n", "my-notes/head.md": '---\nprice: "$5"\n---\nText.\n'}
+    _nv = _nvault()
+    _nput(_nv, _nown, add=True)
+    _n8, _nl, _nrc, _no = _naudit(_nv, ",katex")
+    _n8_out = _no
+    ok("notes: a bare dollar sign stops no save, and one line for each note says where it is", _nrc == 0 and [
+        x.split(": ")[0] for x in sorted(_nl)] == ["NOTE my-notes/one.md:1", "NOTE my-notes/two.md:1"],
+       (_nl, _no[:900]))
+    ok("notes: the line says what the sign does and what to put before it",
+       all("on the same line" in x and "formula" in x and "backslash" in x for x in _nl) and _nl != [], _nl)
+    _nput(_nv, dict.fromkeys(_nhard, "It cost $5.\n")
+          | {"my-notes/slip.md": "---\nprivacy: lokal\n---\nIt cost $5.\n"}, add=True)
+    _n9, _nl, _nrc, _no = _naudit(_nv, ",katex")
+    ok("notes: a bare dollar sign in a file that instructs, or that the release ships, stops the save", _nrc == 1 and
+       {p for (p, r), s in _n9.items() if r == "KATX-dollar" and s == "error"} == set(_nhard), _n9)
+    ok("notes: a slip in `privacy: local` beside a dollar sign stops the save",
+       _n9.get(("my-notes/slip.md", "LOCAL-slip")) == "error" and "STOP my-notes/slip.md:2" in _no, _no[:900])
+    ok("notes: without katex_escape.py on the disk no line names it, and the refusal says what to do",
+       "katex_escape" not in _n8_out + _no and _no.count("put a backslash before the sign") >= 3, _no[:900])
+    # the owner's vault: the value is `error` and the script is there
+    _nv = _nvault()
+    (_nv / "AI-Agent/config/release_profile.yaml").write_text(
+        _NREL + "markdown:\n  faults_in_notes: error\n", encoding="utf-8")
+    _nput(_nv, {"AI-Agent/scripts/katex_escape.py": ""} | _nown, add=True)
+    _n9, _nl, _nrc, _no = _naudit(_nv, ",katex")
+    ok("notes: with the value `error` the same note is refused, in the same words as before", _nrc == 1 and not _nl and
+       "error\tKATX-dollar\tmy-notes/one.md:1\tkatex\tTR-0022: unescaped dollar sign in prose (column 9) - KaTeX "
+       f"renders it as math - staged file: run {_nfix}my-notes/one.md\n" in _no, _no[-900:])
+
+    # 7. many notes with a fault in one save
+    _nform = [("warn", "R1-dup", f"n{i}.md", 3, "t", "lines 1,3") for i in range(25)]
+    _nlong = _A.note_lines(_nform, {f[2] for f in _nform})
+    ok("notes: a long list of lines is cut and says how many are left", len(_nlong) == 21
+       and _nlong[-1].startswith("NOTE 5 more"), _nlong[-2:])
+finally:
+    for _r in _nroots:
+        _shutil.rmtree(_r, ignore_errors=True)
+
+if GUARD:
+    ok("guard: a connection of a started program is counted", GUARD.catches_child())
+    ok("guard: nothing connected while the vocabulary is missing", not GUARD.requests, GUARD.requests)
+
 # --- final summary (must be last) ---
+force_utf8_stdio()   # a test's name or value may be Arabic, which a Windows console cannot print
 for name, passed, got in R:
     print(("PASS" if passed else "FAIL"), name, "" if passed else f"-> {got}")
 failed = [x for x in R if not x[1]]   # recomputed: tests appended after the first `failed` snapshot must count too

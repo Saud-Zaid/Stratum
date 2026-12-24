@@ -25,7 +25,10 @@ import os
 import re
 import sys
 
-from _vaultlib import VAULT, force_utf8_stdio, iter_md, leaf_sections, locale_value, normalize_ar, read, standard_parser
+from _vaultlib import (
+    VAULT, VOCABULARY_MISSING, force_utf8_stdio, iter_md, leaf_sections, locale_value, normalize_ar, o200k_cached, read,
+    standard_parser,
+)
 
 SCOPES = {
     "agent": ["AI-Agent"],
@@ -191,6 +194,17 @@ def files_line(hits_all: list) -> str:
     return f"files {len(counts)}: {shown}" + (f", +{len(counts) - FILES_LISTED} more" if len(counts) > FILES_LISTED else "")
 
 
+def _cost_line(hit: dict) -> str:
+    """The token cost of the top hit against its whole file, or why it is not measured."""
+    if not o200k_cached():
+        return f"cost: not measured ({VOCABULARY_MISSING})"
+    import tiktoken
+    enc = tiktoken.get_encoding("o200k_base")
+    text = read(VAULT / hit["file"])
+    sec = "\n".join(text.splitlines()[hit["sline"]:hit["sline"] + hit["nlines"]])
+    return f"cost: top hit {len(enc.encode(sec))} tok vs whole file {len(enc.encode(text))} tok"
+
+
 def main(argv: list) -> None:
     """Flag values are parsed, never leaked into the query."""
     force_utf8_stdio()
@@ -228,11 +242,7 @@ def main(argv: list) -> None:
         for ln in h["snippet"]:
             print(f"  | {ln}")
     if want_tokens and hits:
-        import tiktoken
-        enc = tiktoken.get_encoding("o200k_base")
-        text = read(VAULT / hits[0]["file"])
-        sec = "\n".join(text.splitlines()[hits[0]["sline"]:hits[0]["sline"] + hits[0]["nlines"]])
-        print(f"cost: top hit {len(enc.encode(sec))} tok vs whole file {len(enc.encode(text))} tok")
+        print(_cost_line(hits[0]))
     print(narrowing if hits else "files 0")
     print(f"G04A \"{query}\" -> {len(hits)} hits")
 

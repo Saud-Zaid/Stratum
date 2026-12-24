@@ -85,12 +85,22 @@ stratum_core:
   t05_actions:
   - drop_mv_1000_threshold_or_tmp_vault
   - drop_vault_python_bash
+- path: AI-Agent/scripts/ci_results-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T08 - the release check of every CI job's own result, against a stub gh.
 - path: AI-Agent/scripts/consumer_suites-tests.py
   runner: direct
   lane: parallel
   t05_actions:
   - u40_zero_arabic_ast
   - staged_run_coverage
+- path: AI-Agent/scripts/member_trial-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T08 - the parts of the member trial that a planted fault has to reach; the trial itself runs in the CI.
 - path: AI-Agent/scripts/derive_live_arch-tests.py
   runner: direct
   lane: parallel
@@ -346,6 +356,16 @@ stratum_core:
   lane: serial
   t05_actions: []
   note: S19c T-4 - the lead's check of main on a bare remote, member clones and a stub gh; the state.py hook; no GIT_*, no real GitHub call.
+- path: AI-Agent/scripts/vault_doctor-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T04 - setup and its diagnostic tool on a release fixture; stub uv, temporary git config, local bare remotes.
+- path: AI-Agent/scripts/privacy_local-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T05 - local notes and files through the real member hooks, in temporary vaults with bare remotes; no network.
 - path: AI-Agent/scripts/large_attachments-tests.py
   runner: direct
   lane: parallel
@@ -386,3 +406,8 @@ stratum_core:
   lane: parallel
   t05_actions: []
   note: S16c N0 - the nested-repository failures F2-F10 on three scratch levels, each with its guard; no network, no GIT_*.
+- path: AI-Agent/scripts/windows_calls-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T08 - no shipped Python file uses a name of os or signal that Windows lacks without a guard.

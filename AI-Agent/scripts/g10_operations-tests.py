@@ -8,6 +8,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _vaultlib import ConnectionGuard, o200k_cached
+
+# Without the vocabulary no program may try to fetch it (SHW-T15); the guard starts before the import below.
+GUARD = None if o200k_cached() else ConnectionGuard()
 import g10_operations as G
 
 R = []
@@ -16,6 +20,10 @@ R = []
 def ok(name, cond, got=""):
     R.append((name, bool(cond), got))
 
+
+# Without the vocabulary a stand-in count (length / 4) serves every case but a comparison of two real counts.
+if GUARD:
+    G.tokens_of = lambda text: len(text) // 4
 
 TMP = Path(tempfile.mkdtemp())
 SRC = TMP / "operations.md"
@@ -116,6 +124,10 @@ ok("T21-query-rebuilds-a-missing-store", DB.is_file() and q3["found"] and q3["st
 DB.unlink()
 s3 = G.stats()
 ok("T22-stats-rebuilds-a-missing-store", s3["ops"] == 3 and s3["steps"] == 3, str(s3))
+
+if GUARD:
+    ok("guard: a connection of a started program is counted", GUARD.catches_child())
+    ok("guard: nothing connected while the vocabulary is missing", not GUARD.requests, GUARD.requests)
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"G10-TESTS {P}/{len(R)}")

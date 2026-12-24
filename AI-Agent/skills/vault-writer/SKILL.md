@@ -25,15 +25,16 @@ args:
 - RL-0012; the escapes are in [[TR-0022]].
 
 ### 4. Frontmatter Invariants (Schema v2)
-- Every key exists in `AI-Agent/schema/frontmatter.yaml`. `created` is a raw ISO date (`YYYY-MM-DD`), never quoted (ADR-010). Lists use block style, never a one-line array.
-- `tags`: reuse the spelling of an existing tag (`list_tags`); never add a variant (case, `_` vs `-`, plural). `audit.py` reports splits as `FM-tag-variant`.
+- Every key you add exists in `AI-Agent/schema/frontmatter.yaml`. A key the owner wrote goes only after they say yes to losing it; else leave the note where it is. `created` is a raw ISO date (`YYYY-MM-DD`), never quoted (ADR-010). Lists use block style, never a one-line array.
+- `tags`: reuse the spelling of an existing tag (`list_tags`); never add a variant (case, `_` vs `-`, plural).
 
 ### 5. Table Pipe Escaping (Rule R14)
 - Inside a Markdown table cell, write the pipe of an aliased wikilink as `\|`: `[[audit\|Audit Script]]`.
 
 ### 7. People
-- The owner is plain text, with no note under `02-Areas/People/`. Every other person in `team:` or a project is a quoted wikilink (`- "[[Jane-Doe]]"`) to a note under `02-Areas/People/`; create it from `Templates/Person.md` first. Never a bare string.
+- The owner is plain text, with no note under `02-Areas/People/`. Every other person in `team:` or a project is a quoted wikilink (`- "[[Jane-Doe]]"`) to a note there; create it from `Templates/Person.md` first.
 
 ### 8. Guarded Multi-Edit Writes and Paths
+- Commit a folder of notes before you sort it into the vault's folders. A project is a folder (`new_project.py --help`): research goes to `research/`, a decision to `decisions/`, any other note, unchanged, to `notes/`.
 - `AI-Agent/vault-python AI-Agent/scripts/apply.py --plan - [--dry-run]` takes JSON ops (`edits` old/new blocks that each match once, `section` + `newBody`, `ifMatch` sha256), atomic per file; any miss aborts the batch.
 - A `[[link]]` needs a file of that name (audit R19). A backtick path that does not exist carries a marker word (planned, renamed, retired) on its line (R20). A Markdown link needs a relative path written with `./` or `../`, with no space or parenthesis (R21).

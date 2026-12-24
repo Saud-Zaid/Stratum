@@ -1,0 +1,77 @@
+# Stratum release .gitignore. Everything here is either rebuilt by a script, local to one machine, or a secret.
+
+# Python runtime: rebuilt by setup.sh / setup.ps1 / setup.cmd from uv.lock
+.venv/
+__pycache__/
+*.pyc
+
+# Obsidian plugin code is fetched by install_plugins.py and verified against .obsidian/plugins.lock.json
+.obsidian/plugins/*/main.js
+.obsidian/plugins/*/manifest.json
+.obsidian/plugins/*/styles.css
+.obsidian/plugins/*/data.json.bak
+.obsidian/plugins/obsidian-git/obsidian_askpass.sh
+
+# window layout and logs differ per machine
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/workspaces.json
+.obsidian/diagnostic.log
+.obsidian/plugins/*/diagnostic.log
+.obsidian/cache
+
+# the MCP connector: its settings hold tokens and its client config is written per machine by enable_mcp.py
+.obsidian/plugins/mcp-tools-istefox/data.json
+.mcp.json
+
+# local embeddings index and Obsidian's recycle bin (deleted notes are in Git history already)
+.smart-env/
+.trash/
+
+# runtime state: each of these is rebuilt, rotated or machine-local
+AI-Agent/state/vault-index.sqlite3
+AI-Agent/state/vault-index.sqlite3-*
+AI-Agent/state/*.sqlite3-wal
+AI-Agent/state/*.sqlite3-shm
+AI-Agent/state/isolation-report.json
+AI-Agent/state/telemetry-latest.json
+AI-Agent/state/throttle-state.json
+AI-Agent/state/task-key.json
+AI-Agent/state/session-memory.jsonl
+AI-Agent/state/injection-log.*.jsonl
+# the agent problem log is private to one machine: the commit-gate run log, the session digests and the weekly problem reports
+AI-Agent/state/gate-runs.jsonl
+AI-Agent/state/session-digests.jsonl
+AI-Agent/state/problems/
+AI-Agent/state/tool-matrix.md
+AI-Agent/state/net-preflight.log
+AI-Agent/state/spool/
+# the decision ledger is AI-Agent/state/ledger/*.jsonl; its SQLite file and the operations store are local caches
+AI-Agent/state/decision-ledger.sqlite3*
+AI-Agent/state/operations.sqlite3*
+
+# agent scratch space and the upgrade engine's working folders. installed.json and base/ are ignored here, so an
+# update's rewrite of them stays out of a zip install's git status; the release repository force-adds its first
+# copies, so a clone install keeps its merge base
+AI-Agent/scratch/
+# the data store: run outputs and downloads kept in the vault folder but out of Git and out of the Obsidian index
+stratum-data/
+.vault-release/pending-review.json
+.vault-release/backups/
+.vault-release/staging/
+.vault-release/conflicts/
+.vault-release/base/
+.vault-release/installed.json
+
+# OS metadata and temporary credential prompts
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+.git_credentials_input
+
+# a member's own settings (name, language, GitHub user): one machine, never shared (S19b T-2)
+AI-Agent/owner.local.md
+
+# the lead's check of main: the last commit checked and the findings no issue holds yet; one machine (S19c T-4)
+AI-Agent/state/team-watch.json

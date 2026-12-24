@@ -15,12 +15,12 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
 from _vaultlib import ALLOWED_THIRD_PARTY, SCHEMA_UNITS, script_import_roots, unapproved_imports, alternation, class_of, locale_value, resolve_classes, scan_secrets, scan_pii, force_utf8_stdio, sqlite_ro_uri, PROFILE_REL, ensure_o200k_cache, file_sha1, audit_cache_fingerprint_check, code_fingerprint, preload_inline, doc_to_meta, doc_from_meta, invalid_utf8, broken_md_symlinks, UNTOUCHABLE_CHECKS, VAULT, SKIP_DIRS, _PROFILE_DEFAULTS, load_profile, inline_texts, iter_md, leaf_sections, normalize_ar, parse, read, rel
 from owner_settings import owner_word, team_mode_on
-from _vaultlib import is_project_dir, walk_vault   # S16 P2: marked project folders are not vault notes
+from _vaultlib import is_project_dir, o200k_cached, walk_vault   # S16 P2: marked project folders are not vault notes
 
 _PROFILE_CACHE: dict = {}
 
@@ -840,43 +840,283 @@ def scope_is_narrow(scope) -> bool:
     return len(scope) < 20
 
 
+PROPERTIES = re.compile(r"\ufeff?---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|\Z)", re.S)
+
+
+def _cut(text: str, places: Sequence[int], pattern: str) -> tuple[str, list[int]]:
+    """re.sub(pattern, "", text), with the place that each character left over has in the original text."""
+    parts, kept, last = [], [], 0
+    for m in re.finditer(pattern, text, re.S):
+        parts.append(text[last:m.start()])
+        kept.extend(places[last:m.start()])
+        last = m.end()
+    return "".join(parts) + text[last:], [*kept, *places[last:]]
+
+
+def flagged_positions(text: str) -> list[int]:
+    r"""The places of the bare dollar signs in a note, for katex_findings and for katex_escape.py. The properties at the
+    top are left out (SHW-T84): Obsidian shows no formula there, and `"\$5"` in them cannot be read."""
+    head = PROPERTIES.match(text)
+    start = head.end() if head else 0
+    if "$" not in text[start:]:
+        return []
+    text, places = text[start:], range(start, len(text))
+    # code blocks, escaped signs, inline code (double-backtick spans first: `` `^...$` `` holds a single backtick;
+    # plan kh-3-R)
+    for pattern in (r"```.*?```", r"~~~.*?~~~", r"\\\$", r"``[^\n]*?``", r"`[^`\n]*`"):
+        text, places = _cut(text, places, pattern)
+    # formulas are masked, not cut: what stands on both sides of one is no pair
+    text = re.sub(r"\$\$.*?\$\$|\$[^$\n]*\$", lambda m: " " * len(m.group()), text, flags=re.S)
+    return [places[m.start()] for m in re.finditer(r"\$", text)]
+
+
 def katex_findings(texts, docs, scope) -> list[tuple]:
     r"""TR-0022 (2026-10-21, AD08-C2-02): unescaped dollar signs in markdown prose.
-    Ignores code fences, inline code, math spans, and escaped dollars.
-    Flags a bare dollar sign (or double) in prose as error - KaTeX renders it as math."""
+    Ignores the properties, code fences, inline code, math spans, and escaped dollars.
+    Flags a bare dollar sign in prose, with its line and column in the file - KaTeX renders it as math."""
     out = []
     for r in texts:
         text = read(VAULT / r)
-        # strip code fences
-        text = re.sub(r"```.*?```", "", text, flags=re.S)
-        text = re.sub(r"~~~.*?~~~", "", text, flags=re.S)
-        # strip escaped dollars
-        text = text.replace("\\$", "")
-        # strip inline code (double-backtick spans first: `` `^...$` `` holds a single backtick inside; plan kh-3-R)
-        text = re.sub(r"``[^\n]*?``", "", text)
-        text = re.sub(r"`[^`\n]*`", "", text)
-        # find math spans first, mask them
-        masked = list(text)
-        for m in re.finditer(r"\$\$.*?\$\$|\$[^$\n]*\$", text, flags=re.S):
-            for i in range(m.start(), m.end()):
-                masked[i] = " "
-        text = "".join(masked)
-        for ln, line in enumerate(text.split("\n"), 1):
-            for m in re.finditer(r"\$+", line):
-                out.append(("warn", "KATX-dollar", r, ln, "katex",
-                            f"TR-0022: unescaped dollar sign in prose (column {m.start() + 1}) - KaTeX renders it as math"))
+        for at in flagged_positions(text):
+            line, column = text.count("\n", 0, at) + 1, at - text.rfind("\n", 0, at)
+            out.append(("warn", "KATX-dollar", r, line, "katex",
+                        f"TR-0022: unescaped dollar sign in prose (column {column}) - KaTeX renders it as math"))
     return out
+
+
+KATEX_FIX = "AI-Agent/vault-python AI-Agent/scripts/katex_escape.py --fix"   # words for a person; nothing here runs it
 
 
 def promote_staged_katex(results: list, staged: set) -> list:
     """Owner directive 2026-11-17 (plan kh-3-R): KATX-dollar blocks the commit, but only in files the commit itself
-    stages; the rest of the vault keeps it as a warning. Promoted findings name the fix command."""
+    stages; the rest of the vault keeps it as a warning. Promoted findings name the fix command where the script is on
+    the disk; a release does not ship it, so there they say what to do by hand (SHW-T84)."""
+    has_script = (VAULT / KATEX_FIX.split()[1]).is_file()
     out = []
     for f in results:
         if f[1] == "KATX-dollar" and f[0] == "warn" and f[2] in staged:
-            f = ("error",) + tuple(f[1:5]) + (f[5] + " - staged file: run AI-Agent/vault-python AI-Agent/scripts/katex_escape.py --fix " + f[2],)
+            fix = f"run {KATEX_FIX} {f[2]}" if has_script else "put a backslash before the sign"
+            f = ("error", *f[1:5], f"{f[5]} - staged file: {fix}")
         out.append(f)
     return out
+
+
+# SHW-T52: with `markdown.faults_in_notes: warn` these faults of form stop no save of a member's note. A key, hidden
+# direction signs and a byte-order mark in the text are not among them. The words are for the person who saves the note.
+NOTE_FAULTS = {
+    "R1-dup": "a heading is there more than once ({}); a link to it leads to the first one",
+    "R13-glued": "a letter touches a [[ or a ]]",
+    "R13-unbalanced": "a [[ or a ]] has no partner",
+    "R12-missing": "a link names a heading that is not in its note",
+    "R12-nested": "a link names a heading inside another heading",
+    "FM-yaml": "the properties at the top cannot be read",
+    "FM-unknown": "the properties at the top hold one that this vault does not know",
+    "FM-team": "`team` is not a list of links to notes about people",
+    "G13": "a line reads like an instruction for an agent",
+    "D14-waiver-format": "`audit_waive` does not name a rule and a reason",
+    "KATX-dollar": "a dollar sign stands alone; with a second one on the same line Obsidian shows the text between "
+                   "them as a formula, and a backslash before the sign prevents that",
+}
+AGENT_FILES = ("agents.md", "claude.md")
+NOTE_LINES = 20   # at most so many lines for the notes in one save
+
+
+def _note_fault(rule: str) -> str | None:
+    """The key of NOTE_FAULTS for a rule: its own name, or its family (FM-team-*, G13-*)."""
+    return next((k for k in NOTE_FAULTS if rule == k or (k in ("FM-team", "G13") and rule.startswith(k + "-"))), None)
+
+
+# ---- a slip in `privacy: local` (SHW-T52). To take it out: this block, `slip` in soften_notes, slip_lines and
+# the call of _local_slips.
+SLIP_NAME = re.compile(r"visibility|(?:\u0627\u0644)?\u062e\u0635\u0648\u0635\u064a\u0629")   # and privacy in Arabic
+ORDINARY_PRIVACY = {"personal", "private", "shareable", "shared", "public", "none", "no", "yes", "true", "false",
+                    "null"}
+
+
+def _near(meant: str, words: list[str], cutoff: float = 0.8) -> bool:
+    import difflib
+    return bool(difflib.get_close_matches(meant, words, cutoff=cutoff))
+
+
+def _is_slip(line: str, wide: bool) -> bool:
+    """Is the line a try at `privacy: local`? The name has a word close to `privacy`, or is one word close to `private`,
+    and the value is short and close to `local`; a comment does not count. `wide` is for a header that cannot be read:
+    there an unusual value of `privacy`, another name for it and `local: yes` count too."""
+    text = re.sub(r"\s#.*", "", line.casefold())
+    parts = re.split(r"[:=;\uff1a]", text, maxsplit=1)
+    name, value = (re.findall(r"[^\W\d_]+", x) for x in (*parts, "")[:2])
+    if len(parts) == 1:   # `privacy local`, with nothing between the two
+        name, value = name[:1], name[1:] if len(name) == 2 else []
+    local, privacy = len(value) <= 3 and _near("local", value), _near("privacy", name)
+    if local and (privacy or (len(name) == len(value) == 1 and _near("private", name))):
+        return True
+    if not wide or len(parts) == 1 or len(name) != 1 or not value:
+        return False
+    other = (name == ["local"] and value[0] in ("yes", "true")) or (local and SLIP_NAME.fullmatch(name[0]))
+    if other and len(value) == 1:
+        return True
+    return privacy and value[0] not in ORDINARY_PRIVACY
+
+
+def _slip_in(data: bytes, wide: bool = False) -> int:
+    """The number of the header line with the slip; 0 when there is none, or when the privacy step reads the note as
+    local."""
+    from privacy_local import header_lines, read_header
+    state = read_header(data).state
+    lines = [] if state == "local" else (header_lines(data) or ([], False))[0]
+    return next((n for n, line in enumerate(lines, 2) if _is_slip(line, wide or state == "broken")), 0)
+
+
+def _slip(finding: tuple, no_class: Callable[[str], bool], root: Path) -> int:
+    """The line of a slip behind this fault in the properties of a note whose folder asks for none; 0 when there is
+    none. The note could be one that has to stay on this machine, so the fault stays an error, also when the file
+    cannot be read."""
+    rule, path, key = finding[1], finding[2], str(finding[4]).strip().casefold()
+    if rule not in ("FM-yaml", "FM-unknown") or not no_class(path):
+        return 0
+    try:
+        line = _slip_in((root / path).read_bytes(), wide=True)
+    except OSError:
+        return 1
+    return line or int(rule == "FM-unknown" and _near("privacy", [key], 0.6))
+
+
+def _local_slips(paths: list[str]) -> dict:
+    """{note of this save: the line of the slip}. The file on the disk is read, and the text that was added when the two
+    differ: that text goes up, also when the person has corrected the file and not added it again."""
+    changed = _names(git, "diff", "--relative", "--name-only", "-z")
+    out = {}
+    for path in paths:
+        file = VAULT / path
+        texts = [file.read_bytes()] if file.is_file() else []
+        if changed is None or path in changed:
+            texts.append((git("show", f":./{path}") or "").encode())
+        if line := next((n for n in map(_slip_in, texts) if n), 0):
+            out[path] = line
+    return out
+
+
+def _is_form(finding: tuple, no_class: Callable[[str], bool]) -> bool:
+    """Is it a fault of form in this note? What is said of the properties counts only where none are asked for."""
+    if finding[1] in ("FM-yaml", "FM-unknown") and not no_class(finding[2]):
+        return False
+    return _note_fault(finding[1]) is not None
+
+
+def _names(git: Callable[..., str | None], *args: str) -> set | None:
+    """The file names that a git command prints with -z; None when git gives no answer."""
+    out = git(*args)
+    return None if out is None else {x for x in out.split("\0") if x}
+
+
+def _not_held(git: Callable[..., str | None], paths: list[str]) -> set:
+    """The paths that git itself names as files it does not hold. Only an exact answer counts. Empty when git gives no
+    answer, and while a staged file is missing from the disk: the audit cannot read what goes up in that save."""
+    gone = _names(git, "diff", "--relative", "--no-renames", "--name-only", "-z", "--diff-filter=D")
+    staged = _names(git, "diff", "--cached", "--relative", "--no-renames", "--name-only", "-z")
+    if gone is None or staged is None or gone & staged:
+        return set()
+    out: set = set()
+    for i in range(0, len(paths), 100):
+        got = _names(git, "--literal-pathspecs", "ls-files", "-z", "--others", "--", *paths[i:i + 100])
+        if got is None:
+            return set()
+        out |= got
+    return out & set(paths)
+
+
+def _no_class(root: Path) -> Callable[[str], bool]:
+    """A test for a path in a folder where the schema asks for no properties and does not list it either (what
+    FM-unclassed names, as my-notes/). An AGENTS.md has a class by its name, so its folder answers for it. No for every
+    path when the schema cannot be read."""
+    import yaml
+    try:
+        schema = yaml.safe_load((root / SCHEMA_FILE).read_text(encoding="utf-8"))
+        classes, listed = resolve_classes(schema["classes"])[0], tuple(schema.get("unclassed_ok") or [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
+        return lambda path: False
+
+    def test(path: str) -> bool:
+        folder, _, name = path.rpartition("/")
+        if name.casefold() in AGENT_FILES:
+            if not folder:
+                return False
+            path = folder + "/note.md"
+        return not path.startswith(listed) and class_of(path, {}, classes, listed) is None
+    return test
+
+
+def _is_own(path: str, shipped: Collection[str], no_class: Callable[[str], bool]) -> bool:
+    """Is it a member's own note: no file of the release, nothing in AI-Agent/, no file that instructs an agent?"""
+    agent = path.rsplit("/", 1)[-1].casefold() in AGENT_FILES
+    return path not in shipped and not path.startswith("AI-Agent/") and (not agent or no_class(path))
+
+
+def soften_notes(results: list, root: Path, git: Callable[..., str | None]) -> tuple[list, list, dict]:
+    """(results, the ones that were a fault of form, {note: the line of a slip in `privacy: local`}). The errors in a
+    member's own notes become warnings (SHW-T52): any error in a note that git does not hold, since it
+    cannot go up with this save, and a fault of form in the others. A slip counts only in a note of this save, or when
+    git does not say what is in it. The release's files, AI-Agent/ and the files that instruct an agent keep every
+    error, and without a readable release manifest nothing changes."""
+    from release_files import listed_paths
+    shipped = listed_paths(root)
+    if not shipped or not any(f[0] == "error" for f in results):
+        return results, [], {}
+    no_class = _no_class(root)
+    mine = {str(f[2]) for f in results if f[0] == "error" and _is_own(str(f[2]), shipped, no_class)}
+    loose = _not_held(git, sorted(mine)) if mine else set()
+    staged = _names(git, "diff", "--cached", "--relative", "--name-only", "-z", "--diff-filter=d")
+    saved = mine if staged is None else mine & staged
+    out, form, slips = [], [], {}
+    for f in results:
+        if f[0] == "error" and f[2] in mine:
+            slip = _slip(f, no_class, root) if f[2] in saved else 0
+            if slip:
+                slips[f[2]] = slip
+            is_form = not slip and _is_form(f, no_class)
+            if is_form or f[2] in loose:
+                f = ("warn", *f[1:])
+                if is_form:
+                    form.append(f)
+        out.append(f)
+    return out, form, slips
+
+
+def note_lines(form: list, staged: set) -> list[str]:
+    """One line for each kind of fault in each note of this save, in plain words."""
+    seen: dict = {}
+    for f in form:
+        if f[2] in staged:
+            seen.setdefault((f[2], _note_fault(f[1])), f)
+    out = [f"NOTE {path}:{f[3]}: {NOTE_FAULTS[kind].format(f[5])}. This stops no save; the words stay as they are."
+           for (path, kind), f in seen.items()]
+    more = len(out) - NOTE_LINES
+    return out if more <= 0 else [*out[:NOTE_LINES], f"NOTE {more} more like these; they are in the list below."]
+
+
+def slip_lines(slips: dict) -> list[str]:
+    """What the save says of each note that may have to stay on this machine."""
+    return [f"STOP {path}:{line}: this line may be meant to keep the note on this machine, but it cannot be read that "
+            "way, and the note would be uploaded. So the save is refused. To keep the note here, write the line as "
+            "`privacy: local`. If the note may be uploaded, correct the properties at the top; the error for this "
+            "note says what is wrong with them. Then add the file again with `git add`, and save."
+            for path, line in slips.items()]
+
+
+def note_faults(results: list, profile: dict) -> tuple[list, list[str]]:
+    """(results, the lines for the notes in this save), as `markdown.faults_in_notes` of the profile asks for it."""
+    from release_files import listed_paths
+    if profile["markdown"]["faults_in_notes"] != "warn":
+        return results, []
+    results, form, slips = soften_notes(results, VAULT, git)
+    staged = _names(git, "diff", "--cached", "--relative", "--name-only", "-z", "--diff-filter=d") or set()
+    no_class, shipped = _no_class(VAULT), listed_paths(VAULT) or ()
+    more = _local_slips([p for p in sorted(staged - set(slips))
+                         if p.endswith(".md") and _is_own(p, shipped, no_class)])
+    results += [("error", "LOCAL-slip", p, n, "privacy", "write `privacy: local` to keep it here")
+                for p, n in more.items()]
+    slips |= more
+    return results, slip_lines(slips) + note_lines(form, staged)
 
 
 def commitref_findings(ops: str, git) -> list[tuple]:
@@ -1075,6 +1315,25 @@ def gatehash_findings(texts: dict, ledger_path, ledger_rel: str, git_bytes) -> l
                              "new gate verdict entry (gate+cycle signature) carries no state_hash - the gate "
                              "fingerprint was not recorded (R-2026-10-31)"))
     return findings
+
+
+def local_note_findings(root: Path) -> tuple[list, list]:
+    """(findings, the last lines of the output) for the notes marked `privacy: local` that git's index holds (SHW-T51).
+    The audit is the guard behind a pre-commit that a member edited, because an update keeps that file and replaces this
+    one: an error when pre-commit does not surely take such a note out of the commit, else a warning."""
+    import privacy_local as P
+    if not (root / ".git").exists():
+        return [], []
+    try:
+        notes = sorted(P.notes_that_say_local(P.open_store(root), [], []))
+        sure = P.hook_step(root, "pre-commit") == "yes"
+    except (P.Refused, OSError, ValueError) as e:
+        return [("error", "LOCAL-unread", ".githooks/pre-commit", 1, "privacy",
+                 f"the notes marked privacy: local could not be checked: {P.shown(str(e))[:120]}")], []
+    found = [("warn" if sure else "error", "LOCAL-in-git", P.shown(p), 1, "privacy",
+              f"marked privacy: local, and git's index holds it; to keep it on this machine: {P.keep_command(root, p)}")
+             for p in notes]
+    return found, P.stopped(root, notes, "pre-commit") if notes and not sure else []
 
 
 def rule_matches_checks(rule: str, checks: set) -> bool:
@@ -1743,7 +2002,7 @@ def main():
                                         f"{m[key]} below the {lim}% acceptance threshold (A05-G02)"))
                 def _tok(path):
                     try:
-                        if not ensure_o200k_cache():
+                        if not o200k_cached():
                             return None
                         import tiktoken
                         enc = tiktoken.get_encoding("o200k_base")
@@ -1841,7 +2100,10 @@ def main():
                 results.append(("error", "SIGKEY-broken", "AI-Agent/keys/", 1, "sigkey",
                                 f"sigkey check failed: {e.__class__.__name__}: {e}"))
 
+    last_lines: list[str] = []
     if "secrets" in checks:
+        _local, last_lines = local_note_findings(VAULT)
+        results.extend(_local)
         # secrets (2026-10-24, AD11 C1-04 D4, owner approval): no secrets in
         # instruction/handoff/map files. Entry-path files (handoffs, AGENTS.md,
         # instruction files) are read by every agent at session start (AD11 entry
@@ -2033,6 +2295,7 @@ def main():
     if a.ratchet and "katex" in checks:
         staged = set((git("diff", "--cached", "--name-only") or "").splitlines())
         results = promote_staged_katex(results, staged)
+    results, _notes = note_faults(results, profile)
     blocking = [f for f in results if f[0] == "error"]
     if a.ratchet:
         try:      # AD13 G1: one line per run of the commit gate (mother vault only: a release does not ship gate_log)
@@ -2044,6 +2307,7 @@ def main():
         for f in blocking:
             print(f"BLOCK\t{f[0]}\t{f[1]}\t{f[2]}:{f[3]}\t{f[5]}")
 
+    sys.stdout.write("".join(f"{line}\n" for line in _notes))
     head = (git("rev-parse", "HEAD") or "").strip()
     by_rule = collections.Counter(f[1] for f in results)
     by_sev = collections.Counter(f[0] for f in results)
@@ -2059,6 +2323,7 @@ def main():
         print(f"[{len(shown) - a.limit} more findings at --min {a.min}: narrow with --path, --check or raise --min]")
 
     gate = collections.Counter(f[0] for f in results)
+    sys.stdout.write("".join(f"{line}\n" for line in last_lines))
     if gate["error"] > 0:
         sys.exit(1)
 

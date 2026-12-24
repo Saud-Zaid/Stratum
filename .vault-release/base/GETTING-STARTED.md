@@ -1,6 +1,6 @@
 # Getting started
 
-A first-run walkthrough. The first part, «Your first ten minutes», is what you will see, in plain words, from installing to undoing. «The details» after it are for your agent; you can skip them.
+A first-run walkthrough. The first part, «Your first ten minutes», is what you will see, in plain words, from installing to undoing. «The details» after it are for your agent; you can skip them. One part is for you too: read «Notes that stay on this machine», in section 6, before you keep a private note here.
 
 ## Your first ten minutes
 
@@ -12,27 +12,27 @@ You talk to your agent; it does the rest. Below is a short first session, from y
 
 > Read AGENTS.md and get started.
 
-`AGENTS.md` is the rule file for your agent inside the folder; you never need to open it. The agent checks the folder, then asks a few questions before anything else: what to call you, which language to reply in, and where to back up. For the backup, answer «none» and your notes and their saved versions stay only on your computer, as safe as any other file there: if the computer is lost, so are they. Or name a private online repository (for example a private GitHub repository) if you want a copy elsewhere. It writes your answers into `AI-Agent/owner.md`, so it asks once.
+`AGENTS.md` is the rule file for your agent inside the folder; you never need to open it. The agent checks the folder, then asks a few questions before anything else, among them what to call you, which language to reply in, and where to back up. For the backup, answer «none» and your notes and their saved versions stay only on your computer, as safe as any other file there: if the computer is lost, so are they. Or name a private online repository (for example a private GitHub repository) if you want a copy elsewhere. It writes your answers into `AI-Agent/owner.md`, so it asks once.
 
 **2. Bring in some notes.** Copy a few Markdown (`.md`) notes into the folder, for example into a new folder `my-notes`. Copy, do not move: your originals stay where they were. Start with a few; with hundreds, sort one folder at a time. Say:
 
 > Sort my-notes into the vault folders. Show me the plan first.
 
-The agent lists where each note would go: a plan in `01-Projects` (work with an end), a health note in `02-Areas` (parts of your life you keep up), a recipe in `03-Resources` (reference), last year's journal in `04-Archive` (done). This split is called PARA. It moves nothing until you say yes. When you agree, it moves the notes and saves a version. It also adds a few lines at the top of each note, between two `---` lines: its title, its type and its dates. Your own text is not changed. (Obsidian shows these lines as Properties.)
+The agent lists where each note would go: a plan in `01-Projects` (work with an end), a health note in `02-Areas` (parts of your life you keep up), a recipe in `03-Resources` (reference), last year's journal in `04-Archive` (done). This split is called PARA. A plan becomes a project folder in `01-Projects`: your note goes into the `notes` folder inside it, beside a few ready pages. It moves nothing until you say yes, and it may have a few questions. When you agree, it saves the notes, moves them and saves a new version. It also adds a few lines at the top of the notes it files outside the inbox, between two `---` lines, such as tags and a date. The text below them is not changed. (Obsidian shows these lines as Properties.) A note that the check does not take as it is, for example one with a property that Stratum does not know, may stay in `my-notes`, and the agent says so or asks you.
 
 **3. Look at the result.** Open the folders in any editor, or ask:
 
 > What did you change, note by note?
 
-In the project's own test, 12 messy notes were sorted this way, every word was kept and no link broke.
+In the project's own test, an agent was given 14 messy notes to sort this way, twice. Each time it filed 13 of them and left one in `my-notes`. Every word of their text was kept and no link broke. In one of the two runs it removed two properties that a note already had and said so only afterwards, so check its answer for that.
 
 **4. Undo, if you do not like it.** Say:
 
 > Undo the sort.
 
-The agent undoes that one task, and the notes are back in `my-notes`, as they were. What you did after it stays; if a later change touched the same note, the agent tells you. The same works for one note, deleted by you or by the agent: «Bring back the note about watering that was deleted yesterday.» Every saved version stays, weeks later too. The versions live in a hidden `.git` folder inside `stratum`. Leave it in place: if it is deleted, your notes stay, but the old versions are gone. A note you did not change takes no new space.
+The agent undoes that one task, and the notes are back in `my-notes` with their text as it was. If you said yes to a new name for a file, the file keeps that name. The same works for one note, deleted by you or by the agent: «Bring back the note about watering that was deleted yesterday.» Every saved version stays, weeks later too. The versions live in a hidden `.git` folder inside `stratum`. Leave it in place: if it is deleted, your notes stay, but the old versions are gone. A note you did not change takes no new space.
 
-**5. When the check stops a save.** Before every save, a check looks at your notes: a link between notes (`[[like this]]`) that points nowhere, a note without its top lines (the sort adds them, so sorted notes pass), a password or key pasted into a note, which should never go into the saved versions. If it finds one, the save waits, nothing is lost, and the message names the note. Your agent fixes it and saves again, or tells you what it needs from you. You do not need to read the message yourself.
+**5. When the check stops a save.** Before every save, a check looks at your notes. Two things most often make a save wait: a note without its top lines in a folder that asks for them, such as `01-Projects` or `02-Areas` (the sort adds them, so sorted notes pass), and a key or token that the check knows, pasted into a note, because the saved versions keep it for good. Nothing is lost, and the message names the note. A link between notes (`[[like this]]`) that points nowhere stops nothing; the agent sees it as a warning. Your agent fixes it and saves again, or tells you what it needs from you. You do not need to read the message yourself.
 
 After that, keep asking in plain words: «Add a note: …», «What am I working on?», «Find my notes about the garden», «Archive the Q2 report». Each task ends with a saved version you can undo.
 
@@ -44,7 +44,7 @@ After that, keep asking in plain words: «Add a note: …», «What am I working
 
 ## The details
 
-Everything below is for your agent, or for you when you want the details. You can skip it.
+Everything below is for your agent, or for you when you want the details. You can skip it, except «Notes that stay on this machine» in section 6 if you want to keep a note out of your online copy.
 
 ## 1. Open the vault
 
@@ -56,26 +56,43 @@ The repository **is** the vault; there is nothing to import. Without Obsidian, s
 4. Setup has installed the plugins already. Plugin code is not stored in the repository: `AI-Agent/scripts/install_plugins.py` downloads it over HTTPS from the allowed hosts and verifies every file's SHA-256 against `.obsidian/plugins.lock.json`. A plugin it cannot fetch (offline, or removed upstream) is left out whole, setup still finishes, and it prints one line per missing plugin, for example `retry: AI-Agent/vault-python AI-Agent/scripts/install_plugins.py --only dataview`. Run each such line when you are online. `.venv/bin/python AI-Agent/scripts/install_plugins.py --check` verifies the installed files without downloading.
 5. Reload Obsidian (command palette, *Reload app without saving*) so the plugins load. Until step 4, the plugin list in Obsidian shows plugins that are enabled but not installed; that is expected.
 
-Your existing notes are not touched. To bring them in, copy them into `00-Inbox/` and process them from there.
+Your existing notes are not touched. To bring them in, copy them into a folder of your own, such as `my-notes`, or into `00-Inbox/`, and ask your agent to sort them.
 
-Windows support is experimental in this beta: the setup scripts and the whole test suite pass on Windows in the project's CI, but they have not been tried by hand on Windows hardware. Linux and macOS are the supported systems for now. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
+Windows support is experimental in this beta. On Windows, the project's CI installs the release, saves a first note, pushes a backup and updates from an earlier release. The tests pass there too, but some do not apply to Windows and are skipped. Nobody has tried it by hand on Windows hardware yet. Linux and macOS are the supported systems for now. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
 
 ### Installing from the release zip
 
-Download `full.zip` from the project's release page. It unpacks into one folder, `stratum-<version>/`; that folder is the vault. Unpack it outside any other vault: the outer vault's audit would check every note of the new one and block its commits. From a terminal in it:
+Download `full.zip` from the project's release page. It unpacks into one folder, `stratum-<version>/`; that folder is the vault. Put it where it will stay: outside any other vault (the outer vault's audit would check every note of the new one and block its commits), not in a temporary folder and not in a synced one (OneDrive, Dropbox, iCloud). From a terminal in it:
 
 ```sh
-git init
-git add -A
-git commit -m "Stratum as installed"
-sh setup.sh            # Windows: setup.ps1
+sh setup.sh            # Windows: .\setup.cmd
 ```
 
-If `git commit` stops with «Please tell me who you are», git has no name and email for you yet: run the two `git config --global` lines it prints, with your own name and email, then commit again. Commit before you run anything else: some tests need a first commit.
+Setup makes the git repository and the first commit, which holds the release's files and none of your notes. If git has no name and email for you, setup asks for them, or takes them as `--git-name "Your Name" --git-email you@example.com`, and saves them for this vault only.
 
-Run setup with `sh setup.sh`, not `./setup.sh`. An unzip tool that drops file modes leaves the scripts without their executable bit, and git silently skips a hook that is not executable. Setup gives `.githooks/pre-commit`, `AI-Agent/vault-python` and itself their bits back. Those three files then show as changed in `git status` (a mode change only); your next commit records it.
+Run setup with `sh setup.sh`, not `./setup.sh`: an unzip tool that drops file modes leaves the scripts without their executable bit. Setup gives the bits back; without its bit, git skips a hook and says nothing.
 
 Offline, run the tests through the wrapper, which points them at the tokenizer vocabulary setup fetched: `AI-Agent/vault-python AI-Agent/scripts/run_tests.py` (or set `TIKTOKEN_CACHE_DIR` yourself). The first setup downloads Python and the packages, so it needs the network; later runs work offline.
+
+### Your own private repository
+
+Make an empty private repository on your git host, with no README, licence or `.gitignore`. Then:
+
+```sh
+sh setup.sh --backup-remote git@github.com:you/your-vault.git            # Windows: .\setup.cmd, same argument
+```
+
+Every file of the vault goes to that repository except the notes marked `privacy: local` («Notes that stay on this machine», in section 6), so check that it is private before the first upload.
+
+A plain `git push` now goes there, and the public project is kept as `upstream`, which takes no push. The first upload is one `git push`: run it in a terminal, or ask your agent. Obsidian cannot make it: its Git plugin pulls before it pushes, and that pull stops while your repository is still empty.
+
+### Checking, repairing and moving the vault
+
+`sh setup.sh --check` (Windows: `.\setup.cmd --check`) looks only: it says what is wrong and how to fix each fault, and changes and downloads nothing. After you move or rename the vault folder, run `sh setup.sh --repair` (Windows: `.\setup.cmd --repair`): it builds `.venv` again, and keeps the old one if that fails. `--install-tools` installs uv with its official installer; setup never installs git.
+
+If you unpacked the zip inside another git repository, setup stops. Move the folder out, or run `git init -b main` in the vault folder and run setup again.
+
+Setup needs git 2.28 or newer. A Mac with no git gets it from `xcode-select --install`, or from `brew install git`. To update git: `brew install git` (macOS), `winget upgrade --id Git.Git -e` (Windows), or `sudo apt-get update && sudo apt-get install --only-upgrade git` (Debian and Ubuntu).
 
 ## 2. Check the state
 
@@ -112,8 +129,8 @@ The first time an agent opens the vault, it reads `AI-Agent/owner.md`. Each sett
 | `reply language`, with its dialect | Every reply comes in this language, even a short technical one. Add a dialect if you want one, for example «Arabic, Najdi dialect». Agent files stay in English. |
 | `humanizer` (yes or no) | With `yes`, agents check what they write for you against `AI-Agent/skills/humanizer/SKILL.md`, in your reply language and dialect, so it reads as written by a person and keeps every fact. With `no`, or without the line, they do not load it. |
 | `file language` | The language of notes written for you. Files written for agents stay in English, and new file names are English either way. |
-| `push without asking` (yes or no) | With `yes`, the agent commits and pushes after each task that changed a file, without asking. With `no`, it commits and asks before it pushes. Work that is not pushed has no backup. |
-| `backup remote` | The private repository your vault pushes to, or `none`. Your notes go there, so keep it private. While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, add the remote (`git remote add origin <url>`) or answer `no`. |
+| `push without asking` (yes or no) | With `yes`, the agent commits and pushes after each task that changed a file, without asking. With `no`, it commits and asks before it pushes. Work that is not pushed has no copy outside this computer. |
+| `backup remote` | The private repository your vault pushes to, or `none`. Every file of the vault goes there except the notes marked `privacy: local`, so keep it private. While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, add the remote (`git remote add origin <url>`) or answer `no`. |
 | `employer systems` | Systems that hold your employer's data, or `none`. No agent writes to them on its own: it prepares the change and how to undo it, and you carry it out. |
 
 Two settings come answered: `update check` is `yes` (see «The update check» in section 8) and `web fetcher` is `none`. Change them the same way.
@@ -125,7 +142,32 @@ git add -A
 git commit -m "first note"
 ```
 
-The pre-commit hook runs the audit and the tests of the files you staged. If it blocks, the message says which note or test to fix.
+The pre-commit hook runs the audit and the tests of the files you staged that differ from the release. It also refuses a new project in `01-Projects/` that lacks the files of the project template or of an installed pack's scaffold. Two more refusals are for new notes in `01-Projects/`: a note put directly under it or directly in a project folder, where only the project's own pages belong, and a project page without the parts of its template. If it blocks, the message says which note, test or name to fix, and prints the commands that mend it. The `fix:` lines are commands for a POSIX shell (on Windows, Git Bash). A backup by the Obsidian Git plugin is warned, not refused.
+
+A new file or folder whose name has a non-English character is saved, and the hook prints a line that names it, for up to 20 names in one save. A project folder in `01-Projects/` needs an English name. Elsewhere such a name is refused only under `AI-Agent/` and in a top-level folder that starts with a dot, except `.obsidian/`. A name that holds a hidden direction mark is refused everywhere, because it can read as another name.
+
+A fault in the form of one of your own notes stops nothing. Examples are a heading that is there twice, a link to a heading that is gone, a `[[` without its `]]`, and, in a folder of your own such as `my-notes`, properties that cannot be read. The hook prints a line that starts with `NOTE`, with the note and the line number, and your words stay as they are. A link to a heading that is there twice leads to the first one. A note that was never saved does not hold back the others, whatever is in it. Two things still can: notes inside a code project that brings its own `.git` folder, and a folder in `01-Projects/` that has no page with its own name, as in `Trip/Trip.md`. In every folder, a line in the properties that looks like a slip in `privacy: local`, such as `privacy local` or `privacy: lokal`, stops the save of its note, because the note would be uploaded. When you save a note, a key or a password that the check knows, hidden direction signs or a byte-order mark in the middle of the text still stop the save.
+
+### Notes that stay on this machine
+
+This is for a vault with an online copy; if you answered «none», Stratum uploads none of your notes. To keep a note out of the online copy, ask your agent: «Keep my health note on this machine only.» The agent runs `AI-Agent/vault-python AI-Agent/scripts/privacy_local.py set <note>`, which writes `privacy: local` at the top of the note. You can also write that line yourself. From then on the commit hook leaves the note's text and its name out of every commit, and the rest of the vault is backed up as before.
+
+- **It has no copy anywhere else.** If this computer is lost, so is the note. Keep a copy of your own.
+- **A note that was uploaded or committed before.** The versions that are on GitHub already stay there; the next backup only takes the note out of the current files. If it was committed and never pushed, the next push is refused (see below).
+- **Your other devices and your teammates.** When they pull that backup, git deletes the note from their disk. Copy it there first if it is needed.
+- **Attachments.** An image or a PDF has no top lines, so use `privacy_local.py add <file>`. Marking a note does not mark the files it shows.
+- **Moving or renaming.** The mark follows a file that you move or rename. If you also changed the file, save first (a commit, no upload needed) and then move it, or the changed file can be uploaded. If the next save cannot tell whether a new file is a local one, it leaves that file out, saves the rest and asks you. Answer with `privacy_local.py set <note>` or `add <file>` to keep it here, or `unset <file>` to back it up. A copy that you edit is a new file, so mark it too. A local file that is gone stays on the list until you run `unset` for it, and a new file under its old name may then stay here too.
+
+### Local files: plugin keys, other clones and uploads
+
+- **A key in a plugin's settings.** The save check does not read `.obsidian/plugins/<name>/data.json`, where an Obsidian plugin keeps its settings, so a key you type there is uploaded. Before you type it, add that path to `.gitignore`. Git goes on saving a file it already holds, such as the settings of the plugins that come with Stratum, so for those also run `git rm --cached .obsidian/plugins/<name>/data.json` and commit. When your other devices and your teammates pull that commit, git deletes the file there and the plugin starts with its defaults. Copy it first and put it back after the pull. If git reports a conflict on it, run the same `git rm --cached` there and commit; do not add the file again, or the key can go up. If a key was uploaded, replace it at its provider.
+- **A clone where setup did not run.** The hooks are off there, so nothing holds the note back. Run setup in every clone before you write in it.
+- **A phone.** Git apps on a phone, and the GitHub website, run no hooks. Do not write a local note there.
+- **The first upload and a refused push.** The first push sends every note but the local ones, with all its saved versions, so make sure the repository is private. A push is refused when a commit that was never pushed still holds a local note. Run `privacy_local.py clean-unpushed`: it asks first, then puts one new commit in place of the commits that were never pushed. The old commits stay on a branch on this machine, and it prints the branch's name; do not push that branch. A push can also be refused once after git itself merged two versions of a note at a path where a local note used to be; the same command clears it.
+- **Project folders.** A folder with its own repository has its own backup, so `set` and `add` refuse a file in it. Move local notes out of a folder before `project_repo.py adopt`, which refuses a folder that holds one.
+- **Where the name can still go up.** The hooks look at the note itself and at commit messages. A link to the note in another note, a sentence that names it, or a branch named after it goes up like any other text.
+- **The copies.** At each commit the hook keeps a dated copy of a local note that changed, ten for each note, in `.git/stratum-local/copies/`. `privacy_local.py restore-copy <note>` puts the newest one back. What you wrote since the last commit has no copy, and deleting that folder deletes them all.
+- **How your agent finds it.** Some search tools skip files that git ignores. When a search finds nothing, the agent reads the files that `privacy_local.py list` prints. To make a note ordinary again, use `privacy_local.py unset <note>`.
 
 ## 7. Syncing the vault between devices
 
@@ -133,7 +175,7 @@ The decision ledger is a folder of text files, `AI-Agent/state/ledger/`, with on
 
 **After updating from a release that kept the ledger in `decision-ledger.sqlite3`.** The first session moves the old ledger rows to `AI-Agent/state/ledger/legacy.jsonl` on its own. `state.py` then asks you to run `AI-Agent/vault-python AI-Agent/scripts/ledger_migrate.py --untrack` once and commit, which takes the two SQLite files out of Git and keeps them on disk. On a device that then pulls that commit, Git removes the two files from the disk, and the next session rebuilds the ledger cache from the text files.
 
-If a link-repair plugin leaves a `consistency-report.md` in the vault root, delete it before committing: it has no frontmatter and the commit gate blocks it.
+If a link-repair plugin leaves a `consistency-report.md` in the vault root, delete it before committing: the check only warns about it, and it would be saved with your notes.
 
 ## 8. Updating to a new release
 
@@ -148,7 +190,7 @@ An update replaces the framework files you have not changed, merges the ones you
    ```
 
 4. Run the update: the same command without `--dry-run`. Before the first write it saves what it will change in `.vault-release/backups/`.
-5. Run setup once more: `sh setup.sh` (Windows: `setup.ps1`). It brings `.venv` in step with the new lock and gives the hook its executable bit back if an earlier unzip left it at 0644; an update does not rewrite a hook that did not change.
+5. Run setup once more: `sh setup.sh` (Windows: `.\setup.cmd`; `setup.ps1` alone needs `powershell -ExecutionPolicy Bypass -File .\setup.ps1`). It brings `.venv` in step with the new lock and gives the hook its executable bit back if an earlier unzip left it at 0644; an update does not rewrite a hook that did not change.
 6. To check later whether notes still have a migration to apply (for example after an update made by an older copy of `upgrade_core.py`): `.venv/bin/python AI-Agent/scripts/note_migrate.py --check`. Run the new release's `upgrade_core.py` again to apply them.
 
 **The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 2 of `AGENTS.md`). At most once a day it reads the project's releases feed on GitHub; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
@@ -161,6 +203,8 @@ An update replaces the framework files you have not changed, merges the ones you
 
 **Updating from 1.0.0-beta.6.** Run beta.6's update with the vault's own Python, exactly as above: `.venv/bin/python AI-Agent/scripts/upgrade_core.py --from <full.zip> --yes` (Windows: `.venv\Scripts\python.exe`). Run with a bare `python3`, beta.6's check after the update cannot load its libraries and prints «verify FAILED» although the update was applied. If you saw that line, run `.venv/bin/stratum-audit --ratchet`: `GATE CLEAR` means there is nothing to restore.
 
+**Local notes and the undo.** The release before this one does not know `privacy: local`. After an undo, a note you marked stays out of the backup only while it keeps its name and its place. A note that you rename, move or mark after the undo goes up with the next backup, and that cannot be taken back. Until the next update, leave those notes as they are, or do not push. The undo prints the same warning when the vault has a local note.
+
 **Undoing an update.** An update that changes notes makes two backups: one of the framework files, then one of the notes. It prints the two restore commands with the real backup names. Run them from the vault folder, each once, in this order:
 
 ```sh
@@ -170,9 +214,9 @@ An update replaces the framework files you have not changed, merges the ones you
 
 The first command restores the newest backup, the notes. Running that same command a second time restores the notes again; **it does not undo the framework**. Only the second command, which names the framework backup, does. Do not run the first command again after the second: it would put the new release's `.vault-release/installed.json` back over the restored framework. `restore_pre_upgrade.py --list` shows the backups, oldest first.
 
-**The ledger and the undo.** The update that moves the ledger to JSONL is undone with the ledger: the restore rebuilds the two SQLite files and moves `AI-Agent/state/ledger/` to `.vault-release/undone-ledger/`. The rows you wrote since the update stay in that folder. If you already ran `ledger_migrate.py --untrack` and committed, the restore stops before it changes anything and prints one command, `git revert --no-edit <commit>`. Run it in a tree with no uncommitted changes, then run the restore again.
+**The ledger and the undo.** The update that moves the ledger to JSONL is undone with the ledger: the restore rebuilds the two SQLite files and moves `AI-Agent/state/ledger/` to `.vault-release/undone-ledger/`. The rows you wrote since the update stay in that folder. If you already ran `ledger_migrate.py --untrack`, the same command also puts those two files back into git, with one commit that holds nothing else. If you never committed the untrack, it only takes the removal back. Your notes and what you staged stay as they are. A framework file that the update changed goes back to its text from before the update, so save a later edit of it first. Git needs your name and email for that commit. Without them the restore changes nothing and prints the two commands that set them.
 
-On a vault installed from a zip, an undone update cannot be installed again: the undo leaves the release's `.vault-release/installed.json` behind (`git status` shows it as untracked), so the same update then says «nothing to do». This is a known problem, to be fixed in a later release.
+If the vault had no `.vault-release/installed.json` before the update (a vault installed from a zip has none until its first update), the undo also removes the one the update wrote, so you can install the update again later.
 
 ## 9. Blueprints
 
@@ -230,10 +274,12 @@ level: 3
 
 `visibility` is `private`, `shared` or `public`. `remotes` is a comma-separated list. `level` is 1 for your vault, 2 for a Stratum copy and 3 for a code project. A comment starts with `#`, on a line of its own or after a value with a space before it; a `#` with no space before it, as in a URL, stays part of the value. The nearest marker above a file decides for it. Your vault may hold one at its root, for example to list the remotes it may be pushed to.
 
-These guards keep each level's work in its own repository. Each one only warns until you switch it to `block` in `AI-Agent/owner.md`:
+These guards keep each level's work in its own repository. Each one only warns until you switch it to `block` in `AI-Agent/owner.md`, except the first two rows. Without a line, the first refuses a new project and warns about a name, and the second refuses:
 
 | Guard | What it reports | Switch line in `AI-Agent/owner.md` |
 | :--- | :--- | :--- |
+| Names and new projects (pre-commit) | a new file or folder name with a non-English character, a new project that matches no accepted template; it also warns about a new top-level entry, a project folder outside the template and a `-vN` name | no line: a name warns, a project is refused, and a project folder needs an English name; `- folder_check: block` refuses both, `warn` only warns, `off` turns it off |
+| Hidden notes (pre-commit) | a `.gitignore` that newly hides a note in `00-Inbox/` to `04-Archive/`: its name would still go up; use `privacy: local` | `- hidden_note_check: block` (or `warn`, `off`) |
 | Commit (pre-commit) | a staged nested repository (gitlink), a staged file of a project repository, a commit started inside a project whose `.git` is missing | `- project_stage_check: warn` (or `block`, `off`) |
 | Push (pre-push) | a push to a remote that is not on the `remotes:` line of the marker at the repository's root | `- project_push_guard: warn` |
 | Another level's `VAULT` | a script started with `VAULT` set to the vault above or below its own copy | `- vault_override_guard: warn` |
@@ -252,13 +298,26 @@ Each level has its own `AGENTS.md`. The vault's tells an agent to edit and commi
 
 ## 11. Sharing a vault with a team
 
-A team shares one vault in one private GitHub repository. Each member works on their own branch, and nobody pushes to `main`.
+A team shares one vault in one private GitHub repository. Each member works on their own branch. The lead creates `main` once, and after that nobody pushes to it.
 
-1. **Install by clone, not by zip.** The lead creates the private repository and pushes the vault to it. Each member clones that repository and runs `setup.sh` (or `setup.ps1` on Windows). `setup.sh` ends with a warning if the commit check is off, which happens when another git setting overrides `core.hooksPath`.
-2. **The lead turns team mode on, once.** Run `AI-Agent/vault-python AI-Agent/scripts/team_mode.py enable --lead <your GitHub user>`. It edits `AI-Agent/owner.md`, which is a rule file, so only the lead runs it. It sets `team mode: yes`, takes `AI-Agent/last-runs.md` and `AI-Agent/state/injection-log.jsonl` out of git (they describe one machine; the files stay on disk), and creates your `AI-Agent/owner.local.md`. Commit and push the result; each member pulls it. `team_mode.py status` shows the state.
+### Setting up the team vault
+
+1. **The lead turns team mode on, then creates `main`.** Do this once, in this order:
+   - Make an empty private repository on GitHub, without a README, and run `sh setup.sh --backup-remote <address>` in your vault (Windows: `.\setup.cmd`, same argument). Setup then says that the first upload is one `git push`. For a team, wait with it: the push of `main` below is the first upload.
+   - Run `AI-Agent/vault-python AI-Agent/scripts/team_mode.py enable --lead <your GitHub user>`. It edits `AI-Agent/owner.md`, which is a rule file, so only the lead runs it. It sets `team mode: yes`, takes `AI-Agent/last-runs.md` and `AI-Agent/state/injection-log.jsonl` out of git (they describe one machine; the files stay on disk), and creates your `AI-Agent/owner.local.md`. It also writes your GitHub user into that file, so the hook knows you are the lead.
+   - Commit the change with the line that `enable` prints.
+   - Push that commit as `main` with `git push origin HEAD:main`, before anyone pushes a member branch, so that GitHub makes `main` the default branch. The push hook lets the lead create `main` once. If a member branch reached the repository first, also set `main` as the default branch in the repository's settings on GitHub.
+
+   `team_mode.py status` shows the state. If the team's repository already has a `main`, the commit that turns team mode on goes through your own pull request, and the members pull after it is merged.
+2. **Each member installs by clone, not by zip.** Clone the team's repository and run `sh setup.sh` (on Windows `.\setup.cmd`). `setup.sh` ends with a warning if the commit check is off, which happens when another git setting overrides `core.hooksPath`.
+
+### Working in the team vault
+
 3. **Each member keeps personal answers local.** Name, reply language, humanizer and GitHub user live in `AI-Agent/owner.local.md`, which git ignores. In the first session the agent asks for them and writes them there. The team's own settings stay in `AI-Agent/owner.md`.
-4. **Work on your branch.** Commit, then `git push origin HEAD:member/<your GitHub user>`, and open a pull request into `main`. The agent does the same with «push without asking: yes». The pre-push hook refuses a push to `main` or `master` and names your branch.
+4. **Work on your branch.** Commit, then `git push origin HEAD:member/<your GitHub user>`, and open a pull request into `main`. The agent does the same with «push without asking: yes». The pre-push hook refuses a push to `main` or `master` and names your branch. At your first push from `main` the hook writes one git setting in your clone. After it a plain `git push`, and the Obsidian backup, go to your branch.
+
+   In a git worktree, run setup once before you commit there: a new worktree has no `.venv`, and the commit check needs one. A plain `git push` from it still sends `main`, and the hook says that the branch you are on was not pushed. Push that branch with `git push origin <your branch>`. The command at the start of this step would put it on your member branch instead.
 5. **The lead owns the rule files:** `AGENTS.md`, `AI-Agent/owner.md`, `AI-Agent/rules.md`, `AI-Agent/team-mode.md`, `AI-Agent/skills/` and `.github/`. A commit by anyone else that touches them prints a warning. Agents also ask before they delete or move a colleague's note, and they stop at a merge conflict under `AI-Agent/` instead of taking one side.
-6. **The lead checks `main` at the start of each session.** The start routine runs `AI-Agent/scripts/team_watch.py` for the lead. It reads the new commits on `origin/main`, and for each one reports an audit error in a changed file (a credential is named and never printed), a rule file changed by anyone but the lead, and a push that came without a pull request. The author is the pull request's author, read through `gh`; without `gh` the author shows as unknown and the other checks still run. A finding stays in the report until `team_watch.py --issue` has put it into one GitHub issue. The agent shows you the report and asks before it opens the issue, and nothing is reverted by itself.
+6. **The lead checks `main` at the start of each session.** The start routine runs `AI-Agent/scripts/team_watch.py` for the lead. It reads the new commits on `origin/main`, and for each one reports an audit error in a changed file (a credential is named and never printed), a rule file changed by anyone but the lead, and a push that came without a pull request. The author is the pull request's author, read through `gh`; without `gh` the author shows as unknown and the other checks still run. A finding stays in the report until `team_watch.py --issue` has put it into one GitHub issue. The agent shows you the report and asks before it opens the issue, and nothing is reverted by itself. On a repository that has no `main` yet, the check says so and prints the command for the lead.
 
 **What this does not stop.** `git push --no-verify`, the GitHub web editor and a phone skip the hook, so a push to `main` can still happen from them. The lead's check finds those afterwards (step 6). GitHub's CODEOWNERS file is documentation only on a free private repository, because the rule that enforces it needs a paid plan, so this release ships none.

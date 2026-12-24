@@ -113,6 +113,8 @@ def main(argv: list | None = None) -> int:
     root = Path(argv[1]) if argv[:1] == ["--root"] and len(argv) > 1 else VAULT
     if setting(root) == "off":
         return 0
+    if hasattr(sys.stdin, "reconfigure"):  # git writes the diff as UTF-8, and Windows reads a pipe as cp1252
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     missing = unlogged(root, sys.stdin.read())
     if missing:
         print(

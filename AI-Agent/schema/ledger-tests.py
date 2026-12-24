@@ -8,15 +8,19 @@ Usage: ledger-tests"""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import types
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,6 +28,9 @@ sys.path.insert(0, str(HERE))
 import decision_ledger as dl
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
+import _vaultlib as vaultlib
+import state
+import validate
 from _vaultlib import scrub_git_env
 
 scrub_git_env()  # a hook's GIT_DIR and GIT_INDEX_FILE must not reach the temp repositories
@@ -202,6 +209,124 @@ def test_two_processes() -> None:
     ok("C3-no-row-lost", titles == {f"{t}-{i}" for t in "pq" for i in range(200)}, len(titles))
     rows = dl.entries(db=db)
     ok("C4-cache-holds-400-rows", len(rows) == 400 and sorted(r["id"] for r in rows) == list(range(1, 401)), len(rows))
+
+
+# Windows' two steps of an append, made slow: to the end of the file first, then the write. Where fcntl is there, it is
+# hidden from the ledger and a stand-in for msvcrt does what its page says: it locks bytes from the current position.
+WINDOWS = """
+import errno, os, sys, time, types
+sys.path.insert(0, sys.argv[1])
+import decision_ledger as dl
+real_open, real_write, appends = os.open, os.write, set()
+def two_step_open(path, flags, *more, **named):
+    fd = real_open(path, flags & ~os.O_APPEND, *more, **named)
+    (appends.add if flags & os.O_APPEND else appends.discard)(fd)
+    return fd
+def two_step_write(fd, data):
+    if fd in appends:
+        os.lseek(fd, 0, os.SEEK_END)
+        time.sleep(0.005)
+    return real_write(fd, data)
+os.open, os.write = two_step_open, two_step_write
+if dl.fcntl is not None:
+    unix, dl.fcntl = dl.fcntl, None
+    def locking(fd, mode, count):
+        at = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            unix.lockf(fd, unix.LOCK_UN if mode == 0 else unix.LOCK_EX | unix.LOCK_NB, count, at)
+        except BlockingIOError:
+            raise PermissionError(errno.EACCES, "locked by another process") from None
+    dl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
+"""
+
+
+def test_two_processes_on_windows() -> None:
+    """The branch without fcntl, on every system: two processes and an append in two steps lose no row."""
+    d = case_dir("procs-windows")
+    db = d / "decision-ledger.sqlite3"
+    env = dict(os.environ, STRATUM_LEDGER_WRITER="same-host")
+    procs = [
+        subprocess.Popen([sys.executable, "-c", WINDOWS + APPENDER, str(HERE), str(db), tag, "40"], env=env)
+        for tag in ("p", "q")
+    ]
+    codes = [p.wait(timeout=600) for p in procs]
+    ok("C5-windows-both-appenders-exit-0", codes == [0, 0], codes)
+    lines = jsonl_lines(d / "ledger" / "same-host.jsonl")
+    titles = set(re.findall(r'"title":"([pq]-\d+)"', "\n".join(lines)))
+    ok("C6-windows-no-row-lost", len(lines) == 80 and len(titles) == 80, (len(lines), len(titles)))
+
+
+def add_row(f: Path) -> None:
+    dl._write_line(f, '{"b":2}\n')
+
+
+def hold_only(f: Path) -> None:
+    with dl._locked(f):
+        pass
+
+
+def windows_lock(
+    name: str, answers: list[int], action: Callable[[Path], None] = add_row
+) -> tuple[list[tuple[int, int, int, int]], bytes, OSError | None]:
+    """One action with a made-up msvcrt that answers each try to lock with the next errno, 0 for «locked», which is
+    also the answer when none is left. Returns its calls (mode, position, bytes, size of the file), the file, and the
+    error that came out."""
+    f = case_dir(name) / "w.jsonl"
+    f.write_bytes(b'{"a":1}\n')
+    calls, came_out = [], None
+
+    def locking(fd: int, mode: int, count: int) -> None:
+        calls.append((mode, os.lseek(fd, 0, os.SEEK_CUR), count, os.fstat(fd).st_size))
+        if mode != 0 and answers and (code := answers.pop(0)):
+            raise OSError(code, "no lock")
+
+    saved = {k: getattr(dl, k, None) for k in ("fcntl", "msvcrt")}
+    dl.fcntl = None
+    dl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
+    try:
+        action(f)
+    except OSError as e:
+        came_out = e
+    finally:
+        for k, v in saved.items():
+            setattr(dl, k, v)
+    return calls, f.read_bytes(), came_out
+
+
+def test_windows_lock() -> None:
+    calls, got, _ = windows_lock("lock-waits", [errno.EACCES] * 30 + [0])
+    both = got == b'{"a":1}\n{"b":2}\n'
+    ok("C7-windows-waits-longer-than-ten-tries", both and len(calls) == 32, (len(calls), got))
+    ends = calls[-2:]
+    ok("C8-windows-unlocks-the-bytes-it-locked", [c[0] for c in ends] == [2, 0] and ends[0][1:3] == ends[1][1:3], ends)
+    # the lock keeps other programs from reading its bytes, so it must lie far behind the text
+    ok("C9-windows-lock-is-behind-the-text", calls and all(at > size + 10**9 for _, at, _, size in calls), ends)
+    calls, got, came_out = windows_lock("lock-fails", [errno.EBADF])
+    raised = came_out is not None and came_out.errno == errno.EBADF
+    ok("C10-windows-no-lock-no-write", raised and got == b'{"a":1}\n', (came_out, got))
+    calls, *_ = windows_lock("lock-file", [0], hold_only)
+    ok("C11-windows-locks-the-cache-too", [c[0] for c in calls] == [2, 0], calls)
+
+
+def test_windows_lock_that_stays_held() -> None:
+    """The wait has an end, so the first command of a session can say what is wrong and go on."""
+    saved = getattr(dl, "_WINDOWS_LOCK_LIMIT", None)
+    dl._WINDOWS_LOCK_LIMIT = 0.05
+    try:
+        _, got, came_out = windows_lock("lock-held", [errno.EACCES] * 300)
+        plain = isinstance(came_out, TimeoutError) and "nothing was written" in str(came_out)
+        ok("C12-windows-wait-ends-in-plain-words", plain and got == b'{"a":1}\n', (came_out, got))
+        vault, rows = case_dir("lock-held-state"), []
+        folder = vault / "AI-Agent" / "state" / "ledger"
+        folder.mkdir(parents=True)
+        (folder / "w.jsonl").write_text("", encoding="utf-8")
+        *_, came_out = windows_lock(
+            "lock-held-start", [errno.EACCES] * 300, lambda _: rows.extend(state.ledger_cutover_alert(vault))
+        )
+        warned = len(rows) == 1 and rows[0].startswith("WARN\tledger\t") and "still locked" in rows[0]
+        ok("C13-state-warns-of-a-held-lock-and-goes-on", warned and came_out is None, (rows, came_out))
+    finally:
+        dl._WINDOWS_LOCK_LIMIT = saved
 
 
 READER = """
@@ -466,6 +591,67 @@ def test_single_writer() -> None:
 
 
 
+def test_vocabulary_check() -> None:
+    """SHW-T15: the ledger and validate.py look in the tokenizer's cache as _vaultlib does, and never download."""
+    checks = {"vaultlib": vaultlib.o200k_cached}
+    checks |= {"ledger": dl._vocabulary_cached, "validate": validate._vocabulary_cached}
+    name = hashlib.sha1(vaultlib._O200K_URL.encode()).hexdigest()
+    published = {(m._VOCABULARY_FILE, m._VOCABULARY_SHA256) for m in (dl, validate)}
+    ok("G1-both-copies-name-the-published-file", published == {(name, vaultlib._O200K_SHA256)}, published)
+    real = vaultlib.default_tiktoken_cache_dir() / name
+    d, env, sha = case_dir("vocabulary"), dict(os.environ), vaultlib._O200K_SHA256
+    try:
+        guard = vaultlib.ConnectionGuard()
+        os.environ["TIKTOKEN_CACHE_DIR"] = str(d)
+        fake = hashlib.sha256(b"ok-vocab").hexdigest()
+        vaultlib._O200K_SHA256 = dl._VOCABULARY_SHA256 = validate._VOCABULARY_SHA256 = fake
+        for case, content, want in (("missing", None, False), ("damaged", b"x", False), ("present", b"ok-vocab", True)):
+            if content is not None:
+                (d / name).write_bytes(content)
+            got = {who: check() for who, check in checks.items()}
+            ok(f"G2-{case}-file-same-answer-in-the-three", set(got.values()) == {want}, got)
+        for who, check in checks.items():
+            del os.environ["TIKTOKEN_CACHE_DIR"]
+            check()
+            folder = os.environ.get("TIKTOKEN_CACHE_DIR")
+            ok(f"G3-{who}-names-its-folder-for-tiktoken", folder == str(vaultlib.default_tiktoken_cache_dir()), folder)
+        os.environ["TIKTOKEN_CACHE_DIR"] = str(case_dir("vocabulary-empty"))
+        started = time.perf_counter()
+        ok("G4-without-the-vocabulary-the-estimate-comes-at-once",
+           dl.tokens_of("x" * 40) == 10 and time.perf_counter() - started < 2, time.perf_counter() - started)
+        rc, msg = validate.check_pl()
+        ok("G5-validate-says-not-measured", rc == 1 and "not measured" in msg, (rc, msg))
+        ok("G6-no-connection-in-any-of-these", guard.requests == [], guard.requests)
+        run_count_with_the_variable_unset(real, guard)
+    finally:
+        vaultlib._O200K_SHA256 = dl._VOCABULARY_SHA256 = validate._VOCABULARY_SHA256 = sha
+        os.environ.clear()
+        os.environ.update(env)
+
+
+def run_count_with_the_variable_unset(real: Path, guard: vaultlib.ConnectionGuard) -> None:
+    """The file in the default folder and TIKTOKEN_CACHE_DIR unset: tiktoken alone would look elsewhere and download."""
+    counts = {   # the program, and the start of what it prints when the count is a real one
+        "G7-variable-unset-the-ledger-counts-without-a-connection":
+            ("import decision_ledger as dl; print(dl.tokens_of('hello world, hello again'))", "5"),
+        "G8-variable-unset-validate-counts-without-a-connection":
+            ("import re, validate; print(re.sub('[0-9]+', 'N', validate.check_pl()[1]))", "pl: N tokens"),
+    }
+    if not real.is_file():
+        for case in counts:
+            print(f"SKIP {case}: {vaultlib.VOCABULARY_MISSING}")
+        return
+    home = case_dir("vocabulary-home")
+    (home / "tiktoken").mkdir()
+    shutil.copy(real, home / "tiktoken" / real.name)
+    env = {k: v for k, v in os.environ.items() if k not in ("TIKTOKEN_CACHE_DIR", "DATA_GYM_CACHE_DIR")}
+    env.update(XDG_CACHE_HOME=str(home), LOCALAPPDATA=str(home), TMPDIR=str(home))
+    for case, (code, want) in counts.items():
+        r = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=env, check=False, capture_output=True, text=True,
+                           encoding="utf-8", timeout=60)
+        ok(case, r.stdout.startswith(want) and guard.requests == [], (r.stdout, r.stderr[-200:], guard.requests))
+
+
 def test_no_pread() -> None:
     """Windows has no os.pread: an append to a file without its last newline must still work there."""
     f = case_dir("no-pread") / "w.jsonl"
@@ -488,6 +674,9 @@ for _t in (
     test_paths_and_writer,
     test_two_machines,
     test_two_processes,
+    test_two_processes_on_windows,
+    test_windows_lock,
+    test_windows_lock_that_stays_held,
     test_ensure_built_race,
     test_legacy_and_tombstones,
     test_release_seed_beside_legacy,
@@ -495,6 +684,7 @@ for _t in (
     test_cache,
     test_tamper_and_broken_line,
     test_single_writer,
+    test_vocabulary_check,
 ):
     try:
         _t()

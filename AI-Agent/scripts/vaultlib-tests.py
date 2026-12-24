@@ -11,14 +11,24 @@ import subprocess
 import sys
 from datetime import date
 
+from _vaultlib import _LOC as ARABIC  # the Arabic tables; a release ships none, and what needs them is inert there
 from _vaultlib import VAULT, iter_md, rel, read, parse, sections, leaf_sections, inline_texts, normalize_ar, is_readme, pause_window, Pause
 
 
 R = []
+SKIPPED = []
 
 
 def ok(name, cond, got=""):
     R.append((name, bool(cond), got))
+
+
+def ok_ar(name: str, cond: object, got: object = "") -> None:
+    """A case that needs the Arabic tables: in a release it is named as skipped, not counted."""
+    if ARABIC is None:
+        SKIPPED.append(name)
+    else:
+        ok(name, cond, got)
 
 
 S1 = _U(r'---\ntags: [a, b]\narea: "[[X]]"\n---\n# T\n## \u0625\u062f\u0627\u0631\u0629\u064f `#topic` \u0648 #real\ntext\n```\n## not heading\n```\n### sub\nline\n## Two\n')
@@ -55,8 +65,10 @@ ok("nested headings kept out of headings()", d6.headings == [] and len(d6.nested
 S7 = "---\na: [unclosed\n---\n# x\n"
 ok("yaml error captured", parse(S7).fm_error != "", parse(S7).fm_error)
 
-ok("normalize_ar variants", normalize_ar(_U(r"\u0625\u062f\u0627\u0631\u0629\u064f")) == normalize_ar(_U(r"\u0627\u062f\u0627\u0631\u0647")))
-ok("normalize_ar digits", normalize_ar(_U(r"\u0642\u0633\u0645 \u0661\u0662\u0663")) == normalize_ar(_U(r"\u0642\u0633\u0645 123")) == _U(r"\u0642\u0633\u0645 123"))
+ok_ar("normalize_ar variants",
+      normalize_ar(_U(r"\u0625\u062f\u0627\u0631\u0629\u064f")) == normalize_ar(_U(r"\u0627\u062f\u0627\u0631\u0647")))
+_digits = [normalize_ar(_U(r"\u0642\u0633\u0645 ") + n) for n in (_U(r"\u0661\u0662\u0663"), "123")]
+ok_ar("normalize_ar digits", _digits == [_U(r"\u0642\u0633\u0645 123")] * 2, _digits)
 ok("inline_texts drops code spans", all("#topic" not in t for _, t in inline_texts(S1)), list(inline_texts(S1)))
 S8 = "first line word\n[[link]] second line\n"
 ok("inline_texts keeps soft line breaks", list(inline_texts(S8)) == [(1, "first line word\n[[link]] second line")], list(inline_texts(S8)))
@@ -73,15 +85,16 @@ P_OK = _U(r"## \u0627\u0644\u0625\u064a\u0642\u0627\u0639\n\n- \u0625\u064a\u064
 r, w = pw(_U(r"## \u0627\u0644\u0625\u064a\u0642\u0627\u0639\n\n\u0646\u0635 \u0628\u0644\u0627 \u0625\u064a\u0642\u0627\u0641\n"))
 ok("pause: no line -> None, no warning", r is None and w == [], (r, w))
 r, w = pw(P_OK)
-ok("pause: valid line", r == Pause(date(2026, 12, 1), date(2027, 1, 10)) and w == [], (r, w))
-ok("pause: inside window (edges inclusive)", r and r.contains(date(2026, 12, 1)) and r.contains(date(2026, 12, 25)) and r.contains(date(2027, 1, 10)), r)
-ok("pause: outside window", r and not r.contains(date(2026, 11, 30)) and not r.contains(date(2027, 1, 11)), r)
+ok_ar("pause: valid line", r == Pause(date(2026, 12, 1), date(2027, 1, 10)) and w == [], (r, w))
+ok_ar("pause: inside window (edges inclusive)",
+      r and all(r.contains(day) for day in (date(2026, 12, 1), date(2026, 12, 25), date(2027, 1, 10))), r)
+ok_ar("pause: outside window", r and not r.contains(date(2026, 11, 30)) and not r.contains(date(2027, 1, 11)), r)
 for label, bad in (("wrong arrow", "2026-12-01 - 2027-01-10"), ("impossible date", "2026-13-01 → 2027-01-10"),
                    ("start after end", "2027-02-01 → 2027-01-10"), ("empty value", "")):
     r, w = pw(_U(r"- \u0625\u064a\u0642\u0627\u0641:: ") + f"{bad}\n")
-    ok(f"pause: malformed ({label}) -> None + warning", r is None and len(w) == 1 and "malformed" in w[0], (r, w))
+    ok_ar(f"pause: malformed ({label}) -> None + warning", r is None and len(w) == 1 and "malformed" in w[0], (r, w))
 r, w = pw(P_OK + _U(r"- \u0625\u064a\u0642\u0627\u0641:: 2027-06-01 \u2192 2027-06-10\n"))
-ok("pause: two lines -> None + warning", r is None and len(w) == 1 and "expected one" in w[0], (r, w))
+ok_ar("pause: two lines -> None + warning", r is None and len(w) == 1 and "expected one" in w[0], (r, w))
 r, w = pw(_U(r"%% - \u0625\u064a\u0642\u0627\u0641:: 2026-12-01 \u2192 2027-01-10 %%\n\n```\n\u0625\u064a\u0642\u0627\u0641:: 2026-12-01 \u2192 2027-01-10\n```\n\n`\u0625\u064a\u0642\u0627\u0641:: 2026-12-01 \u2192 2027-01-10`\n"))
 ok("pause: comment, code block and code span ignored", r is None and w == [], (r, w))
 live_w = []
@@ -110,4 +123,7 @@ if "--regress" in sys.argv:
 failed = [x for x in R if not x[1]]
 for name, passed, got in R:
     print(("PASS" if passed else "FAIL"), name, "" if passed else f"-> {got}")
+for name in SKIPPED:
+    print("SKIP", name, "(no Arabic tables here)")
 print(f"{len(R) - len(failed)}/{len(R)} passed")
+sys.exit(1 if failed else 0)

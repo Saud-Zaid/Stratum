@@ -330,6 +330,9 @@ def commit(files):
 
 
 def main(argv):
+    for stream in (sys.stdout, sys.stderr):   # a Windows console cannot print an Arabic path (SHW-T55)
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Apply multi-file write plan with conditional checks")
     parser.add_argument("--plan", required=True, help="path to plan JSON")
     parser.add_argument("--dry-run", action="store_true", help="resolve everything, write nothing, print the receipts")
