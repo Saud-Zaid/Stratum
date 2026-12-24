@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +25,8 @@ sys.path.insert(0, str(HERE))
 import decision_ledger as dl
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
+import _vaultlib as vaultlib
+import validate
 from _vaultlib import scrub_git_env
 
 scrub_git_env()  # a hook's GIT_DIR and GIT_INDEX_FILE must not reach the temp repositories
@@ -466,6 +469,67 @@ def test_single_writer() -> None:
 
 
 
+def test_vocabulary_check() -> None:
+    """SHW-T15: the ledger and validate.py look in the tokenizer's cache as _vaultlib does, and never download."""
+    checks = {"vaultlib": vaultlib.o200k_cached}
+    checks |= {"ledger": dl._vocabulary_cached, "validate": validate._vocabulary_cached}
+    name = hashlib.sha1(vaultlib._O200K_URL.encode()).hexdigest()
+    published = {(m._VOCABULARY_FILE, m._VOCABULARY_SHA256) for m in (dl, validate)}
+    ok("G1-both-copies-name-the-published-file", published == {(name, vaultlib._O200K_SHA256)}, published)
+    real = vaultlib.default_tiktoken_cache_dir() / name
+    d, env, sha = case_dir("vocabulary"), dict(os.environ), vaultlib._O200K_SHA256
+    try:
+        guard = vaultlib.ConnectionGuard()
+        os.environ["TIKTOKEN_CACHE_DIR"] = str(d)
+        fake = hashlib.sha256(b"ok-vocab").hexdigest()
+        vaultlib._O200K_SHA256 = dl._VOCABULARY_SHA256 = validate._VOCABULARY_SHA256 = fake
+        for case, content, want in (("missing", None, False), ("damaged", b"x", False), ("present", b"ok-vocab", True)):
+            if content is not None:
+                (d / name).write_bytes(content)
+            got = {who: check() for who, check in checks.items()}
+            ok(f"G2-{case}-file-same-answer-in-the-three", set(got.values()) == {want}, got)
+        for who, check in checks.items():
+            del os.environ["TIKTOKEN_CACHE_DIR"]
+            check()
+            folder = os.environ.get("TIKTOKEN_CACHE_DIR")
+            ok(f"G3-{who}-names-its-folder-for-tiktoken", folder == str(vaultlib.default_tiktoken_cache_dir()), folder)
+        os.environ["TIKTOKEN_CACHE_DIR"] = str(case_dir("vocabulary-empty"))
+        started = time.perf_counter()
+        ok("G4-without-the-vocabulary-the-estimate-comes-at-once",
+           dl.tokens_of("x" * 40) == 10 and time.perf_counter() - started < 2, time.perf_counter() - started)
+        rc, msg = validate.check_pl()
+        ok("G5-validate-says-not-measured", rc == 1 and "not measured" in msg, (rc, msg))
+        ok("G6-no-connection-in-any-of-these", guard.requests == [], guard.requests)
+        run_count_with_the_variable_unset(real, guard)
+    finally:
+        vaultlib._O200K_SHA256 = dl._VOCABULARY_SHA256 = validate._VOCABULARY_SHA256 = sha
+        os.environ.clear()
+        os.environ.update(env)
+
+
+def run_count_with_the_variable_unset(real: Path, guard: vaultlib.ConnectionGuard) -> None:
+    """The file in the default folder and TIKTOKEN_CACHE_DIR unset: tiktoken alone would look elsewhere and download."""
+    counts = {   # the program, and the start of what it prints when the count is a real one
+        "G7-variable-unset-the-ledger-counts-without-a-connection":
+            ("import decision_ledger as dl; print(dl.tokens_of('hello world, hello again'))", "5"),
+        "G8-variable-unset-validate-counts-without-a-connection":
+            ("import re, validate; print(re.sub('[0-9]+', 'N', validate.check_pl()[1]))", "pl: N tokens"),
+    }
+    if not real.is_file():
+        for case in counts:
+            print(f"SKIP {case}: {vaultlib.VOCABULARY_MISSING}")
+        return
+    home = case_dir("vocabulary-home")
+    (home / "tiktoken").mkdir()
+    shutil.copy(real, home / "tiktoken" / real.name)
+    env = {k: v for k, v in os.environ.items() if k not in ("TIKTOKEN_CACHE_DIR", "DATA_GYM_CACHE_DIR")}
+    env.update(XDG_CACHE_HOME=str(home), LOCALAPPDATA=str(home), TMPDIR=str(home))
+    for case, (code, want) in counts.items():
+        r = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=env, check=False, capture_output=True, text=True,
+                           encoding="utf-8", timeout=60)
+        ok(case, r.stdout.startswith(want) and guard.requests == [], (r.stdout, r.stderr[-200:], guard.requests))
+
+
 def test_no_pread() -> None:
     """Windows has no os.pread: an append to a file without its last newline must still work there."""
     f = case_dir("no-pread") / "w.jsonl"
@@ -495,6 +559,7 @@ for _t in (
     test_cache,
     test_tamper_and_broken_line,
     test_single_writer,
+    test_vocabulary_check,
 ):
     try:
         _t()

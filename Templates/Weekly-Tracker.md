@@ -37,7 +37,7 @@ created: <% tp.date.now("YYYY-MM-DD") %>
 
 **The extended-task mechanism:**
 1. **A simple task** → a normal checkbox line under the day, with the two classification tags.
-2. **An extended task** → if it goes past a week, or its details grow too long for one line, or you ask to promote it then — it is promoted to a separate file in `01-Projects/` using the `Project.md` template, linked to the right `area` with the field `promoted_from_weekly: true`. The line here becomes a link.
+2. **An extended task** → if it goes past a week, or its details grow too long for one line, or you ask to promote it then — it becomes a project folder in `01-Projects/`, made with `new_project.py` and linked to the right `area`. The field `promoted_from_weekly: true` goes into the project note. The line here becomes a link.
 3. **When the Project itself is closed:** the three questions (problem / solution / lesson) are always mandatory.
 4. **Duplication warning:** on promotion, the accumulated details are deleted from this file at once — keeping them in both places breaks lesson 1 of the guide.
 

@@ -1,10 +1,10 @@
 {
-  "created": "2026-12-19",
+  "created": "2026-12-24",
   "project": "Stratum",
   "method": "tiktoken o200k_base first-party measurement",
   "metrics": {
     "operations_md_tokens": 152,
-    "rules_md_tokens": 1770,
+    "rules_md_tokens": 2136,
     "handoff_md_tokens": 387,
     "hit_rate_pct": 100,
     "usage_rate_pct": null,
@@ -12,18 +12,18 @@
     "permanent_layer": {
       "file": "AI-Agent/permanent-layer.md",
       "cap_tokens": 1300,
-      "measured_tokens": 405
+      "measured_tokens": 409
     },
-    "static_childhood_tokens": 405,
+    "static_childhood_tokens": 409,
     "session_ceiling_tokens": 1300,
     "session_ceiling_scope": "live payload of a standard session: dynamic injection plus session context",
     "s13_max_seconds": 5,
     "hit_rate_cadence_days": 14,
-    "schedule_established": "2026-12-19",
+    "schedule_established": "2026-12-24",
     "s16_max_log_lines": 200
   },
   "notes": "Release baseline: measured on the shipped files. The detached signature of a vault owner is not part of a release.",
   "version": "1.0.0",
-  "last_measured": "2026-12-19",
-  "content_hash": "893465d2e6b9c090e920985a17d532e0a5f89561d1d5bbe25c5e7e5f9434162f"
+  "last_measured": "2026-12-24",
+  "content_hash": "fe61902559036b55e75c43de37e93dd26771468a078d13dcca72ec9e66aba331"
 }

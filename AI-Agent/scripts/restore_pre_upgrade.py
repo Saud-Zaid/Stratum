@@ -5,16 +5,26 @@
 Usage: python AI-Agent/scripts/restore_pre_upgrade.py [--list] [--from BACKUP.zip] [--yes]
 
 Without --from the newest backup in .vault-release/backups/ is used. Every file in the backup is checked against the hash the
-backup recorded before it is written back; files the upgrade added are removed; `installed.json` goes back too, so the tree
-is again exactly the release it was. Exit code: 0 restored, 1 refused (damaged backup or nothing to restore), 2 bad arguments.
-Standard library only.
+backup recorded before it is written back; files the upgrade added are removed; `installed.json` goes back too. When
+an update's backup holds no `.vault-release/installed.json` (a vault installed from a zip has none before its first
+update), the one the update wrote is removed before the first file is written back. So the tree is again exactly the
+release it was. An update's backup is one that holds `release_manifest.json`; a blueprint's does not, and restoring it
+leaves the record alone.
+Exit code: 0 restored, 1 refused (damaged backup, nothing to restore, or git could not take the ledger back), 2 bad
+arguments. Standard library only.
 
 A backup made by this engine also holds the SQLite files of AI-Agent/state. When the vault had no JSONL ledger
 folder before the upgrade, the restore moves the folder aside to .vault-release/undone-ledger/ (the rows written
 since stay there) and removes the ledger lock. A backup from an engine before that holds no SQLite file: the ledger
-cache is then rebuilt in its old format from legacy.jsonl, which keeps every old row with its id. If the upgrade's
-untrack commit took the SQLite files out of git, the restore stops first and prints the one git revert command that
-puts them back.
+cache is then rebuilt in its old format from legacy.jsonl, which keeps every old row with its id.
+
+If `ledger_migrate.py --untrack` took the SQLite files out of git, the same call puts them back, with one commit that
+holds only those files and runs no hook. It is made before any other file is written, so when git cannot make it,
+nothing is restored and the call can be run again. An untrack that was never committed needs no commit: the two entries
+go back into the index. What you staged or edited is left as it is. Git needs a name and an email for the commit.
+
+When the vault has local files (`privacy: local`) and the release it goes back to does not know that value, one line
+says so before anything changes and again at the end. It stops nothing.
 """
 from __future__ import annotations
 
@@ -25,16 +35,25 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_files import LEDGER_DIR, STATE_DIR  # noqa: E402
-from upgrade_core import EXECUTABLE_FILES, RELEASE_DIR, UpgradeError, safe_rel, write_atomic  # noqa: E402
+from release_files import INSTALLED, LEDGER_DIR, STATE_DIR  # noqa: E402
+from upgrade_core import EXECUTABLE_FILES, MANIFEST_NAME, RELEASE_DIR, UpgradeError, safe_rel, write_atomic  # noqa: E402
 
 LEDGER_DB = STATE_DIR + "/decision-ledger.sqlite3"
+LEDGER_FILES = (LEDGER_DB, STATE_DIR + "/operations.sqlite3")   # what ledger_migrate.py --untrack takes out of git
+PRIVACY_TOOL = "AI-Agent/scripts/privacy_local.py"
+LOCAL_FILES = (
+    "{} marked privacy: local. The release you are going back to does not know that value. Leave them where they are: "
+    "a note that you rename, move or mark after this goes up with the next backup. Or do not push until you update "
+    "again."
+)
+LEDGER_COMMIT = "restore: the ledger files back in git (undo of ledger_migrate.py --untrack)"
 
 
 def backups(root: Path) -> list[Path]:
@@ -45,18 +64,52 @@ def backups(root: Path) -> list[Path]:
 def executables(root: Path, payload: dict) -> set:
     """The files to restore with their exec bit: the fixed three, and every file the manifest being restored (or else
     the tree's) marks "mode": "755" (S14 M41)."""
-    raw = payload.get("release_manifest.json")
-    f = root / "release_manifest.json"
-    try:
-        files = json.loads(raw if raw is not None else f.read_bytes()).get("files", {})
-    except (OSError, ValueError):
-        files = {}
+    files = manifest_files(root, payload)
     return set(EXECUTABLE_FILES) | {rel for rel, e in files.items() if isinstance(e, dict) and e.get("mode") == "755"}
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+def manifest_files(root: Path, payload: dict) -> dict:
+    """The files that the manifest being restored names, or else the tree's."""
+    raw = payload.get("release_manifest.json")
+    f = root / "release_manifest.json"
+    try:
+        return json.loads(raw if raw is not None else f.read_bytes()).get("files", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def local_files_line(root: Path, payload: dict) -> str:
+    """The warning on local files (SHW-T05), or nothing. Read before the first change: the restore may remove the tool
+    that reads the list. Only an update's backup goes back to another release, and a release that has the tool knows the
+    value. A list that cannot be read gives the line without a number: one line too many is better than a note that
+    goes up."""
+    if MANIFEST_NAME not in payload or PRIVACY_TOOL in payload or PRIVACY_TOOL in manifest_files(root, payload):
+        return ""
+    count = local_file_count(root)
+    if count is None:
+        return LOCAL_FILES.format("Some notes here may be")
+    if not count:
+        return ""
+    return LOCAL_FILES.format("1 note here is" if count == 1 else f"{count} notes here are")
+
+
+class GitError(Exception):
+    """A git step of the ledger failed; the message is the first line git printed."""
+
+
+def _git(root: Path, *args: str, env: dict | None = None, data: bytes | None = None) -> subprocess.CompletedProcess:
     cmd = ["git", "-C", str(root), "-c", "core.quotepath=off", *args]
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    done = subprocess.run(cmd, capture_output=True, input=data, env=env, check=False)
+    out, err = (b.decode("utf-8", errors="replace") for b in (done.stdout, done.stderr))
+    return subprocess.CompletedProcess(cmd, done.returncode, out, err)
+
+
+def _need(root: Path, *args: str, env: dict | None = None, data: bytes | None = None) -> str:
+    """The stripped output of a git command that must work."""
+    done = _git(root, *args, env=env, data=data)
+    if done.returncode:
+        raise GitError((done.stderr.strip().splitlines() or [f"git {args[0]} failed"])[0])
+    return done.stdout.strip()
 
 
 def ledger_is_new(meta: dict) -> bool:
@@ -65,12 +118,91 @@ def ledger_is_new(meta: dict) -> bool:
     return not meta.get("ledger_folder", LEDGER_DIR + "/release.jsonl" not in meta["added"])
 
 
-def untracked_by_git(root: Path) -> str:
-    """The short id of the commit that took the ledger SQLite file out of git (ledger_migrate.py --untrack), or ''
-    when git still has it, or there is no git or no such commit."""
-    if not (root / ".git").exists() or _git(root, "cat-file", "-e", f"HEAD:{LEDGER_DB}").returncode == 0:
-        return ""
-    return _git(root, "log", "-1", "--format=%h", "--diff-filter=D", "--", LEDGER_DB).stdout.strip()
+def _tree_entries(root: Path, rev: str, paths: list[str]) -> dict:
+    """{path: (mode, blob)} of those of `paths` that the commit `rev` holds."""
+    found = {}
+    for line in _git(root, "ls-tree", rev, "--", *paths).stdout.splitlines() if paths else []:
+        info, path = line.split("\t", 1)
+        mode, _kind, blob = info.split()
+        found[path] = (mode, blob)
+    return found
+
+
+def untracked_ledger(root: Path) -> tuple[bool, dict]:
+    """(committed, {path: (mode, blob)}): the ledger files that `ledger_migrate.py --untrack` took out of git, as git
+    had them before. Empty when git still has them, or there is no git. committed is False while the removal is only
+    staged."""
+    if not (root / ".git").exists():
+        return False, {}
+    if _git(root, "cat-file", "-e", f"HEAD:{LEDGER_DB}").returncode == 0:
+        staged = _git(root, "diff", "--cached", "--name-only", "--diff-filter=D", "--", *LEDGER_FILES)
+        return False, _tree_entries(root, "HEAD", staged.stdout.split())
+    commit = _git(root, "log", "-1", "--format=%H", "--diff-filter=D", "--", LEDGER_DB).stdout.strip()
+    return True, _tree_entries(root, f"{commit}^", list(LEDGER_FILES)) if commit else {}
+
+
+def git_can_commit(root: Path, out: Callable[[str], object]) -> bool:
+    """The two things the ledger commit needs, asked before anything is written."""
+    if _git(root, "var", "GIT_COMMITTER_IDENT").returncode:
+        out('RESTORE refused: git has no name and email to commit the ledger files with. Set them:\n'
+            '  git config user.name "Your Name"\n  git config user.email "you@example.com"\n'
+            "  nothing was changed; run this again.")
+        return False
+    lock = root / _git(root, "rev-parse", "--git-path", "index.lock").stdout.strip()
+    if lock.exists():
+        out(f"RESTORE refused: another git program is at work ({lock} exists); nothing was changed; run this again"
+            " when it has ended.")
+        return False
+    return True
+
+
+def _put_entries(root: Path, entries: dict, env: dict | None = None) -> None:
+    args = [a for path, (mode, blob) in entries.items() for a in ("--cacheinfo", f"{mode},{blob},{path}")]
+    _need(root, "update-index", "--add", *args, env=env)
+
+
+def _commit_on(root: Path, parent: str, entries: dict) -> str:
+    """A commit object whose tree is the parent's plus `entries`, built in a temporary index. HEAD does not move, and
+    neither the index nor a file of the vault is touched."""
+    with tempfile.TemporaryDirectory(prefix="restore-index-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        _need(root, "read-tree", parent, env=env)
+        _put_entries(root, entries, env=env)
+        tree = _need(root, "write-tree", env=env)
+    return _need(root, "commit-tree", tree, "-p", parent, "-m", LEDGER_COMMIT)
+
+
+def _as_left_on_disk(root: Path, payload: dict, before: dict) -> dict:
+    """`before` with the blob of the bytes the restore leaves on disk: the backup's copy, or the file that is there."""
+    entries = {}
+    for path, (mode, _blob) in before.items():
+        data = payload.get(path)
+        if data is None and (root / path).is_file():
+            data = (root / path).read_bytes()
+        if data is not None:
+            entries[path] = (mode, _need(root, "hash-object", "-w", f"--path={path}", "--stdin", data=data))
+    return entries
+
+
+def ledger_back_in_git(root: Path, payload: dict, committed: bool, before: dict, out: Callable[[str], object]) -> bool:
+    """Undo `--untrack` in git. A committed removal gets one commit of the ledger files on top of HEAD; a staged one
+    gets its index entries back. The index is written before HEAD moves: with a locked index nothing moves. No file of
+    the working tree is touched. False, with the reason printed, stops the restore."""
+    try:
+        parent = _need(root, "rev-parse", "HEAD")
+        entries = _as_left_on_disk(root, payload, before) if committed else before
+        if not entries:
+            return True
+        commit = _commit_on(root, parent, entries) if committed else ""
+        _put_entries(root, entries)
+        if commit:
+            _need(root, "update-ref", "-m", LEDGER_COMMIT, "HEAD", commit, parent)
+    except (GitError, OSError) as e:
+        out(f"RESTORE stopped: git could not take the ledger files back ({e}); nothing was restored; run this again.")
+        return False
+    how = "one new commit" if committed else "back in the index; the untrack was never committed"
+    out(f"  IN GIT   {', '.join(entries)}  ({how})")
+    return True
 
 
 REBUILD = (
@@ -96,16 +228,28 @@ def rebuild_old_cache(root: Path, meta: dict, payload: dict, out: Callable[[str]
     return True
 
 
-def ledger_ready(root: Path, meta: dict, payload: dict, out: Callable[[str], object]) -> bool:
-    """The ledger checks that come before any write. False, with the reason printed, stops the restore."""
-    gone = untracked_by_git(root) if ledger_is_new(meta) else ""
-    if gone:  # the release being restored checks the committed ledger file on every commit; it fails with none in HEAD
-        out(f"RESTORE stopped: commit {gone} took the ledger files out of git, and {meta['version_before']} needs"
-            " them there to commit.\n"
-            f"  In a tree with no uncommitted changes, run:  git revert --no-edit {gone}\n"
-            "  then run this restore again. Nothing was changed.")
+def before_the_first_file(root: Path, meta: dict, payload: dict, out: Callable[[str], object]) -> bool:
+    """What comes before the first file is written back: the ledger's checks and rebuild, its commit, and the install
+    record the update wrote. False, with the reason printed, stops the restore."""
+    committed, untracked = untracked_ledger(root) if ledger_is_new(meta) else (False, {})
+    if untracked and not git_can_commit(root, out):
         return False
-    return rebuild_old_cache(root, meta, payload, out)
+    if not rebuild_old_cache(root, meta, payload, out):
+        return False
+    if untracked and not ledger_back_in_git(root, payload, committed, untracked, out):
+        return False
+    drop_update_record(root, payload, out)
+    return True
+
+
+def drop_update_record(root: Path, payload: dict, out: Callable[[str], object]) -> None:
+    """Remove the install record the update wrote, when an update's backup holds none: every update changes
+    release_manifest.json, so its backup holds that file, and a blueprint's does not. Before the first file is written
+    back: a restore that stops later may be run again by the older release's copy of this script, without this step."""
+    record = root / INSTALLED
+    if INSTALLED not in payload and MANIFEST_NAME in payload and record.is_file():
+        record.unlink()
+        out(f"  REMOVED  {INSTALLED}  (written by the upgrade)")
 
 
 def undo_ledger(root: Path, zpath: Path, meta: dict, payload: dict, out: Callable[[str], object]) -> None:
@@ -124,7 +268,20 @@ def undo_ledger(root: Path, zpath: Path, meta: dict, payload: dict, out: Callabl
         out(f"  MOVED    {LEDGER_DIR}  ->  {where}  (rows written since the upgrade stay there)")
 
 
-def restore(root: Path, zpath: Path, out=print) -> int:
+def local_file_count(root: Path) -> int | None:
+    """How many local files the vault lists; None when that cannot be read. Whatever fails here, the undo goes on."""
+    try:
+        import privacy_local  # here: the undo must run without it too
+    except (ImportError, SyntaxError):
+        return None
+    try:
+        return len(privacy_local.listed(root))
+    except (privacy_local.Refused, OSError, ValueError):
+        return None
+
+
+def restore(root: Path, zpath: Path, out: Callable[[str], object] = print) -> int:
+    """Put the backup back: 0 restored, 1 refused, with the reason printed."""
     try:
         with zipfile.ZipFile(zpath) as zf:   # closed before anything is written: Windows cannot replace a file that is still open
             meta = json.loads(zf.read("backup.json").decode("utf-8"))
@@ -140,8 +297,25 @@ def restore(root: Path, zpath: Path, out=print) -> int:
     except (OSError, KeyError, ValueError, AssertionError, zipfile.BadZipFile, UpgradeError) as e:
         out(f"RESTORE refused: unreadable backup {zpath.name}: {e.__class__.__name__}: {e}")
         return 1
-    if not ledger_ready(root, meta, payload, out):
+    warning = local_files_line(root, payload)
+    say_if(warning, out)
+    if not before_the_first_file(root, meta, payload, out):
         return 1
+    write_back(root, payload, added, out)
+    undo_ledger(root, zpath, meta, payload, out)
+    out(f"RESTORE done: back to {meta['version_before']} from {zpath.name}")
+    say_if(warning, out)
+    return 0
+
+
+def say_if(line: str, out: Callable[[str], object]) -> None:
+    """Print the line when there is one."""
+    if line:
+        out(line)
+
+
+def write_back(root: Path, payload: dict, added: list, out: Callable[[str], object]) -> None:
+    """The files of the backup go back, and the files that the upgrade added go."""
     execs = executables(root, payload)
     for rel, data in payload.items():
         write_atomic(root / rel, data, executable=rel in execs)
@@ -154,9 +328,6 @@ def restore(root: Path, zpath: Path, out=print) -> int:
         if f.is_file():
             f.unlink()
             out(f"  REMOVED  {rel}  (added by the upgrade)")
-    undo_ledger(root, zpath, meta, payload, out)
-    out(f"RESTORE done: back to {meta['version_before']} from {zpath.name}")
-    return 0
 
 
 def main(argv=None) -> int:

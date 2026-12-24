@@ -33,6 +33,7 @@ ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.
 MAX_BYTES = 64 * 1024 * 1024
 TIMEOUT = 60
 LOCK_REL = ".obsidian/plugins.lock.json"
+ENABLED_REL = ".obsidian/community-plugins.json"
 RETRY = (
     r"AI-Agent\vault-python.ps1 AI-Agent\scripts\install_plugins.py"
     if os.name == "nt"
@@ -198,6 +199,20 @@ def retry_lines(bad: list[tuple[str, str, str]]) -> list[str]:
     return [f"retry: {RETRY} --only {pid}" for pid in dict.fromkeys(r[0] for r in bad)]
 
 
+def count_line(root: Path, rows: list[tuple[str, str, str]], bad: list[tuple[str, str, str]]) -> str:
+    """The last line: the plugins, how many of them Obsidian has enabled, their files, and the plugins that failed."""
+    plugins = {r[0] for r in rows}
+    try:
+        listed = json.loads((root / ENABLED_REL).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        listed = []
+    enabled = len(plugins & {x for x in listed if isinstance(x, str)}) if isinstance(listed, list) else 0
+    failed = len({r[0] for r in bad})
+    result = f"{failed} plugin{'' if failed == 1 else 's'} failed" if failed else "ok"
+    many = "" if len(plugins) == 1 else "s"
+    return f"INSTALL-PLUGINS {len(plugins)} plugin{many} ({enabled} enabled), {len(rows)} files: {result}"
+
+
 def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -224,7 +239,7 @@ def main(argv=None) -> int:
     for pid, fn, st in rows:
         print(f"{st.split()[0]:13} {pid}/{fn}" + (f"  {st.split(' ', 1)[1]}" if " " in st else ""))
     bad = [r for r in rows if r[2] not in ("OK", "INSTALLED", "WOULD-INSTALL")]
-    print(f"INSTALL-PLUGINS {len(rows) - len(bad)}/{len(rows)} ok")
+    print(count_line(root, rows, bad))
     if bad:
         print("To install or repair these plugins (Obsidian starts without them), run each line when online:")
         print("\n".join(retry_lines(bad)))

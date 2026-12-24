@@ -86,13 +86,36 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# The tokenizer's vocabulary (o200k_base): the name tiktoken keeps it under and its published hash, as in _vaultlib.py.
+_VOCABULARY_FILE = "fb374d419588a4632f3f557e76b4b70aebbca790"
+_VOCABULARY_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+
+
+def _vocabulary_cached() -> bool:
+    """The answer of _vaultlib.o200k_cached with the standard library alone: True when the vocabulary is in the cache,
+    never a connection. Names the folder for tiktoken, which looks elsewhere and downloads when it is unset."""
+    env = os.environ
+    windows = env.get("LOCALAPPDATA") if os.name == "nt" else ""
+    default = Path(windows or env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "tiktoken"
+    env["TIKTOKEN_CACHE_DIR"] = env.get("TIKTOKEN_CACHE_DIR") or str(default)
+    try:
+        data = (Path(env["TIKTOKEN_CACHE_DIR"]) / _VOCABULARY_FILE).read_bytes()
+    except OSError:
+        return False
+    return hashlib.sha256(data).hexdigest() == _VOCABULARY_SHA256
+
+
 def tokens_of(text: str) -> int:
-    """First-party measurement in tokens, not bytes (condition 9): tiktoken o200k_base, estimated at 4 characters/token when it is absent."""
+    """First-party measurement in tokens, not bytes (condition 9): tiktoken o200k_base, estimated at 4 characters/token
+    when tiktoken or its vocabulary is absent."""
+    estimate = max(1, len(text) // 4)
+    if not _vocabulary_cached():
+        return estimate
     try:
         import tiktoken
         return len(tiktoken.get_encoding("o200k_base").encode(text))
     except Exception:
-        return max(1, len(text) // 4)
+        return estimate
 
 
 def _row_hash(ts: str, session: str, kind: str, title: str, body: str, tokens: int, status: str) -> str:

@@ -4,6 +4,54 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.13] - 2026-12-24
+
+### Added
+- Mark a note `privacy: local`, or ask your agent to, and its text and its name stay out of every commit and push from this machine; your other notes are backed up as before. The command is `AI-Agent/vault-python AI-Agent/scripts/privacy_local.py set <note>`, and `add <file>` for an attachment. A note that is not saved as UTF-8 is kept by a list, and `set` writes nothing into it. The mark follows the file when you move its folder with `vault_move.py`. Such a note has no copy on GitHub, so keep one yourself. Versions that went up before you marked it stay in the repository's history. A link or a sentence in another note that names it still goes up.
+- You can move or rename a local file by hand. The next save finds it at its new place by its content and keeps it on this machine. If you also edited it, or if a new file only could be the local one, that file stays out of the backup, everything else is saved, and one line asks you: `privacy_local.py set <note>` or `add <file>` keeps it here, `unset <file>` backs it up.
+- A slip in the line `privacy: local`, such as `privacy: lokal`, `privacy local` or `private: local`, stops the save of that note, in every folder. The message starts with `STOP` and gives the note, the line and the right spelling. Correct the line, add the file again with `git add`, and save.
+- A commit whose `.gitignore` newly hides a note in `00-Inbox/` to `04-Archive/` is refused, because the note's name would still go up. The message gives the command that keeps the note on this machine. Write `- hidden_note_check: warn` or `off` in `AI-Agent/owner.md` to change it.
+- If you edited `pre-commit` or `pre-push` in an older release, an update keeps your file. A commit or push that would then take up a note marked `privacy: local` is stopped, with the commands that mend it. `sh setup.sh --check` and `state.py` name the old hook. Put the new hooks in place before you mark a note.
+- `sh setup.sh --check` (Windows: `.\setup.cmd --check`) says what is wrong with an install and how to fix it, and changes nothing.
+- `sh setup.sh --backup-remote <address>` sends a plain `git push` to your own private repository. The public project stays as `upstream` and takes no push.
+- `sh setup.sh --repair` builds `.venv` again after you move or rename the vault folder, and keeps the old one if that fails. `--install-tools` installs uv when it is missing.
+- `new_project.py` makes the other files of a project from their templates: `--idea`, `--research`, `--decision` and `--agents-file`. `--report` lists what each project lacks, and `--complete <name>` adds it without changing a file that is there.
+- `archive_candidates.py --files` also judges single notes under `01-Projects/`, and `--stale` lists active projects whose log has gone quiet. Both only report.
+- `state.py` names a new folder outside the vault's own folders that holds notes, for 14 days after its first save, and says how a sort starts. In a team vault it counts only your own unsaved notes. It leaves out notes that git ignores, such as a private folder in `.gitignore` or a note marked `privacy: local`.
+
+### Changed
+- The commit check refuses a new project that does not match the project template or an installed pack; until now it warned. The message prints the commands that mend it. A new file or folder whose name has a non-English character is saved, with a line that names it; a project folder needs an English name. Two more kinds of name are refused: one that holds a hidden direction mark, and a non-English one under `AI-Agent/` or in a top-level folder that starts with a dot, except `.obsidian/`. A backup by the Obsidian Git plugin is warned, not refused. In `AI-Agent/owner.md`, `- folder_check: block` refuses every non-English name, `warn` only warns about projects too, and `off` turns the check off.
+- In a project made with `new_project.py` the commit check also looks at each new or moved note. It refuses a note placed directly in the project folder, unless it is one of the few files that belong there, such as `ideas.md` or `AGENTS.md`; a research, decision or ideas note without its template's sections; and a new note placed directly under `01-Projects/`. Each refusal prints the command or the change that mends it. The same switch applies.
+- A fault in the form of one of your own notes no longer stops the save: a heading that is there twice, a link to a heading that is gone, a `[[` without its `]]`, or, in a folder of your own such as `my-notes`, properties that cannot be read. The hook prints one line that starts with `NOTE`, and your words stay as they are. A note that was never saved holds back no other note. A credential the check knows and hidden direction signs still stop the save of the note they are in. To have the old rule back, write `faults_in_notes: error` under `markdown:` in `AI-Agent/config/release_profile.yaml`. Every save is then refused until none of your notes has such a fault, also a note that the save does not touch.
+- Setup makes the git repository and the first commit of a zip install. You no longer run `git init`, `git add` and `git commit` yourself.
+- Setup needs git 2.28 or newer, and prints the install line when git or uv is missing.
+- On Windows, setup keeps uv's Python and cache in `.stratum-uv` in your user folder, unless `UV_PYTHON_INSTALL_DIR` and `UV_CACHE_DIR` are set. The first run after the update may download Python again.
+- Saving works without the network. Only setup fetches the tokenizer vocabulary; without it the audit says that tokens are not measured, and the commit goes through.
+- `AGENTS.md` tells an agent to stop and explain when a step fails twice or needs something the machine lacks.
+- After `ledger_migrate.py --untrack`, `restore_pre_upgrade.py` undoes the update in one call: it puts the two SQLite files back into git with a commit that holds only them. It no longer asks for a `git revert`, which took back your own notes when they were in the same commit.
+- `restore_pre_upgrade.py` warns when the vault has notes marked `privacy: local` and the release you go back to does not know that value.
+- The release's GitHub workflows run their jobs in the project's own repository only. After you update and push, they no longer run in yours.
+- The audit skips `.claude/worktrees/`, where a coding agent can keep working copies of the vault.
+- The rules for agents are clearer for a sort: read the `vault-writer` skill before moving a note, save the folder before sorting it, and keep a property that you wrote unless you agree to lose it.
+- The project and weekly templates follow the project folder: a task that outgrew its line in the weekly tracker becomes a project folder made with `new_project.py`.
+- Team mode: after your first push, a plain `git push` goes to your member branch, and `git pull` still follows `main`. The hook writes one git setting in your clone for this, and corrects or removes it when your GitHub user or team mode changes.
+- Team mode: on a repository with no `main`, the lead can create it once with `git push origin HEAD:main`. `team_mode.py enable --lead <user>` also saves that user as your GitHub user.
+- `team_mode.py status` says whether origin has `main` and where a plain push goes.
+- A new project repository made by `project_repo.py` starts on `main`.
+- The guide sets up a team vault in the order that works: the lead runs `sh setup.sh --backup-remote <address>`, turns team mode on, and only then creates `main`; the members clone after that.
+- In a team vault, a plain `git push` from a git worktree sends `main`, and it now says when the branch you are on was not pushed. Push that branch with `git push origin <branch>`.
+- The files that instruct your agent agree in two places where they did not: it answers in the language that `AI-Agent/owner.md` names, and a subagent has one way into the vault. The skill for finding notes now names `AI-Agent/scripts/g04_search.py`.
+
+### Fixed
+- A bare dollar sign in a note of yours, such as in a price, no longer stops the save. The hook prints a line with the note and the place. With two such signs on one line Obsidian shows the text between them as a formula, and the hook prints no line for the pair; a backslash before each sign prevents that.
+- On a vault installed from a zip, an undone update can be installed again: the undo removes the `.vault-release/installed.json` that the update wrote.
+- A colon inside an unquoted value, such as `summary: Plan: the first step`, is still refused in the folders that ask for properties, such as `00-Inbox/`, but the message names the key and the line and gives the corrected line to paste.
+- The lead of a team vault can save an update: a shipped test no longer refuses that commit.
+- The lead's check no longer reports the release's credential pattern file, links to notes that exist, or the setup commits made before team mode was on. Findings saved by beta.12 are judged again at the next run that reaches GitHub.
+- The plugin line of setup counts plugins and not files: 14 installed, 13 enabled.
+- Setup downloads a damaged tokenizer vocabulary again. Until now you had to delete it by hand.
+- Windows: a note with an Arabic name is moved and its links follow, also when `vault_mv.py` is started with Windows' own Python.
+
 ## [1.0.0-beta.12] - 2026-12-19
 
 ### Added
@@ -78,7 +126,7 @@ All notable changes to this project are documented in this file. The format foll
 - `AI-Agent/scripts/review_list.py`: writes `00-Inbox/Review-Queue.md`, the notes waiting for your review (7 days by default).
 - `stratum-data/`, the data store for run outputs and downloads. It is ignored by Git and by the Obsidian index. `state.py` warns once when the store exists and its backup is missing or older than 35 days, and stays silent otherwise.
 - `AI-Agent/rules-changelog.md` holds the history of `AI-Agent/rules.md`, so the rules file stays short.
-- `AI-Agent/config/instruction-files.yaml`: one row per file that instructs agents, with who answers for it and its next review date. A test fails when an instruction file has no row or its review date has passed.
+- `AI-Agent/config/instruction-files.yaml`: one row per file that instructs agents, with who answers for it and its next review date. Our test fails when an instruction file has no row or its review date has passed.
 - `.gemini/settings.json` points Gemini at `AGENTS.md`.
 
 ### Changed
@@ -214,7 +262,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...HEAD
+[1.0.0-beta.13]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...v1.0.0-beta.12
 [1.0.0-beta.11]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...v1.0.0-beta.11
 [1.0.0-beta.10]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.9...v1.0.0-beta.10

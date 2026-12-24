@@ -130,8 +130,6 @@ Every launch instruction must contain these blocks, in this order:
 - Bounded failure: if a needed tool fails twice, switch once, then record the failure in
   the deliverable's VERDICT section and finish.
 - Finish condition: when the required sections exist on disk, stop.
-- Entry path (the mini-path, copy verbatim; it lived in `AI-Agent/handoff.md` before S5):
-  > You are entering an Obsidian vault. Read `AI-Agent/handoff.md` first (invariants, verification rule, commit gate). Then read only the handoff file closest to your assigned path: vault → area → project ("closest wins"). Skills: check the skills table in `AI-Agent/skills/README.md` and each SKILL.md "Use when" before naming a tool. Your assigned path: `<PROJECT-PATH>`.
 
 ### 6. The final_output injection counter-rule (copy verbatim into every launch)
 

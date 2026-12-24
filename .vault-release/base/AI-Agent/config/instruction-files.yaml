@@ -1,0 +1,33 @@
+# S9 Q7 (D7): the instruction-file register. One row per file on the closed list (the «Which files instruct» or
+# «Instruction Files» paragraph of the door): who answers for it and when it is next reviewed.
+# `optional: true` marks a closed-list path that may be absent. Kept as a sidecar so no instruction file needs
+# frontmatter. Tested by AI-Agent/scripts/instruction_files-tests.py: a closed-list file with no row, a row whose file
+# is missing (unless optional), or a review_by in the past fails it.
+files:
+  - {path: AGENTS.md, owner: owner, review_by: 2027-06-16}
+  - {path: CLAUDE.md, owner: owner, review_by: 2027-06-16}
+  - {path: .cursor/rules/stratum.mdc, owner: owner, review_by: 2027-06-16}
+  - {path: .gemini/settings.json, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/handoff.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/rules.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/owner.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/team-mode.md, owner: owner, review_by: 2027-06-16}
+  - {path: 03-Resources/Second-Brain-User-Guide.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/agent-launch/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/blueprints/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/code-mode/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/deep-research/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/defuddle/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/disk-probe/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/humanizer/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/ida/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/json-canvas/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/obsidian-bases/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/obsidian-cli/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/obsidian-markdown/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/proposal-critique-gate/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/task-spec/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/vault-audit/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/vault-navigation/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/vault-writer/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/weekly-review/SKILL.md, owner: owner, review_by: 2027-06-16}

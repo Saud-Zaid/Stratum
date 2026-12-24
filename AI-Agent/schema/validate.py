@@ -226,6 +226,25 @@ def check_sidedoor(path: Path | None = None) -> tuple[int, str]:
         return 2, "sidedoor: github extension enabled without a mediator — d2 broken (disabling is declared in B5)"
     return 0, "sidedoor: github side door closed, no plain-text token — d2 met"
 
+# The tokenizer's vocabulary (o200k_base): the name tiktoken keeps it under and its published hash, as in _vaultlib.py.
+_VOCABULARY_FILE = "fb374d419588a4632f3f557e76b4b70aebbca790"
+_VOCABULARY_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+
+
+def _vocabulary_cached() -> bool:
+    """The answer of _vaultlib.o200k_cached with the standard library alone: True when the vocabulary is in the cache,
+    never a connection. Names the folder for tiktoken, which looks elsewhere and downloads when it is unset."""
+    env = os.environ
+    windows = env.get("LOCALAPPDATA") if os.name == "nt" else ""
+    default = Path(windows or env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "tiktoken"
+    env["TIKTOKEN_CACHE_DIR"] = env.get("TIKTOKEN_CACHE_DIR") or str(default)
+    try:
+        data = (Path(env["TIKTOKEN_CACHE_DIR"]) / _VOCABULARY_FILE).read_bytes()
+    except OSError:
+        return False
+    return hashlib.sha256(data).hexdigest() == _VOCABULARY_SHA256
+
+
 def check_pl() -> tuple[int, str]:
     """pl check: the permanent layer exists and is under the measured cap (condition 7)."""
     path = VAULT / "AI-Agent" / "permanent-layer.md"
@@ -238,6 +257,8 @@ def check_pl() -> tuple[int, str]:
         return 2, "pl: baseline unreadable"
     if not isinstance(cap, int):
         return 2, "pl: cap not declared in the baseline (condition 7)"
+    if not _vocabulary_cached():
+        return 1, "pl: tokenizer vocabulary not installed — the count is not measured; run setup again when online"
     try:
         import tiktoken
         got = len(tiktoken.get_encoding("o200k_base").encode(path.read_text(encoding="utf-8")))

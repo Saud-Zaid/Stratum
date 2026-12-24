@@ -130,6 +130,119 @@ r = run(root, "--json", "--today", "2026-12-17")
 row = {x["project"]: x for x in (json.loads(r.stdout) if r.returncode == 0 else {}).get("rows", [])}.get("Team", {})
 ok("S16-project-repository-verdict", row.get("verdict") == "project repository: not archived by the vault", row)
 
+sys.path.insert(0, str(HERE))
+import datetime as dt  # noqa: E402
+
+import state as S  # noqa: E402
+
+DAY = "2026-12-22"
+
+
+def hub(status: str, log: str, extra: str = "") -> str:
+    return f"---\ntags:\n  - p\n{extra}status: {status}\n---\n# x\n\n## {S.LOG[0]}\n\n{log}\n"
+
+
+OLD = "- 2026-01-05 - x"
+STALE_FILES = {
+    "01-Projects/day21.md": hub("active", "- 2026-12-01 - x"),
+    "01-Projects/day22.md": hub("active", "- 2026-11-30 - x"),
+    "01-Projects/undated.md": hub("active", "- no date"),
+    "01-Projects/dated-heading.md": hub("active", "### 2026-12-22\n\n- an undated bullet"),
+    "01-Projects/planned.md": hub("planned", OLD),
+    "01-Projects/done.md": hub("done", OLD),
+    "01-Projects/nostatus.md": "---\ntags:\n  - p\n---\n# x\n",
+    "01-Projects/README.md": hub("active", OLD),
+    "01-Projects/Old/Old.md": hub("active", OLD),
+    "01-Projects/OnlyProject/project.md": hub("active", OLD),
+    "01-Projects/Team/.stratum-project": "name: team\n",
+    "01-Projects/Team/Team.md": hub("active", OLD),
+    "03-Resources/Lessons-Log/LS01.md": "# lesson\nFrom done: keep it.\n",
+    "02-Areas/area.md": hub("active", OLD, "type: area\n"),
+}
+
+
+def stale_vault(dangling: tuple = ()) -> Path:
+    root = Path(tempfile.mkdtemp(prefix="ac-stale-"))
+    for rel, text in STALE_FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    for rel in dangling:
+        (root / rel).symlink_to(root / "nowhere.md")
+    return root
+
+
+def snapshot(root: Path) -> dict:
+    return {p.relative_to(root).as_posix(): p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+
+def report_of(root: Path, *a: str) -> dict:
+    r = run(root, "--json", "--today", DAY, *a)
+    return json.loads(r.stdout) if r.returncode == 0 else {}
+
+
+root = stale_vault()
+before = snapshot(root)
+rep = report_of(root)
+stale = {x["note"]: x for x in rep.get("stale", [])}
+day = dt.date.fromisoformat(DAY)
+expected = sorted(
+    p.relative_to(root).as_posix()
+    for p, nxt, log in S.active_streams(root)
+    if p.relative_to(root).as_posix().startswith("01-Projects/")
+    and "(stale" in S.active_rows(p.name, nxt, log, day)[0]
+)
+ok("T13-stale-list-follows-state-by-call", [x["note"] for x in rep.get("stale", [])] == expected, (stale, expected))
+ok(
+    "T14-boundary-and-filters-match-state",
+    sorted(stale)
+    == [
+        "01-Projects/Old/Old.md",
+        "01-Projects/dated-heading.md",
+        "01-Projects/day22.md",
+        "01-Projects/undated.md",
+    ]
+    and rep.get("stale_days") == 21
+    and stale["01-Projects/day22.md"] == {
+        "note": "01-Projects/day22.md", "kind": "file", "last_log": "2026-11-30", "log_idle_days": 22
+    }
+    and stale["01-Projects/undated.md"]["last_log"] is None
+    and stale["01-Projects/Old/Old.md"]["kind"] == "folder",
+    stale,
+)
+files = {x["project"]: x for x in rep.get("files", [])}
+lines = run(root, "--files", "--today", DAY).stdout.splitlines()
+ok(
+    "T15-single-files-read",
+    files.get("done", {}).get("verdict") == "candidate"
+    and files["done"]["lessons"] == ["03-Resources/Lessons-Log/LS01.md"]
+    and files.get("nostatus", {}).get("verdict") == "reported: no status"
+    and "README" not in files
+    and any(ln.startswith("file-candidate\tdone\t") and ln.endswith("lessons: 1 file(s)") for ln in lines)
+    and "file-reported\tnostatus\tno status" in lines
+    and lines[-1] == "FILES notes=7 candidate=1 reported=1 not=5",
+    (files, lines),
+)
+folders = {x["project"]: x for x in rep.get("rows", [])}
+plain = run(root, "--today", DAY).stdout.splitlines()
+lines = run(root, "--stale", "--today", DAY).stdout.splitlines()
+ok(
+    "T16-staleness-never-a-trigger",
+    files["day22"]["verdict"] == "not"
+    and folders["Old"]["verdict"] == "not"
+    and lines[: len(plain)] == plain
+    and sum(ln.startswith("stale\t") for ln in lines) == 4
+    and "stale\t01-Projects/day22.md\tlast log 2026-11-30\tlast commit None" in lines
+    and lines[-1].startswith("STALE notes=4 files=3 folders=1 stale_days=21 "),
+    lines,
+)
+ok("T17-new-flags-read-only", snapshot(root) == before, len(before))
+r = run(root, "--nope")
+ok("T18-unknown-flag-exits-2", r.returncode == 2, (r.returncode, r.stderr[-200:]))
+root = stale_vault(("01-Projects/dangling.md", "02-Areas/dangling.md"))
+codes = [run(root, *a).returncode for a in ((), ("--files",), ("--stale",), ("--json",))]
+ok("T19-dangling-link-exits-0", codes == [0, 0, 0, 0], codes)
+
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"ARCHIVE-CANDIDATES-TESTS {P}/{len(R)}")
 for name, c, got in R:

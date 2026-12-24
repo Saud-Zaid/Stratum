@@ -6,8 +6,10 @@ on:
 
 permissions: {}
 
+# This file ships with the release: the condition keeps its jobs from running in a member's own repository.
 jobs:
   pr-title:
+    if: github.repository == 'Saud-Zaid/Stratum'
     runs-on: ubuntu-latest
     steps:
       - name: 'The title is "type: description"'

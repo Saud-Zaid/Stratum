@@ -12,7 +12,7 @@ The always-in-context layer, hard cap **1300 tokens** measured with tiktoken `o2
 
 ## Always loaded (static childhood)
 
-1. Files for agents are in English; reply to the vault owner in the language the owner writes in.
+1. Files for agents are in English; reply to the vault owner in the language `AI-Agent/owner.md` names.
 2. State comes from scripts, never from prose or memory.
 3. Every commit passes the audit ratchet; one blocking error stops the vault's backup.
 4. Verify every write by reading it back; a tool's success report is not proof.

@@ -276,7 +276,8 @@ def hook_level(tag: str, stub: str) -> Path:
     d = repo(TMP / tag / "v", "name: v\nlevel: 1\n")
     s = d / "AI-Agent/scripts"
     s.mkdir(parents=True)
-    for name in ("progress_check", "folder_check", "large_attachments", "readme_check", "audit", "consumer_suites"):
+    steps = ("privacy_local", "progress_check", "folder_check", "large_attachments", "readme_check", "audit")
+    for name in (*steps, "consumer_suites"):
         (s / f"{name}.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
     (s / "project_repo.py").write_text(stub, encoding="utf-8")
     vp = d / "AI-Agent/vault-python"

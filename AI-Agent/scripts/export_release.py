@@ -14,6 +14,7 @@ Standard library plus PyYAML.
 """
 from __future__ import annotations
 
+import codecs
 import collections
 import difflib
 import fnmatch
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -37,6 +39,8 @@ from _vaultlib import arabic_in_python, force_utf8_stdio, scan_secrets, standard
 MANIFEST = "AI-Agent/config/export-manifest.yaml"
 OVERLAY = "AI-Agent/release-overlay"
 ACTIONS = ("copy", "sanitize", "overlay", "seed", "derive", "drop")
+GUARD_RULES = ("private-layer", "work-folders")  # their prefixes are the owner's work folders, and only theirs
+SHIPS_SOURCE = ("overlay", "copy", "sanitize")  # the actions that ship the bytes of a file of the vault
 
 
 class ExportError(Exception):
@@ -55,6 +59,39 @@ def overlay_files(root: Path) -> list[str]:
     return sorted(f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()) if base.is_dir() else []
 
 
+def guarded_folders(manifest: dict) -> tuple[str, ...]:
+    """The owner's work folders: the prefixes of the rules work-folders and private-layer, their one home."""
+    rules = {r["id"]: r for r in manifest["rules"]}
+    out: list[str] = []
+    for rid in GUARD_RULES:
+        if rid not in rules:
+            raise ExportError(f"the export manifest has no rule {rid!r}: without it no work folder is guarded")
+        rule = rules[rid]
+        out += ([rule["prefix"]] if rule.get("prefix") else []) + list(rule.get("prefixes") or [])
+    return tuple(out)
+
+
+def _check_work_keys(manifest: dict) -> None:
+    """Refuse a manifest that cannot say what may ship from the owner's work folders."""
+    allow = manifest.get("work_folder_allow")
+    if not isinstance(allow, list) or not all(isinstance(x, str) and x for x in allow):
+        raise ExportError("work_folder_allow must be a list of non-empty strings")
+    same = manifest.get("work_file_same")
+    if not isinstance(same, list) or not all(_is_entry(x) for x in same):
+        raise ExportError("work_file_same must be a list of {shipped: <path>, work: [<path>, ...]} entries")
+    if len({x["shipped"] for x in same}) != len(same):
+        raise ExportError("work_file_same names a shipped path twice: one entry lists all its work files")
+    guarded_folders(manifest)
+
+
+def _is_entry(entry: object) -> bool:
+    """True for {shipped: <path>, work: [<path>, ...]}: the work files a shipped path may equal."""
+    if not isinstance(entry, dict) or set(entry) != {"shipped", "work"} or not isinstance(entry["work"], list):
+        return False
+    paths = [entry["shipped"], *entry["work"]]
+    return bool(entry["work"]) and all(isinstance(p, str) and p for p in paths)
+
+
 def load_manifest(root: Path) -> dict:
     try:
         m = yaml.safe_load((root / MANIFEST).read_text(encoding="utf-8"))
@@ -70,6 +107,7 @@ def load_manifest(root: Path) -> dict:
         deny = m.get("privacy_denylist")
         if deny is not None and (not isinstance(deny, list) or not all(isinstance(x, str) and x for x in deny)):
             raise ExportError("privacy_denylist must be a list of non-empty strings")
+        _check_work_keys(m)
         return _resolve_core_rules(m)
     except ExportError:
         raise
@@ -266,7 +304,8 @@ def classify(root: Path, manifest: dict | None = None) -> dict:
     overlay_new = sorted(p for p in overlay if p not in files)
     for p in overlay_new:
         files[p] = ("overlay", "overlay", "")
-    unused = [r["id"] for r in manifest["rules"] if not used[r["id"]]]
+    # a guard rule that drops nothing still guards its folders, so it is never stale
+    unused = [r["id"] for r in manifest["rules"] if not used[r["id"]] and r["id"] not in GUARD_RULES]
     return {"files": files, "unclassified": unclassified, "unused_rules": unused, "overlay_new": overlay_new}
 
 
@@ -392,6 +431,157 @@ def project_paths(root: Path, paths: list[str]) -> list[str]:
     return [p for p in paths if marked(p.rpartition("/")[0])]
 
 
+def under_guard(path: str, folders: tuple[str, ...]) -> bool:
+    """True when `path` lies under one of the work folders, in any case: Windows and macOS see one folder."""
+    return path.casefold().startswith(tuple(f.casefold() for f in folders))
+
+
+def work_name_problems(manifest: dict, files: dict) -> list[tuple[str, str, str]]:
+    """WORK-FOLDER for a shipped path under a work folder that the list does not name; WORK-FOLDER-ALLOW for a
+    listed path that nothing ships, so the list stays exact."""
+    folders = guarded_folders(manifest)
+    allow = set(manifest["work_folder_allow"])
+    shipping = {p for p, (a, _, _) in files.items() if a != "drop"}
+    why = "a file under the owner's work folders ships only when work_folder_allow names it"
+    out = [("WORK-FOLDER", p, why) for p in sorted(shipping - allow) if under_guard(p, folders)]
+    stale = "named in work_folder_allow and shipped by no file: remove the line"
+    return out + [("WORK-FOLDER-ALLOW", p, stale) for p in sorted(allow - shipping)]
+
+
+def source_of(root: Path, rel: str, action: str) -> Path:
+    """The file whose bytes the shipped path `rel` gets."""
+    return root / OVERLAY / rel if action == "overlay" else root / rel
+
+
+def text_sha(data: bytes) -> str | None:
+    """The sha256 that says two files hold the same text: a byte-order mark at the start and white space at the end
+    are left out, and CRLF is read as LF. None when nothing is left."""
+    text = data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n").rstrip()
+    return hashlib.sha256(text).hexdigest() if text else None
+
+
+def shipped_sha(f: Path) -> str | None:
+    """`text_sha` of the source of a shipped file; None for a missing one."""
+    return text_sha(f.read_bytes()) if f.is_file() else None
+
+
+def _folders_named(root: Path, prefix: str) -> list[Path]:
+    """The folders on disk that `prefix` names, in any case; links are not followed."""
+    found = [root]
+    for part in prefix.strip("/").split("/"):
+        low = part.casefold()
+        found = [c for d in found for c in d.iterdir() if c.name.casefold() == low and c.is_dir()]
+        found = [c for c in found if not c.is_symlink()]
+    return found
+
+
+def _installed(repo: Path) -> dict[str, str]:
+    """{path: sha256} of what a Stratum release put into `repo`, from its own release_manifest.json; else {}."""
+    try:
+        files = json.loads((repo / "release_manifest.json").read_text(encoding="utf-8"))["files"]
+        return {rel: entry["sha256"] for rel, entry in files.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _installed_as(rel: str, data: bytes, installed: dict[str, str]) -> str | None:
+    """The path under which the install's manifest lists these bytes, for `rel` or for the file `rel` is the merge
+    base of; else None."""
+    if not installed:
+        return None
+    sha = hashlib.sha256(data).hexdigest()
+    names = (rel, rel.removeprefix(".vault-release/base/"))
+    return next((n for n in names if installed.get(n) == sha), None)
+
+
+def _unreadable(error: OSError) -> None:
+    """A work folder that cannot be listed stops the export: skipping it would pass what nobody read."""
+    raise ExportError(f"a work folder cannot be read: {error}")
+
+
+def _file_bytes(root: Path, f: Path) -> bytes:
+    """The bytes of a work file; b"" for a link or what is not a file. One that cannot be read stops the export."""
+    try:
+        return b"" if f.is_symlink() or not f.is_file() else f.read_bytes()
+    except OSError as e:
+        name = f.relative_to(root).as_posix()
+        raise ExportError(f"a work file cannot be read: {name}: {e.strerror}") from e
+
+
+def _work_bytes(root: Path, top: Path) -> Iterator[tuple[Path, bytes, str | None]]:
+    """(file, bytes, installed path) of every non-empty file under `top`, ignored files and nested repositories
+    included: they hold the owner's work too. `.git` and symbolic links are skipped. The third value is set for a
+    file that a nested release install lists in its own manifest with the same hash: it is no work file for that
+    one shipped path."""
+    repos: dict[Path, tuple[Path, dict[str, str]]] = {}
+    for here_name, dirs, names in os.walk(top, onerror=_unreadable):
+        here = Path(here_name)
+        nested = (here / ".git").exists()
+        repo, installed = (here, _installed(here)) if nested else repos.get(here.parent, (here, {}))
+        repos[here] = (repo, installed)
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for f in (here / n for n in names if n != ".git"):
+            data = _file_bytes(root, f)
+            if data:
+                yield f, data, _installed_as(f.relative_to(repo).as_posix(), data, installed)
+
+
+def work_file_hashes(root: Path, manifest: dict) -> dict[str, list[tuple[str, str | None]]]:
+    """{text_sha: [(path, installed path), ...]} of every file in the owner's work folders. Git is not asked."""
+    out: dict[str, list[tuple[str, str | None]]] = {}
+    for prefix in guarded_folders(manifest):
+        for top in _folders_named(root, prefix):
+            for f, data, own in _work_bytes(root, top):
+                sha = text_sha(data)
+                if sha:
+                    out.setdefault(sha, []).append((f.relative_to(root).as_posix(), own))
+    return out
+
+
+def unnamed_twins(root: Path, manifest: dict, files: dict) -> dict[str, list[str]]:
+    """{shipped path: the work files with its text that its work_file_same entry does not name}."""
+    pairs = {(e["shipped"], w) for e in manifest["work_file_same"] for w in e["work"]}
+    work = work_file_hashes(root, manifest)
+    out = {}
+    for p, (action, _, _) in sorted(files.items()):
+        if action not in SHIPS_SOURCE:
+            continue
+        found = work.get(shipped_sha(source_of(root, p, action)) or "", [])
+        twins = sorted(w for w, own in found if own != p and (p, w) not in pairs)
+        if twins:
+            out[p] = twins
+    return out
+
+
+def work_copy_problems(root: Path, manifest: dict, files: dict) -> list[tuple[str, str, str]]:
+    """WORK-FILE-COPY for a shipped file with the text of a work file, wherever it lands, unless its work_file_same
+    entry names that file; WORK-FILE-SAME-STALE for an entry whose shipped path the release no longer ships."""
+    out = []
+    for p, twins in unnamed_twins(root, manifest, files).items():
+        more = f" and {len(twins) - 5} more" if len(twins) > 5 else ""
+        why = f"has the same text as the work file {', '.join(twins[:5])}{more}; work_file_same does not name it"
+        out.append(("WORK-FILE-COPY", p, why))
+    shipping = {p for p, (a, _, _) in files.items() if a != "drop"}
+    gone = sorted({e["shipped"] for e in manifest["work_file_same"]} - shipping)
+    stale = "named in work_file_same and no longer shipped: remove the entry"
+    return out + [("WORK-FILE-SAME-STALE", p, stale) for p in gone]
+
+
+def _through_link(root: Path, f: Path) -> bool:
+    """True when `f`, or a folder between `root` and it, is a symbolic link."""
+    return any(p.is_symlink() for p in (f, *f.parents) if root in p.parents)
+
+
+def link_problems(root: Path, files: dict) -> list[tuple[str, str, str]]:
+    """LINK-SHIPPED: the build reads through a link, so the text of its target would ship as a plain file."""
+    why = "a symbolic link ships the text of its target: put the file itself there"
+    return [
+        ("LINK-SHIPPED", p, why)
+        for p, (a, _, _) in sorted(files.items())
+        if a in SHIPS_SOURCE and _through_link(root, source_of(root, p, a))
+    ]
+
+
 def build_plan(root: Path) -> dict:
     manifest = load_manifest(root)
     cl = classify(root, manifest)
@@ -418,6 +608,9 @@ def build_plan(root: Path) -> dict:
     findings += plugin_problems(root, overlay_files(root))
     findings += core_problems(root, manifest, cl["files"])
     findings += readme_problems(root)
+    findings += work_name_problems(manifest, cl["files"])
+    findings += work_copy_problems(root, manifest, cl["files"])
+    findings += link_problems(root, cl["files"])
     findings += blueprint_paths({p for p, (a, _, _) in cl["files"].items() if a != "drop"})
     findings += [("PROJECT-PATH", p, "a file of a project repository (.stratum-project) never ships")
                  for p in project_paths(root, sorted(p for p, (a, _, _) in cl["files"].items() if a != "drop"))]
@@ -454,7 +647,9 @@ def mode_of(rel: str) -> str:
     return "755" if rel in EXECUTABLE_FILES or rel.startswith((".githooks/", "AI-Agent/agent-shims/")) else "644"
 
 
-BASE_ZIP_MAX_BYTES = 1024 * 1024
+# The project's own limit, no service asks for it. 1.25 MiB for beta.13: base.zip carries the 73 test files and was
+# about to pass 1 MiB. SHW-T45 takes them out in beta.14 and brings the number down again.
+BASE_ZIP_MAX_BYTES = 1_310_720
 STATE_RAW_MAX_BYTES = 256 * 1024
 
 
@@ -523,7 +718,21 @@ def add_spdx(text: str) -> str:
 SECRET_RULE_FILES = {"AI-Agent/schema/secret-shapes.json"}   # gitleaks rules (MIT, provenance inside the file); never scanned as a leak
 
 
-def check_tree(out: Path, privacy_patterns: tuple[str, ...] | list[str] = ()) -> list[tuple[str, str, str]]:
+def unnamed_work_files(files: list[str], allow: list[str], folders: tuple[str, ...]) -> list[tuple[str, str, str]]:
+    """work-folder: a file of the built tree under a work folder that the list does not name (a seed or a derive step
+    can write one that no plan line shows)."""
+    named = set(allow)
+    why = "a file under the owner's work folders that work_folder_allow does not name"
+    return [("work-folder", p, why) for p in files if p not in named and under_guard(p, folders)]
+
+
+def check_tree(
+    out: Path,
+    privacy_patterns: tuple[str, ...] | list[str] = (),
+    *,
+    work_allow: list[str],
+    guarded: tuple[str, ...],
+) -> list[tuple[str, str, str]]:
     """The acceptance gates that can run on a built tree alone: Zero-Arabic (names, texts, and Python by token and AST), secrets
     and Zero-Bidi, privacy denylist, orphan sweep, NTFS compatibility, and files that must never ship. [(gate, path, why)]"""
     findings: list[tuple[str, str, str]] = []
@@ -577,7 +786,7 @@ def check_tree(out: Path, privacy_patterns: tuple[str, ...] | list[str] = ()) ->
             findings.append(("orphan", "AI-Agent", (sw.stdout + sw.stderr).strip()[:200]))
     findings += [("ntfs-compat", "", m) for m in ntfs_problems(files)]
     findings += [("agentskills", p, why) for p, why in skill_problems(out)]
-    return findings
+    return findings + unnamed_work_files(files, work_allow, guarded)
 
 
 # s13-exempt: SEED_PY writes a new release tree's ledger through the ledger API, never the live vault
@@ -832,9 +1041,10 @@ def _zip_seeds(tree: Path, names: list[str]) -> dict[str, str]:
 
 
 def build_archives(tree: Path, dist: Path) -> dict:
-    """base.zip (the core an upgrade reads, at most 1 MB), full.zip (the whole vault) and SHA256SUMS. Every member
-    sits under one root folder stratum-<version>/ (S6 D6), so an unzip never spills the vault into the folder it runs
-    in; the update engines strip a single root that holds release_manifest.json. full.zip also carries _zip_seeds."""
+    """base.zip (the core an upgrade reads, at most BASE_ZIP_MAX_BYTES), full.zip (the whole vault) and SHA256SUMS.
+    Every member sits under one root folder stratum-<version>/ (S6 D6), so an unzip never spills the vault into the
+    folder it runs in; the update engines strip a single root that holds release_manifest.json. full.zip also carries
+    _zip_seeds."""
     dist.mkdir(parents=True, exist_ok=True)
     names = [n for n in tree_files(tree) if n.split("/")[0] not in (".git", ".vault-release")]
     seeds = _zip_seeds(tree, [n for n in names if n != "release_manifest.json"])
@@ -988,7 +1198,9 @@ def write_release(root: Path, out: Path, plan: dict | None = None) -> dict:
     man = write_manifest(out)
     seed_upgrade_state(out, man)
     deny = manifest_doc.get("privacy_denylist") or ()
-    findings = check_tree(out, privacy_patterns=deny) + core_differs(root, out, manifest_doc)
+    allow, guarded = manifest_doc["work_folder_allow"], guarded_folders(manifest_doc)
+    findings = check_tree(out, privacy_patterns=deny, work_allow=allow, guarded=guarded)
+    findings += core_differs(root, out, manifest_doc)
     if not findings:
         init_repo(out)
     return {"written": written + len(made) + 1, "skipped_seeds": [], "findings": findings}

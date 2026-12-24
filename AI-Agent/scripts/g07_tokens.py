@@ -14,20 +14,20 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from _vaultlib import VAULT, ensure_o200k_cache
+from _vaultlib import VAULT, o200k_cached
 
 ENCODING = "o200k_base"   # first-party method of AD06 T4; any change re-baselines g06
 
 
 @lru_cache(maxsize=1)
 def _vocab_ready() -> bool:
-    """o200k_base is in the cache with the published hash, or was fetched within the bounded timeout (U-45)."""
-    return ensure_o200k_cache()
+    """o200k_base is in the cache with the published hash (U-45); only setup fetches it."""
+    return o200k_cached()
 
 
 def enc():
     if not _vocab_ready():
-        raise RuntimeError("o200k_base vocabulary unavailable (offline, STRATUM_SKIP_NET=1 or hash mismatch)")
+        raise RuntimeError("o200k_base vocabulary unavailable (missing or damaged): run setup again when online")
     import tiktoken
     return tiktoken.get_encoding(ENCODING)
 

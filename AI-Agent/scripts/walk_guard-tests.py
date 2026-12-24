@@ -38,6 +38,10 @@ ALLOW = {
     ("export_release.py", "overlay_files"): "walks the overlay folder",
     ("export_release.py", "check_tree"): "walks the export output tree",
     ("export_release.py", "tree_files"): "walks a release tree",
+    (
+        "export_release.py",
+        "_work_bytes",
+    ): "reads project repositories on purpose, to hash their files and stop one of them from shipping; writes nothing",
     ("fx01_session_analyzer.py", "claude_sessions"): "walks a session log folder outside the vault",
     ("golden_eval.py", "session"): "walks one session log folder",
     ("golden_eval.py", "_corpus"): "OPEN (S16 P4): reads a project; the fix waits for golden_eval-tests, red at HEAD",

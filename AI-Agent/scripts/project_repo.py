@@ -136,7 +136,9 @@ def backup_warning(vault: Path) -> str:
     url = url if url.lower() not in ("", "none", "(ask)") else "<your private repository>"
     return (
         "push without asking is yes, but this vault has no git remote, so nothing is pushed or backed up: "
-        f"add one (git remote add origin {url}), or answer no to push without asking in AI-Agent/owner.md"
+        f"add one (git remote add origin {url}), or answer no to push without asking in AI-Agent/owner.md. Before "
+        "you add it, ask the owner whether that repository is private: every file of the vault goes to it, except the "
+        "notes marked privacy: local"
     )
 
 
@@ -459,7 +461,7 @@ def cmd_new(vault: Path, folder: str, remote: str | None) -> int:
     if proj.exists() and any(proj.iterdir()):
         raise Refused(f"{rel} exists and is not empty: use adopt")
     proj.mkdir(parents=True, exist_ok=True)
-    git(proj, "init", "-q")
+    init_repo(proj)
     write_marker(proj)
     agents = project_agents(nfc(proj.name), pack_skills(vault, proj))
     (proj / "AGENTS.md").write_text(agents, encoding="utf-8", newline="\n")
@@ -497,6 +499,28 @@ def cmd_clone(vault: Path, url: str, folder: str) -> int:
     return 0
 
 
+def refuse_local_files(vault: Path, rel: str) -> None:
+    """Stop the adoption of a folder that holds a local file (SHW-T05): a project repository has no list of them, so its
+    first commit would take them in."""
+    import privacy_local  # here: only adopt needs it
+
+    try:
+        kept = {nfc(path) for path in privacy_local.listed(vault)}
+        found = []
+        for file in project_files(vault / rel):
+            path = file.relative_to(vault).as_posix()
+            note = privacy_local.on_disk(vault, path) if privacy_local.is_note(path) else None
+            if nfc(path) in kept or (note is not None and privacy_local.read_header(note).state == "local"):
+                found.append(privacy_local.shown(path))
+    except (privacy_local.Refused, OSError, ValueError) as e:
+        raise Refused(f"the list of local files cannot be read ({e}), so {rel} was not adopted") from e
+    if found:
+        raise Refused(
+            f"{rel} holds files that stay on this machine (privacy: local): {', '.join(found)}. "
+            "A project repository would commit them. Move them out of the folder first"
+        )
+
+
 def adopt_plan(vault: Path, rel: str, keep: bool) -> int:
     """Print what adopt would do; return the number of vault-tracked files it would untrack."""
     proj = vault / rel
@@ -504,6 +528,7 @@ def adopt_plan(vault: Path, rel: str, keep: bool) -> int:
         raise Refused(f"{rel} is not a folder")
     if (proj / PROJECT_MARKER).is_file() or inside_project(vault, rel):
         raise Refused(f"{rel} is a project repository already, or inside one")
+    refuse_local_files(vault, rel)
     tracked = [x for x in git(vault, "ls-files", "-z", "--", rel).split("\0") if x]
     yaml = vault / INSTRUCTION_FILES
     text = yaml.read_text(encoding="utf-8") if yaml.is_file() else ""
@@ -543,12 +568,21 @@ def confirmed(vault: Path, rel: str, confirm: str | None) -> None:
         raise Refused(f"the vault has uncommitted changes under {rel}: commit them first; nothing changed")
 
 
+def init_repo(proj: Path) -> None:
+    """`git init` with `main` as the first branch; a folder that has its own repository keeps its branch.
+    symbolic-ref, not `git init -b`: that needs git 2.28."""
+    new = not (proj / ".git").exists()
+    git(proj, "init", "-q")
+    if new:
+        git(proj, "symbolic-ref", "HEAD", "refs/heads/main")
+
+
 def split_history(vault: Path, proj: Path, rel: str) -> None:
     """--keep-history: the vault's commits of the folder (git subtree split) become the project's history."""
     sha = git(vault, "subtree", "split", f"--prefix={rel}", "-q").strip()
     branch = f"stratum-split/{re.sub(r'[^A-Za-z0-9._-]+', '-', nfc(proj.name)).strip('-') or 'project'}"
     git(vault, "branch", "-f", branch, sha)
-    git(proj, "init", "-q")
+    init_repo(proj)
     git(proj, "fetch", "-q", str(vault), branch)
     git(proj, "update-ref", "HEAD", "FETCH_HEAD")
     git(proj, "reset", "-q")
@@ -568,7 +602,7 @@ def cmd_adopt(vault: Path, folder: str, apply: bool, confirm: str | None, keep: 
     if keep:
         split_history(vault, proj, rel)
     elif not (proj / ".git").exists():
-        git(proj, "init", "-q")
+        init_repo(proj)
     write_marker(proj)
     git(proj, "add", "-A")
     git(proj, "commit", "-q", "-m", f"{nfc(proj.name)}: its own repository (adopted from the vault)")

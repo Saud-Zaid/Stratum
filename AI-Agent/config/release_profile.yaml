@@ -28,6 +28,7 @@ paths:
 markdown:
   md024_siblings_only_files:
   - CHANGELOG.md
+  faults_in_notes: warn
 limits:
   read_cap_bytes: 16384
   operations_md_max_tokens: 25000

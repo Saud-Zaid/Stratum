@@ -38,26 +38,66 @@ def ok(name, cond, got=""):
 
 
 tmps = []
+NOGUARD = {"work_allow": [], "guarded": ()}  # for the tree gates other than the work folders
 
 
-def fixture(rules, files, overlay=(), keep=None, sanitizers=None, classification=None):
+# T07: the two rules whose prefixes are the owner's work folders, as the real manifest holds them
+GUARD_RULES = [
+    {"id": "private-layer", "action": "drop", "prefix": "Private/"},
+    {
+        "id": "work-folders",
+        "action": "drop",
+        "prefixes": ["01-Projects/", "02-Areas/", "04-Archive/", "00-Inbox/", "05-Zettelkasten/", "06-MOCs/",
+                     "03-Resources/", "Templates/", "Attachments/", "deliverables/", "card-template/", ".agents/"],
+    },
+]
+GUARDED = [p for r in GUARD_RULES for p in ([r["prefix"]] if "prefix" in r else r["prefixes"])]
+
+
+def entries(same: tuple) -> list:
+    """work_file_same from (shipped, work) pairs: one entry for each shipped path."""
+    shipped = dict.fromkeys(s for s, _ in same)
+    return [{"shipped": s, "work": [w for p, w in same if p == s]} for s in shipped]
+
+
+def fixture(
+    rules: list,
+    files: list,
+    overlay: tuple | list = (),
+    keep: dict | None = None,
+    sanitizers: dict | None = None,
+    classification: list | None = None,
+    allow: tuple = (),
+    same: tuple = (),
+) -> Path:
     d = Path(tempfile.mkdtemp(prefix="export-"))
     tmps.append(d)
     subprocess.run(["git", "init", "-q"], cwd=d, check=True)
-    man = {"version": 1, "keep": keep or {"scripts": {"governance": [], "operations": [], "release_tools": []}, "schema": [], "release_tool_count": 0},
-           "sanitizers": sanitizers or {"implemented": ["obsidian"], "pending": ["scripts-english"]},
-           "rules": rules + [{"id": "fixture-config", "action": "drop", "prefix": "AI-Agent/config/"}]}   # the two config files every fixture carries
+    ids = {r["id"] for r in rules}
+    rules = rules + [r for r in GUARD_RULES if r["id"] not in ids]
+    no_scripts = {"governance": [], "operations": [], "release_tools": []}
+    no_keep = {"scripts": no_scripts, "schema": [], "release_tool_count": 0}
+    # the two config files every fixture carries
+    own = {"id": "fixture-config", "action": "drop", "prefix": "AI-Agent/config/"}
+    man = {
+        "version": 1,
+        "work_folder_allow": list(allow),
+        "work_file_same": entries(same),
+        "keep": keep or no_keep,
+        "sanitizers": sanitizers or {"implemented": ["obsidian"], "pending": ["scripts-english"]},
+        "rules": [*rules, own],
+    }
     (d / "AI-Agent/config").mkdir(parents=True)
     (d / E.MANIFEST).write_text(yaml.safe_dump(man, allow_unicode=True), encoding="utf-8")
     (d / "AI-Agent/config/test-classification.yaml").write_text(yaml.safe_dump(classification or {"stratum_core": [], "mother_vault_drop": [], "excluded_duplicates": []}), encoding="utf-8")
     for rel in files:
         f = d / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("x\n", encoding="utf-8")
+        f.write_text(f"{rel}\n", encoding="utf-8")
     for rel in overlay:
         f = d / E.OVERLAY / rel
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("o\n", encoding="utf-8")
+        f.write_text(f"overlay {rel}\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], cwd=d, check=True)
     return d
 
@@ -111,9 +151,9 @@ try:
     tmps.append(_bt)
     (_bt / "AI-Agent/blueprints/research").mkdir(parents=True)
     (_bt / "AI-Agent/blueprints/research/blueprint.json").write_text("{}\n", encoding="utf-8")
+    _bf = E.check_tree(_bt, **NOGUARD)
     ok("E12d-a-built-tree-holding-a-pack-is-refused (S16c BP2)",
-       ("zero-leak", "AI-Agent/blueprints/research/blueprint.json") in [(g, p) for g, p, _ in E.check_tree(_bt)],
-       E.check_tree(_bt))
+       ("zero-leak", "AI-Agent/blueprints/research/blueprint.json") in [(g, p) for g, p, _ in _bf], _bf)
 
     for name, body in (("E13-duplicate-ids", [{"id": "a", "action": "drop", "prefix": ""}, {"id": "a", "action": "drop", "path": "x"}]),
                        ("E13b-unknown-action", [{"id": "a", "action": "shred", "prefix": ""}]), ("E13c-sanitize-without-via", [{"id": "a", "action": "sanitize", "prefix": ""}])):
@@ -163,11 +203,11 @@ try:
     t18 = Path(tempfile.mkdtemp(prefix="export-tree-"))
     tmps.append(t18)
     (t18 / "a.md").write_text("plain\n", encoding="utf-8")
-    ok("E18d-check-tree-passes-a-clean-tree", E.check_tree(t18) == [], E.check_tree(t18))
+    ok("E18d-check-tree-passes-a-clean-tree", E.check_tree(t18, **NOGUARD) == [], E.check_tree(t18, **NOGUARD))
     (t18 / "b.md").write_text("x" + chr(0x645) + "\n", encoding="utf-8")
     (t18 / "c.py").write_text("s = '" + chr(0x645) + "'\n", encoding="utf-8")
     (t18 / "d.md").write_text("zero\u200bwidth\u202eflip\n", encoding="utf-8")
-    g18 = {(g, p) for g, p, _ in E.check_tree(t18)}
+    g18 = {(g, p) for g, p, _ in E.check_tree(t18, **NOGUARD)}
     ok("E18e-check-tree-finds-arabic-text-arabic-python-and-bidi", {("zero-arabic", "b.md"), ("zero-arabic", "c.py")} <= g18 and any(p == "d.md" for _, p in g18), sorted(g18))
     s27 = Path(tempfile.mkdtemp(prefix="export-skill-"))
     tmps.append(s27)
@@ -180,7 +220,8 @@ try:
     t27 = Path(tempfile.mkdtemp(prefix="export-spdx-"))
     tmps.append(t27)
     (t27 / "a.py").write_text("x = 1\n", encoding="utf-8")
-    ok("E28-check-tree-flags-a-python-file-without-spdx", ("spdx", "a.py") in {(g, p) for g, p, _ in E.check_tree(t27)})
+    _f27 = {(g, p) for g, p, _ in E.check_tree(t27, **NOGUARD)}
+    ok("E28-check-tree-flags-a-python-file-without-spdx", ("spdx", "a.py") in _f27)
 
     t29 = Path(tempfile.mkdtemp(prefix="export-priv-"))
     tmps.append(t29)
@@ -190,7 +231,7 @@ try:
     (t29 / "notes.txt").write_text("leak PRIVATE_CORP_99\n", encoding="utf-8")
     (t29 / "CITATION.cff").write_text("authors:\n  - family-names: PRIVATE_CORP_99\n", encoding="utf-8")
     (t29 / "LICENSE").write_text("Required Notice: PRIVATE_CORP_99\n\nBody text\n", encoding="utf-8")
-    _f29 = {(g, p) for g, p, _ in E.check_tree(t29, privacy_patterns=["PRIVATE_CORP_99"])}
+    _f29 = {(g, p) for g, p, _ in E.check_tree(t29, privacy_patterns=["PRIVATE_CORP_99"], **NOGUARD)}
     ok("E29-check-tree-flags-privacy-denylist-exempting-spdx-and-citation",
        ("privacy", "AI-Agent/scripts/b.py") in _f29 and ("privacy", "notes.txt") in _f29
        and ("privacy", "AI-Agent/scripts/a.py") not in _f29 and ("privacy", "CITATION.cff") not in _f29 and ("privacy", "LICENSE") not in _f29,
@@ -204,7 +245,7 @@ try:
         jp = t30 / jf
         jp.parent.mkdir(parents=True, exist_ok=True)
         jp.write_text("x\n", encoding="utf-8")
-    _f30 = {(g, p) for g, p, _ in E.check_tree(t30)}
+    _f30 = {(g, p) for g, p, _ in E.check_tree(t30, **NOGUARD)}
     ok("E30-check-tree-flags-forbidden-os-junk-and-orphans",
        {("zero-leak", j) for j in (".DS_Store", "sub/._a.md", "Thumbs.db", "desktop.ini", ".git_credentials_input")} <= _f30
        and ("orphan", "AI-Agent") in _f30,
@@ -456,6 +497,324 @@ try:
     ok("E-C5b-a-door-naming-a-path-the-release-does-not-ship-is-CORE-TOOL",
        core_gates(_c5t) == [("CORE-TOOL", "AGENTS.md")], core_gates(_c5t))
 
+    # ---- T07: the manifest says what may ship from the owner's work folders
+    def manifest_error(change: object) -> str:
+        d = fixture([{"id": "readme", "action": "copy", "path": "README.md"}], ["README.md"])
+        man = yaml.safe_load((d / E.MANIFEST).read_text(encoding="utf-8"))
+        change(man)
+        (d / E.MANIFEST).write_text(yaml.safe_dump(man), encoding="utf-8")
+        try:
+            E.load_manifest(d)
+        except E.ExportError as e:
+            return str(e)
+        return ""
+
+    for key in ("work_folder_allow", "work_file_same"):
+        err = manifest_error(lambda m, k=key: m.pop(k))
+        ok(f"W4-a-manifest-without-{key}-is-refused", key in err, err)
+        err = manifest_error(lambda m, k=key: m.update({k: [""]}))
+        ok(f"W4-an-empty-entry-of-{key}-is-refused", key in err, err)
+    for rid in ("work-folders", "private-layer"):
+        err = manifest_error(lambda m, r=rid: m.update(rules=[x for x in m["rules"] if x["id"] != r]))
+        ok(f"W4-a-manifest-without-the-rule-{rid}-is-refused", rid in err, err)
+
+    # ---- T07 conditions 1 to 5: a file under a work folder ships only when the list names it
+    keep_readme = {"id": "readme", "action": "copy", "path": "README.md"}
+    rest = {"id": "rest", "action": "drop", "prefix": ""}
+
+    def planted(overlay: tuple = (), rules: tuple = (), files: tuple = (), **kw: object) -> Path:
+        return fixture([*rules, keep_readme, rest], ["README.md", *files], overlay=overlay, **kw)
+
+    def found(d: Path, *kinds: str) -> list:
+        try:
+            findings = E.build_plan(d)["findings"]
+        except E.ExportError as e:
+            return [("EXPORT-ERROR", str(e))]
+        return [(g, p) for g, p, _ in findings if g in kinds]
+
+    wf = "WORK-FOLDER"
+    r = found(planted(overlay=("01-Projects/a.md",)), wf)
+    ok("W1-an-unnamed-file-under-a-work-folder-is-a-finding", r == [(wf, "01-Projects/a.md")], r)
+    r = found(planted(overlay=("01-Projects/a.md",), allow=("01-Projects/a.md",)), wf, "WORK-FOLDER-ALLOW")
+    ok("W1b-the-same-file-on-the-list-is-none", r == [], r)
+    for folder in GUARDED:
+        r = found(planted(overlay=(folder + "planted.md",)), wf)
+        ok(f"W2-{folder}-is-guarded", r == [(wf, folder + "planted.md")], r)
+    r = found(planted(overlay=("Templates/x.md",)), wf)
+    ok("W3-in-by-the-overlay", r == [(wf, "Templates/x.md")], r)
+    up = {"id": "up", "action": "copy", "path": "02-Areas/a.md"}
+    r = found(planted(files=("02-Areas/a.md",), rules=(up,)), wf)
+    ok("W3-in-by-a-copy-rule-above-the-drop-rule", r == [(wf, "02-Areas/a.md")], r)
+    core = {"identical": ["AGENTS.md", "01-Projects/a.md"]}
+    r = found(core_fixture({"AGENTS.md": "# Door\n", "01-Projects/a.md": "work\n"}, core=core), wf)
+    ok("W3-in-by-an-identical-core-file", r == [(wf, "01-Projects/a.md")], r)
+    r = found(planted(allow=("Templates/gone.md",)), "WORK-FOLDER-ALLOW")
+    ok("W4-an-entry-no-file-ships-is-a-finding", r == [("WORK-FOLDER-ALLOW", "Templates/gone.md")], r)
+    r = found(planted(overlay=("01-projects/x.md",)), wf)
+    ok("W5-the-folder-in-another-case-is-guarded", r == [(wf, "01-projects/x.md")], r)
+    r = found(planted(overlay=("01-Projects/a b.md",)), wf)
+    ok("W5-a-name-with-a-space-is-reported", r == [(wf, "01-Projects/a b.md")], r)
+    arabic = "01-Projects/" + chr(0x645) + chr(0x644) + ".md"
+    r = found(planted(overlay=(arabic,)), wf, "ARABIC-PATH")
+    ok("W5-an-arabic-name-gets-both-findings", sorted(r) == [("ARABIC-PATH", arabic), (wf, arabic)], r)
+    more = {"id": "work-folders", "action": "drop", "prefixes": ["01-Projects/", "Diary/"]}
+    r = found(planted(overlay=("Diary/x.md",), rules=(more,)), wf)
+    ok("W5-a-prefix-added-to-the-rule-is-guarded", r == [(wf, "Diary/x.md")], r)
+
+    # ---- T07 condition 6: the same bytes as a work file, wherever they land
+    note = b"the plan of the owner\nsecond line\n"
+
+    def put(base: Path, rel: str, data: bytes) -> None:
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_bytes(data)
+
+    def work(rel: str = "01-Projects/note.md", data: bytes = note, track: bool = True, **kw: object) -> Path:
+        d = planted(**kw)
+        put(d, rel, data)
+        if track:
+            subprocess.run(["git", "add", "-A"], cwd=d, check=True)
+        return d
+
+    def ship(d: Path, rel: str, data: bytes = note) -> None:
+        put(d / E.OVERLAY, rel, data)
+
+    def copies(d: Path) -> list:
+        try:
+            findings = E.build_plan(d)["findings"]
+        except E.ExportError as e:
+            return [("EXPORT-ERROR", str(e))]
+        return [(p, why) for g, p, why in findings if g == "WORK-FILE-COPY"]
+
+    def both(d: Path, shipped: str, source: str = "01-Projects/note.md") -> None:
+        r = copies(d)
+        ok(f"W6-{label}", [p for p, _ in r] == [shipped] and source in r[0][1], r)
+
+    for label, rel in (
+        ("a-copy-under-docs", "docs/x.md"),
+        ("a-copy-in-a-new-top-folder", "Daily/x.md"),
+        ("a-copy-in-a-skill-folder", "AI-Agent/skills/s/SKILL.md"),
+    ):
+        d = work()
+        ship(d, rel)
+        both(d, rel)
+    page = "03-Resources/Idea-Garden.md"
+    d = work(allow=(page,))
+    ship(d, page)
+    label = "a-copy-over-an-allowed-path"
+    both(d, page)
+    d = work()
+    ship(d, "docs/x.md", note.replace(b"\n", b"\r\n"))
+    label = "a-copy-with-crlf-line-ends"
+    both(d, "docs/x.md")
+    blob = bytes(range(256))
+    d = work("Attachments/pic.png", blob)
+    ship(d, "docs/pic.png", blob)
+    label = "a-binary-file"
+    both(d, "docs/pic.png", "Attachments/pic.png")
+    d = work(track=False)
+    ship(d, "docs/x.md")
+    label = "a-copy-of-a-work-file-that-is-not-committed"
+    both(d, "docs/x.md")
+    d = work("02-Areas/x.secret.md", track=False)
+    put(d, ".gitignore", b"*.secret.md\n")
+    ship(d, "docs/x.md")
+    label = "a-copy-of-a-note-that-git-ignores"
+    both(d, "docs/x.md", "02-Areas/x.secret.md")
+    d = work("01-Projects/p/note.md", track=False)
+    subprocess.run(["git", "init", "-q"], cwd=d / "01-Projects/p", check=True)
+    ship(d, "docs/x.md")
+    label = "a-copy-of-a-note-of-a-nested-repository"
+    both(d, "docs/x.md", "01-Projects/p/note.md")
+    d = work("01-Projects/empty.md", b"")
+    ship(d, "docs/x.md", b"")
+    ok("W6-an-empty-file-gives-none", copies(d) == [], copies(d))
+    d = planted()
+    ship(d, "docs/a.md", b"a shared page\n")
+    (d / "01-Projects").mkdir()
+    (d / "01-Projects/link.md").symlink_to(d / E.OVERLAY / "docs/a.md")
+    ok("W6-a-link-under-a-work-folder-at-a-shipped-file-gives-none", copies(d) == [], copies(d))
+
+    def installed(files: dict) -> Path:
+        """A work project that is a release install: its manifest lists `files` with the hash of the bytes given."""
+        d = planted()
+        app = d / "01-Projects/app"
+        app.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=app, check=True)
+        listed = {rel: {"sha256": hashlib.sha256(data).hexdigest()} for rel, data in files.items()}
+        put(app, "release_manifest.json", json.dumps({"files": listed}).encode())
+        return d
+
+    page_bytes = b"a published page\n"
+    d = installed({"docs/page.md": page_bytes})
+    put(d, "01-Projects/app/docs/page.md", page_bytes)
+    put(d, "01-Projects/app/.vault-release/base/docs/page.md", page_bytes)
+    ship(d, "docs/page.md", page_bytes)
+    ok("W6-a-file-the-installs-own-manifest-lists-gives-none", copies(d) == [], copies(d))
+    put(d, "01-Projects/app/docs/page.md", page_bytes + b"!")
+    ship(d, "docs/page.md", page_bytes + b"!")
+    label = "the-same-installed-file-with-one-byte-changed"
+    both(d, "docs/page.md", "01-Projects/app/docs/page.md")
+    own = (("docs/x.md", "01-Projects/note.md"),)
+    d = work(same=own)
+    ship(d, "docs/x.md")
+    ok("W6-a-named-shipped-path-gives-none", copies(d) == [], copies(d))
+    d = work(same=own)
+    ship(d, "docs/x.md", b"no longer equal\n")
+    r = found(d, "WORK-FILE-COPY", "WORK-FILE-SAME-STALE")
+    ok("W6-a-named-path-that-stopped-being-equal-gives-none", r == [], r)
+    r = found(work(same=(("docs/gone.md", "01-Projects/note.md"),)), "WORK-FILE-SAME-STALE")
+    ok("W6-an-entry-the-release-no-longer-ships-is-stale", r == [("WORK-FILE-SAME-STALE", "docs/gone.md")], r)
+
+    # ---- T07 after the test: a pair names the one work file a shipped path may equal
+    def names(r: list, shipped: str, *sources: str) -> bool:
+        return [p for p, _ in r] == [shipped] and all(s in r[0][1] for s in sources)
+
+    d = work(same=(("docs/x.md", "01-Projects/other.md"),))
+    put(d, "01-Projects/other.md", b"another page\n")
+    ship(d, "docs/x.md")
+    r = copies(d)
+    ok("W9-a-named-path-holding-another-notes-bytes", names(r, "docs/x.md", "01-Projects/note.md"), r)
+    twins = ("01-Projects/note.md", "02-Areas/second.md")
+    for named, other in (twins, twins[::-1]):
+        d = work(same=(("docs/x.md", named),))
+        put(d, "02-Areas/second.md", note)
+        ship(d, "docs/x.md")
+        r = copies(d)
+        ok(f"W9-every-work-file-with-the-bytes-counts-{other}", names(r, "docs/x.md", other), r)
+    d = work(same=(("docs/x.md", twins[0]), ("docs/x.md", twins[1])))
+    put(d, twins[1], note)
+    ship(d, "docs/x.md")
+    ok("W9-one-entry-names-both-work-files", copies(d) == [], copies(d))
+    d = work(same=(("docs/x.md", "01-Projects/gone.md"), ("docs/x.md", twins[0])))
+    ship(d, "docs/x.md")
+    ok("W9-a-named-work-file-that-is-not-on-disk-is-no-finding", copies(d) == [], copies(d))
+    one = {"shipped": "docs/x.md", "work": [twins[0]]}
+    for label, bad in (
+        ("a-path-alone", ["docs/x.md"]),
+        ("no-work-files", [{"shipped": "docs/x.md"}]),
+        ("an-empty-list", [{"shipped": "docs/x.md", "work": []}]),
+        ("an-empty-work-file", [{"shipped": "docs/x.md", "work": [""]}]),
+        ("a-work-file-outside-a-list", [{"shipped": "docs/x.md", "work": twins[0]}]),
+        ("no-shipped-path", [{"work": [twins[0]]}]),
+        ("one-shipped-path-twice", [one, one]),
+    ):
+        err = manifest_error(lambda m, e=bad: m.update(work_file_same=e))
+        ok(f"W9-a-bad-entry-is-refused-{label}", "work_file_same" in err, err)
+
+    # ---- T07 after the test: an install sets a file aside for its own path only
+    d = installed({"docs/page.md": page_bytes})
+    put(d, "01-Projects/app/docs/page.md", page_bytes)
+    ship(d, "docs/x.md", page_bytes)
+    r = copies(d)
+    ok("W10-a-listed-file-under-another-shipped-path", names(r, "docs/x.md", "01-Projects/app/docs/page.md"), r)
+    d = installed({"docs/page.md": page_bytes})
+    put(d, "01-Projects/app/.vault-release/base/docs/page.md", page_bytes)
+    ship(d, "docs/page.md", page_bytes)
+    ok("W10-a-merge-base-counts-as-its-own-path", copies(d) == [], copies(d))
+    ship(d, "docs/x.md", page_bytes)
+    r = copies(d)
+    ok("W10-a-merge-base-under-another-shipped-path", names(r, "docs/x.md", ".vault-release/base/docs/page.md"), r)
+
+    # ---- T07 after the test: rules that had no test, and a file that cannot be read
+    d = work("01-projects/note.md")
+    ship(d, "docs/x.md")
+    r = copies(d)
+    ok("W11-a-work-folder-on-disk-in-another-case", names(r, "docs/x.md", "01-projects/note.md"), r)
+    d = planted(files=("docs/a.md",), rules=({"id": "a", "action": "copy", "path": "docs/a.md"},))
+    (d / "01-Projects").mkdir()
+    shutil.move(d / "docs", d / "01-Projects/d")
+    (d / "docs").symlink_to(d / "01-Projects/d")
+    r = found(d, "LINK-SHIPPED")
+    ok("W11-a-link-in-a-parent-folder-of-a-shipped-file", r == [("LINK-SHIPPED", "docs/a.md")], r)
+    d = planted()
+    listed = {"docs/page.md": {"sha256": hashlib.sha256(page_bytes).hexdigest()}}
+    put(d, "01-Projects/app/release_manifest.json", json.dumps({"files": listed}).encode())
+    put(d, "01-Projects/app/docs/page.md", page_bytes)
+    ship(d, "docs/page.md", page_bytes)
+    r = copies(d)
+    ok("W11-a-folder-without-git-sets-nothing-aside", names(r, "docs/page.md", "01-Projects/app/docs/page.md"), r)
+
+    def refused(d: Path, owner: object, attr: str, target: Path) -> str:
+        """The export's message when `owner.attr` is denied on `target`, as the system denies it."""
+        real = getattr(owner, attr)
+
+        def denied(path: object = ".", *a: object, **kw: object) -> object:
+            if Path(path) == target:
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *a, **kw)
+
+        setattr(owner, attr, denied)
+        try:
+            E.build_plan(d)
+        except (E.ExportError, OSError) as e:
+            return f"{type(e).__name__}: {e}"
+        finally:
+            setattr(owner, attr, real)
+        return ""
+
+    d = work("01-Projects/locked/note.md")
+    err = refused(d, os, "scandir", d / "01-Projects/locked")
+    ok("W11-a-work-folder-that-cannot-be-read", err.startswith("ExportError") and "locked" in err, err)
+    d = work("01-Projects/locked.md")
+    err = refused(d, Path, "read_bytes", d / "01-Projects/locked.md")
+    ok("W11-a-work-file-that-cannot-be-read", err.startswith("ExportError") and "01-Projects/locked.md" in err, err)
+
+    # ---- T07 after the test: a byte-order mark and white space at the end change nothing
+    bom = b"\xef\xbb\xbf"
+    for label, mine, shipped_bytes in (
+        ("a-blank-line-added", note, note + b"\n"),
+        ("spaces-added-at-the-end", note, note + b"  \t\n"),
+        ("the-last-line-break-removed", note, note.rstrip()),
+        ("a-byte-order-mark-added", note, bom + note),
+        ("a-byte-order-mark-removed", bom + note, note),
+    ):
+        d = work(data=mine)
+        ship(d, "docs/x.md", shipped_bytes)
+        r = copies(d)
+        ok(f"W12-{label}", names(r, "docs/x.md", "01-Projects/note.md"), r)
+
+    # ---- T07 condition 7: a link among the files that ship
+    d = work()
+    (d / E.OVERLAY / "docs").mkdir(parents=True, exist_ok=True)
+    (d / E.OVERLAY / "docs/link.md").symlink_to(d / "01-Projects/note.md")
+    f7 = found(d, "LINK-SHIPPED")
+    holder = Path(tempfile.mkdtemp(prefix="export-out-"))
+    tmps.append(holder)
+    try:
+        E.write_release(d, holder / "tree")
+        raised = False
+    except E.ExportError:
+        raised = True
+    leaked = [p for p in holder.rglob("*") if p.is_file() and note in p.read_bytes()]
+    ok("W7-a-link-that-ships-is-a-finding-and-nothing-is-written",
+       f7 == [("LINK-SHIPPED", "docs/link.md")] and raised and not leaked, (f7, raised, leaked))
+
+    # ---- T07 condition 8: the second gate is connected to the build
+    d = planted(
+        overlay=("AI-Agent/scripts/derive_live_arch.py", "VERSION", "CHANGELOG.md", "01-Projects/planted.md")
+    )
+    put(d / E.OVERLAY, "AI-Agent/scripts/derive_live_arch.py", b"print('ok')\n")
+    put(d / E.OVERLAY, "VERSION", b"1.0.0\n")
+    put(d / E.OVERLAY, "CHANGELOG.md", b"## [1.0.0] - 2026-01-01\n")
+    ready = ("AI-Agent/scripts/derive_live_arch.py", "VERSION", "01-Projects/planted.md")
+    holder = Path(tempfile.mkdtemp(prefix="export-out-"))
+    tmps.append(holder)
+    seed, E.seed_tree = E.seed_tree, lambda root, out, date: []  # the state files need a real release tree
+    try:
+        plan = {"findings": [], "files": {p: ("overlay", "overlay", "") for p in ready}}
+        res = E.write_release(d, holder / "tree", plan)
+    finally:
+        E.seed_tree = seed
+    r = [(g, p) for g, p, _ in res["findings"] if g == "work-folder"]
+    ok("W8-write_release-reports-a-work-folder-file-in-the-tree", r == [("work-folder", "01-Projects/planted.md")],
+       res["findings"])
+    try:
+        E.check_tree(holder / "tree")
+        refused = False
+    except TypeError:
+        refused = True
+    ok("W8-check_tree-cannot-be-called-without-the-two-lists", refused)
+
     # ---- the real manifest against the real vault
     if not (REAL / E.MANIFEST).is_file():
         print("EXPORT-RELEASE-TESTS SKIP: no export manifest here (this is not the mother vault)")
@@ -464,6 +823,15 @@ try:
     ok("R01-every-tracked-file-of-the-vault-is-classified", real["findings"] == [] and not [f for f in real["findings"] if f[0] == "UNCLASSIFIED"], real["findings"][:3])
     ok("R02-the-counts-add-up-to-the-total", sum(real["counts"].values()) == real["total"] and set(real["counts"]) <= set(E.ACTIONS))
     ok("R03-nothing-private-ships-by-copy", not [p for p, (a, rid, _) in real["files"].items() if a == "copy" and (p.startswith(("01-Projects/", "02-Areas/", "04-Archive/", "04-Archive/agent-research-2026-10/", "AI-Agent/state/")) or 0x600 <= ord(max(p)) <= 0x6FF)])
+    man = E.load_manifest(REAL)
+    folders = E.guarded_folders(man)
+    shipped = {p: a for p, (a, _, _) in real["files"].items() if a != "drop"}
+    under = sorted(p for p in shipped if E.under_guard(p, folders))
+    ok("R03b-the-list-is-the-shipped-paths-under-the-work-folders", under == sorted(man["work_folder_allow"]),
+       sorted(set(under) ^ set(man["work_folder_allow"])))
+    twins = E.unnamed_twins(REAL, man, real["files"])
+    ok("R03c-every-shipped-file-equal-to-a-work-file-is-named", twins == {}, twins)
+    ok("R03d-the-fixtures-guard-the-folders-of-the-real-manifest", sorted(GUARDED) == sorted(folders), folders)
     ok("R04-no-stale-rule-remains", E.classify(REAL)["unused_rules"] == [], E.classify(REAL)["unused_rules"])
     copied = {p for p, (a, _, _) in real["files"].items() if a == "copy"}
     ok("R05-the-packaging-files-are-copied", {"pyproject.toml", "uv.lock", "setup.sh", "src/stratum_cli/main.py"} <= copied)
@@ -516,10 +884,21 @@ try:
 
     _arc17 = E.build_archives(e2e / "tree", e2e / "dist")
     _pkg17 = cli(e2e / "tree", "--package", "--dist", str(e2e / "dist2"))
-    ok("R17-package-succeeds-under-1mb-cap-with-budget-breakdown",
-       _arc17["bytes"]["base.zip"] <= 1024 * 1024 and _arc17["dir_bytes"]["AI-Agent/state"] <= 256 * 1024
+    ok("R17-package-succeeds-under-the-base-zip-cap-with-budget-breakdown",
+       _arc17["bytes"]["base.zip"] <= E.BASE_ZIP_MAX_BYTES and _arc17["dir_bytes"]["AI-Agent/state"] <= 256 * 1024
        and "AI-Agent/scripts" in _arc17["dir_bytes"] and _pkg17.returncode == 0,
        (_arc17, _pkg17.returncode, _pkg17.stderr[-200:]))
+    _cap17, _said17 = E.BASE_ZIP_MAX_BYTES, []
+    for _cap in (_arc17["bytes"]["base.zip"], _arc17["bytes"]["base.zip"] - 1):   # exactly at the cap, one byte over
+        E.BASE_ZIP_MAX_BYTES = _cap
+        try:
+            E.build_archives(e2e / "tree", e2e / "dist17")
+            _said17.append("built")
+        except E.ExportError as _e17:
+            _said17.append(str(_e17))
+    E.BASE_ZIP_MAX_BYTES = _cap17
+    ok("R17b-a-base-zip-one-byte-over-the-cap-is-refused-and-one-at-the-cap-is-built",
+       _said17[0] == "built" and _said17[1].startswith("base.zip is ") and " over the " in _said17[1], _said17)
 
     import upgrade_core as _UC
     _inst18 = _UC.read_installed(e2e / "tree")
@@ -554,6 +933,10 @@ try:
        {k: man["files"][".gitignore"].get(k) for k in ("policy", "merge")} == {"policy": "merge", "merge": "lines"}
        and _ins19["policies"].get(".gitignore") == "lines" and (e2e / "tree/.vault-release/base/.gitignore").is_file(),
        (man["files"].get(".gitignore"), _ins19.get("policies", {}).get(".gitignore")))
+    _gi19 = (e2e / "tree/.gitignore").read_text(encoding="utf-8").splitlines()
+    # team_mode.py then adds only the two device logs
+    ok("R19d-the-shipped-gitignore-holds-the-local-settings-and-the-watch-state",
+       {"AI-Agent/owner.local.md", "AI-Agent/state/team-watch.json"} <= set(_gi19), _gi19[-6:])
     _tracked19 = set(_m19)
     ok("R19c-the-release-repository-tracks-installed-json-and-every-base-copy-though-gitignore-ignores-them",
        ".vault-release/installed.json" in _tracked19
@@ -565,7 +948,7 @@ try:
     _p20d = Path(tempfile.mkdtemp(prefix="export-deny-"))
     tmps.append(_p20d)
     (_p20d / "leak.txt").write_text(f"leaked {_deny20[0]}\n", encoding="utf-8")
-    _f20 = E.check_tree(_p20d, privacy_patterns=_deny20)
+    _f20 = E.check_tree(_p20d, privacy_patterns=_deny20, **NOGUARD)
     ok("R20-manifest-privacy-denylist-catches-planted-leak", bool(_deny20) and any(g == "privacy" for g, _, _ in _f20), (_deny20[:3], _f20))
 
     # S14 F0: a member's first commit stages every file, so the built tree's own hook runs every suite the tree maps

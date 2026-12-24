@@ -12,7 +12,10 @@ and pushes it; the members then pull. It sets `team mode: yes`, writes the four 
 AI-Agent/state/team-watch.json) after the .gitignore lines that
 are there, takes the two device logs out of the index (the files stay on disk), creates AI-Agent/owner.local.md from
 AI-Agent/owner.local.example.md when it is missing, and prints what to commit. Running it again changes nothing.
-`status` prints the state and changes nothing. `check-staged` reads the staged file names from stdin (the pre-commit
+With `--lead X` it also writes X as `github user` in AI-Agent/owner.local.md while that still says «(ask)», so the
+pre-push hook knows the lead. While origin has no `main` it prints the command that founds it, which the lead runs, not
+the agent. `status` prints the state, whether origin has `main` and where a plain `git push` goes, and changes nothing.
+`check-staged` reads the staged file names from stdin (the pre-commit
 hook feeds it) and prints one warning when a non-lead stages a rule file; it never blocks.
 
 Usage: team_mode.py [--vault DIR] enable [--lead GITHUB_USER]
@@ -23,15 +26,26 @@ Exit: 0; 2 when the vault is not a git repository or a file the command needs is
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from owner_settings import LOCAL, OWNER, PERSONAL_KEYS, github_user, team_lead, team_mode_on  # noqa: E402
+from owner_settings import (  # noqa: E402
+    LEAD_NONE,
+    LOCAL,
+    OWNER,
+    PERSONAL_KEYS,
+    github_user,
+    owner_value,
+    team_lead,
+    team_mode_on,
+)
 
 EXAMPLE = "AI-Agent/owner.local.example.md"
 DEVICE_LOGS = ("AI-Agent/last-runs.md", "AI-Agent/state/injection-log.jsonl")
@@ -41,6 +55,9 @@ RULE_FILES = ("AGENTS.md", "AI-Agent/owner.md", "AI-Agent/rules.md", "AI-Agent/t
 RULE_FOLDERS = ("AI-Agent/skills/", ".github/")
 MODE_LINE = "- team mode (a team shares this vault, yes or no): {}"
 LEAD_LINE = "- team lead (the lead's GitHub user, or none): {}"
+USER_LINE = "- github user (your GitHub user name, the one in github.com/NAME): {}"
+FOUND_LINE = "  git push origin HEAD:main   (the lead runs this once, not the agent)"
+OWN_PUSH = re.compile(r"^refs/heads/(main|master):refs/heads/member/(.+)$")  # the form the pre-push hook writes
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
@@ -62,6 +79,47 @@ def git(vault: Path, *args: str) -> str:
     if r.returncode:
         raise Refused(f"git {args[0]} failed: {(r.stderr or r.stdout).strip()[:300]}")
     return r.stdout
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """Kill a git call and what it started (ssh, a helper): a survivor would keep the pipes open."""
+    if os.name == "nt":
+        proc.kill()
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.communicate(timeout=5)
+
+
+def remote_git(vault: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
+    """A git call that asks a remote: it never waits for a password, and after `timeout` seconds it ends with 124."""
+    cmd = ["git", "-C", str(vault), "-c", "core.quotepath=off", *args]
+    with subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=dict(ENV, GIT_TERMINAL_PROMPT="0"),
+        start_new_session=os.name != "nt",  # one group to stop, and no terminal for ssh to ask on
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop(proc)
+            return subprocess.CompletedProcess(cmd, 124, "", f"no answer in {timeout:g} seconds")
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def origin_main(vault: Path, timeout: float = 10) -> str:
+    """Whether origin has `main`: 'present', 'missing', or 'unknown' (no origin, or it does not answer)."""
+    r = remote_git(vault, "ls-remote", "origin", "refs/heads/main", timeout=timeout)
+    if r.returncode:
+        return "unknown"
+    return "present" if any(x.endswith("\trefs/heads/main") for x in r.stdout.splitlines()) else "missing"
 
 
 def _set_line(text: str, key: str, line: str, value: str) -> str:
@@ -114,6 +172,16 @@ def _move_personal(owner: Path, local: Path) -> list[str]:
     return [f"{LOCAL}: your answers moved from {OWNER} ({', '.join(moved)}); {OWNER} asks them again"] if moved else []
 
 
+def _lead_is_user(vault: Path, lead: str | None) -> list[str]:
+    """`--lead X` makes X the `github user` of this clone while it still says «(ask)», so the hook knows the lead."""
+    if not lead or lead in LEAD_NONE or (owner_value(vault, "github user") or "(ask)").strip("`") != "(ask)":
+        return []
+    local = vault / LOCAL
+    text = local.read_text(encoding="utf-8")
+    local.write_text(_set_line(text, "github user", USER_LINE, lead), encoding="utf-8", newline="")
+    return [f"{LOCAL}: github user: {lead}"]
+
+
 def _edit_gitignore(gi: Path) -> list[str]:
     body = gi.read_text(encoding="utf-8") if gi.is_file() else ""
     new = [x for x in IGNORE_LINES if x not in body.splitlines()]
@@ -122,6 +190,55 @@ def _edit_gitignore(gi: Path) -> list[str]:
     sep = "" if body.endswith("\n") or not body else "\n"
     gi.write_text(body + sep + "\n".join(new) + "\n", encoding="utf-8", newline="")
     return [f".gitignore: +{', +'.join(new)}"]
+
+
+def _push_lines(vault: Path) -> list[str]:
+    """What the lead pushes after enable: the founding push while origin has no main, else the member push."""
+    member = f"  git push origin HEAD:member/{github_user(vault) or '<github user>'}"
+    member += "   (then open a pull request into main)"
+    state = origin_main(vault)
+    if state == "present":
+        return [member]
+    if state == "missing":
+        return [FOUND_LINE]
+    return ["  Origin cannot be asked whether it has main. If it has none:", FOUND_LINE, "  If it has:", member]
+
+
+def _member_name(vault: Path, user: str) -> str:
+    """The exact name of a branch under origin/member/ that is `user` in any case, else `user`; as the pre-push hook."""
+    prefix = "refs/remotes/origin/member/"
+    refs = git(vault, "for-each-ref", "--format=%(refname)", prefix).split()
+    return next((r[len(prefix) :] for r in refs if r[len(prefix) :].lower() == user), user)
+
+
+def plain_push(vault: Path) -> str:
+    """Where a plain `git push` to origin goes, with the fix when the setting no longer fits the user or the mode."""
+    try:
+        value = git(vault, "config", "--get-all", "remote.origin.push").split()
+    except Refused:
+        value = []  # git exits 1 when there is no such setting
+    team, user = team_mode_on(vault), github_user(vault)
+    if not value:
+        later = "no setting; the pre-push hook sets it at your next push from main"
+        return f"plain git push: {later if team else 'no setting; git follows its own default'}"
+    m = OWN_PUSH.match(value[0]) if len(value) == 1 else None
+    if not m:
+        return f"plain git push: remote.origin.push = {' '.join(value)} (your own setting)"
+    source, old = m.groups()
+    line = f"plain git push: sends {source} to member/{old}"
+    unset = "fix: git config --unset remote.origin.push"
+    if not team:
+        return f"{line}, but team mode is off; {unset}"
+    if not user:
+        return f"{line} (no github user is set in {LOCAL} to compare with)"
+    if old.lower() == user:
+        return line
+    try:
+        git(vault, "check-ref-format", f"refs/heads/member/{user}")
+    except Refused:
+        return f"{line}, but your github user «{user}» is not a branch name; {unset}"
+    fix = f"refs/heads/{source}:refs/heads/member/{_member_name(vault, user)}"
+    return f"{line}, but your github user is {user}; fix: git config remote.origin.push {fix}"
 
 
 def enable(vault: Path, lead: str | None) -> list[str]:
@@ -137,7 +254,7 @@ def enable(vault: Path, lead: str | None) -> list[str]:
     if not local.is_file():
         local.write_text(example.read_text(encoding="utf-8"), encoding="utf-8", newline="")
         done.append(f"{LOCAL}: created from {EXAMPLE}")
-    done += _move_personal(owner, local)
+    done += _move_personal(owner, local) + _lead_is_user(vault, lead)
     out = [rel for rel in DEVICE_LOGS if tracked(vault, rel)]
     if out:
         git(vault, "rm", "--cached", "-q", "--", *out)
@@ -149,7 +266,7 @@ def enable(vault: Path, lead: str | None) -> list[str]:
         *[f"  {d}" for d in done],
         "The lead commits and pushes this change; every member then pulls it:",
         '  git add .gitignore AI-Agent/owner.md && git commit -m "team mode: on"',
-        f"  git push origin HEAD:member/{github_user(vault) or '<github user>'}   (then open a pull request into main)",
+        *_push_lines(vault),
         f"Each member answers the personal questions in {LOCAL} (the agent asks them in the first session).",
     ]
 
@@ -168,6 +285,9 @@ def status(vault: Path) -> list[str]:
     if (vault / ".git").exists():
         t = [rel for rel in DEVICE_LOGS if tracked(vault, rel)]
         lines.append("device logs still in git: " + (", ".join(t) or "none"))
+        state = origin_main(vault)
+        lines.append(f"origin main: {state}" + (" (no origin, or it does not answer)" if state == "unknown" else ""))
+        lines.append(plain_push(vault))
     return lines
 
 

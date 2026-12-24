@@ -3,6 +3,8 @@
 """Self-tests for team mode (S19b: T-2 owner.local.md, T-3 member branches and the pre-push guard, T-5 device logs
 out of git, T-6 the lead's rule files, T-7 the setup check). Every case builds its own temporary repository; every
 git call runs without GIT_*. The pre-push and pre-commit cases run the very hook files of the release overlay.
+Four cases run at a time, and the lines come out in the order of `CASES` (SHW-T105). A case that changes something in
+this process stands in `ALONE` and runs after the others.
 Usage: team_mode-tests [--leak-check]  (the flag runs the suite with its own TMPDIR; fails if anything is left)"""
 
 import atexit
@@ -13,6 +15,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,18 +39,22 @@ HOOKS = SRC / ".githooks"
 sys.path.insert(0, str(HERE))
 from _vaultlib import scrub_git_env  # noqa: E402
 
+import privacy_local as PRIVACY  # noqa: E402
+
+
+def release_hook(name: str, root: Path = ROOT, hooks: Path = HOOKS) -> Path | None:
+    """This release's hook: where the member edited it, the file the update put aside. None when that is gone."""
+    file, step = hooks / name, PRIVACY.CALLS % PRIVACY.HOOKS[name]
+    if file.is_file() and PRIVACY.surely_reached(PRIVACY.raw_text(file), step):
+        return file
+    parked = root / f".vault-release/conflicts/.githooks/{name}.upstream"
+    return parked if parked.is_file() else None
+
+
 scrub_git_env()
-if "--leak-check" in sys.argv:
-    scratch = tempfile.mkdtemp(prefix="tm-leakcheck-")
-    try:
-        env = {**os.environ, "TMPDIR": scratch}
-        r = subprocess.run([sys.executable, str(Path(__file__).resolve())], env=env, check=False)
-        left = sorted(os.listdir(scratch))
-        print(f"LEAK-CHECK suite exit {r.returncode}, left behind: {left}")
-        sys.exit(1 if left or r.returncode else 0)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
 R = []
+SKIPPED: list = []
+CASE = threading.local()  # of the case that this thread runs: .results, .skipped, and .hook, which `needs` sets
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 TEAM_LINES = (
     "- team mode (a team shares this vault, yes or no): {mode}\n- team lead (the lead's GitHub user, or none): {lead}\n"
@@ -56,7 +65,17 @@ IGNORE_WATCH = "AI-Agent/state/team-watch.json"
 
 
 def ok(name: str, cond: object, got: object = "") -> None:
-    R.append((name, bool(cond), got))
+    if CASE.hook:
+        CASE.skipped.append(f"SKIP {name}: this vault has no copy of the release's {CASE.hook}")
+    else:
+        CASE.results.append((name, bool(cond), got))
+
+
+def needs(name: str) -> Path | None:
+    """The release's hook. Where this vault has no copy of it, the checks after this call are named as skipped."""
+    found = release_hook(name)
+    CASE.hook = "" if found else name
+    return found
 
 
 def run(cmd: list, cwd: Path | None = None, **extra: object) -> subprocess.CompletedProcess:
@@ -124,8 +143,13 @@ try:
 except ImportError as exc:
     V, ov, ots = None, None, None
     print("import owner_settings failed:", exc)
-ok("T2-1-owner-settings-has-the-one-reader", callable(ov) and callable(ots), "owner_value/team_mode_on missing")
-if callable(ov) and callable(ots):
+
+
+def t2_reader() -> None:
+    ok("T2-1-owner-settings-has-the-one-reader", callable(ov) and callable(ots), "owner_value/team_mode_on missing")
+
+
+def t2_values() -> None:
     v = vault("yes", "alice", "bob")
     ok("T2-2-a-key-in-both-files-reads-the-local-one", ov(v, "name") == "Bob", ov(v, "name"))
     ok("T2-3-a-key-only-in-owner-md-reads-from-it", ov(v, "file language") == "English", ov(v, "file language"))
@@ -166,20 +190,34 @@ if callable(ov) and callable(ots):
     (s / IGNORE_LOCAL).write_text("# Owner\n\n- folder_check: warn\n", encoding="utf-8")
     ok("T2-11-a-switch-in-the-local-file-wins", ov(s, "folder_check") == "warn", ov(s, "folder_check"))
 
-# no script keeps its own owner.md parser: the readers go through _vaultlib.owner_value (the files that move the
-# settings file as a file, and the one that only lists its path, are the exceptions)
-EXEMPT = {"_vaultlib.py", "owner_settings.py", "export_release.py", "upgrade_core.py", "datastore.py", "team_mode.py"}
-left = []
-for p in sorted(HERE.glob("*.py")):
-    if p.name.endswith("-tests.py") or p.name in EXEMPT:
-        continue
-    text = p.read_text(encoding="utf-8")
-    if re.search(r"[\"'](?:[\w.-]+/)*owner\.md[\"']", text):
-        left.append(p.name)
-ok("T2-12-no-script-reads-owner-md-by-its-own-parser", not left, left)
-dl = (ROOT / "AI-Agent/schema/decision_ledger.py").read_text(encoding="utf-8")
-ok("T2-13-writer-id-reads-the-local-github-user-first", "owner_settings" in dl, "decision_ledger.py")
-if callable(ov):
+
+def t2_no_own_parser() -> None:
+    # no script keeps its own owner.md parser: the readers go through _vaultlib.owner_value (the files that move the
+    # settings file as a file, and the one that only lists its path, are the exceptions)
+    EXEMPT = {
+        "_vaultlib.py",
+        "owner_settings.py",
+        "export_release.py",
+        "upgrade_core.py",
+        "datastore.py",
+        "team_mode.py",
+    }
+    left = []
+    for p in sorted(HERE.glob("*.py")):
+        if p.name.endswith("-tests.py") or p.name in EXEMPT:
+            continue
+        text = p.read_text(encoding="utf-8")
+        if re.search(r"[\"'](?:[\w.-]+/)*owner\.md[\"']", text):
+            left.append(p.name)
+    ok("T2-12-no-script-reads-owner-md-by-its-own-parser", not left, left)
+
+
+def t2_ledger_reads_it() -> None:
+    dl = (ROOT / "AI-Agent/schema/decision_ledger.py").read_text(encoding="utf-8")
+    ok("T2-13-writer-id-reads-the-local-github-user-first", "owner_settings" in dl, "decision_ledger.py")
+
+
+def t2_writer_id() -> None:
     sys.path.insert(0, str(ROOT / "AI-Agent/schema"))
     import decision_ledger as DL
 
@@ -188,18 +226,20 @@ if callable(ov):
     wid = DL.writer_id(v)
     ok("T2-14-writer-id-takes-github-user-from-owner-local", wid.startswith("bob-dev-"), wid)
 
+
 # ---- T-3: the pre-push guard -----------------------------------------------------------------------------------------
 
 
 def hooked(mode: str, lead: str = "alice", user: str | None = "bob", extra_owner: str = "") -> tuple:
     """A work clone whose hooks are the overlay's three files, and its bare remote."""
+    source = needs("pre-push")
     v = vault(mode, lead, user)
     if extra_owner:
         with open(v / "AI-Agent/owner.md", "a", encoding="utf-8") as f:
             f.write(extra_owner)
     (v / ".githooks").mkdir()
-    for n in ("pre-push", "stratum-hooklib.sh"):
-        shutil.copy(HOOKS / n, v / ".githooks" / n)
+    for n, file in (("pre-push", source or HOOKS / "pre-push"), ("stratum-hooklib.sh", HOOKS / "stratum-hooklib.sh")):
+        shutil.copy(file, v / ".githooks" / n)
         (v / ".githooks" / n).chmod(0o755)
     git(v, "add", "-f", ".githooks")
     git(v, "commit", "-q", "-m", "hooks", "--no-verify")
@@ -224,69 +264,628 @@ def remote_refs(bare: Path) -> list:
     return [x.split()[-1] for x in git(bare, "show-ref").stdout.splitlines()]
 
 
-v, bare = hooked("yes")
-r = push(v, "main")
-ok("T3-1-team-mode-refuses-main", r.returncode != 0 and "refs/heads/main" not in remote_refs(bare), r.stderr[-300:])
-ok("T3-2-the-refusal-names-the-member-branch", "member/bob" in r.stderr and r.stderr.count("\n") <= 3, r.stderr[-300:])
-r = push(v, "refs/heads/master")
-ok("T3-3-team-mode-refuses-master", r.returncode != 0 and "refs/heads/master" not in remote_refs(bare), r.stderr[-300:])
-git(v, "push", "-q", "--no-verify", "origin", "HEAD:main")  # the known bypass seeds a main to delete
-r = git(v, "push", "-q", "origin", ":main")
-ok("T3-4-team-mode-refuses-deleting-main", r.returncode != 0 and "member/bob" in r.stderr, r.stderr[-300:])
-r = push(v, "member/bob")
-ok(
-    "T3-5-team-mode-allows-the-member-branch",
-    r.returncode == 0 and "refs/heads/member/bob" in remote_refs(bare),
-    r.stderr[-300:],
+def t3_member() -> None:
+    v, bare = hooked("yes")
+    r = push(v, "main")
+    ok("T3-1-team-mode-refuses-main", r.returncode != 0 and "refs/heads/main" not in remote_refs(bare), r.stderr[-300:])
+    ok(
+        "T3-2-the-refusal-names-the-member-branch",
+        "member/bob" in r.stderr and r.stderr.count("\n") <= 3,
+        r.stderr[-300:],
+    )
+    r = push(v, "refs/heads/master")
+    ok(
+        "T3-3-team-mode-refuses-master",
+        r.returncode != 0 and "refs/heads/master" not in remote_refs(bare),
+        r.stderr[-300:],
+    )
+    git(v, "push", "-q", "--no-verify", "origin", "HEAD:main")  # the known bypass seeds a main to delete
+    r = git(v, "push", "-q", "origin", ":main")
+    ok("T3-4-team-mode-refuses-deleting-main", r.returncode != 0 and "member/bob" in r.stderr, r.stderr[-300:])
+    r = push(v, "member/bob")
+    ok(
+        "T3-5-team-mode-allows-the-member-branch",
+        r.returncode == 0 and "refs/heads/member/bob" in remote_refs(bare),
+        r.stderr[-300:],
+    )
+    r = push(v, "feature/x")
+    ok("T3-6-team-mode-allows-another-branch-name", r.returncode == 0, r.stderr[-300:])
+
+
+def t3_no_user() -> None:
+    v2, bare2 = hooked("yes", user=None)
+    r = push(v2, "main")
+    ok("T3-7-without-a-github-user-the-line-says-so", r.returncode != 0 and "member/" in r.stderr, r.stderr[-300:])
+
+
+def t3_solo() -> None:
+    v3, bare3 = hooked("no")
+    r = push(v3, "main")
+    ok(
+        "T3-8-outside-team-mode-main-is-allowed",
+        r.returncode == 0 and "refs/heads/main" in remote_refs(bare3),
+        r.stderr[-300:],
+    )
+
+
+def t3_other_hint() -> None:
+    v4, bare4 = hooked("no")
+    (v4 / "AI-Agent/owner.md").write_text(
+        owner_text("no").replace("(a team shares this vault, yes or no)", "(x)"), encoding="utf-8"
+    )
+    r = push(v4, "main")
+    ok("T3-9-a-different-hint-text-still-reads-the-switch", r.returncode == 0, r.stderr[-300:])
+
+
+def t3_lead() -> None:
+    v5, bare5 = hooked("yes", user="alice")
+    (v5 / "AI-Agent/owner.md").write_text(
+        owner_text("yes", "alice").replace("yes, or no", "yes or no"), encoding="utf-8"
+    )
+    git(v5, "push", "-q", "--no-verify", "origin", "HEAD:main")  # main is there, so nobody founds it
+    (v5 / "note.md").write_text("# n\nmore\n", encoding="utf-8")
+    git(v5, "commit", "-q", "-am", "more", "--no-verify")
+    r = push(v5, "main")
+    ok("T3-10-the-lead-is-refused-too", r.returncode != 0 and "member/alice" in r.stderr, r.stderr[-300:])
+
+
+def t3_project_remote() -> None:
+    # the project remote check keeps its behaviour: a remote off the marker's list blocks with project_push_guard: block
+    v6, bare6 = hooked("no", extra_owner="- project_push_guard (warn, block or off): block\n")
+    (v6 / ".stratum-project").write_text("name: p\nremotes: git@example.invalid:other/p.git\n", encoding="utf-8")
+    r = push(v6, "main")
+    ok(
+        "T3-11-the-stratum-project-remote-check-still-blocks",
+        r.returncode != 0 and "remotes:" in r.stderr and "refs/heads/main" not in remote_refs(bare6),
+        r.stderr[-300:],
+    )
+
+
+def t3_before_the_marker() -> None:
+    v7, bare7 = hooked("yes", extra_owner="- project_push_guard (warn, block or off): block\n")
+    (v7 / ".stratum-project").write_text(f"name: p\nremotes: {bare7}\n", encoding="utf-8")
+    r = push(v7, "main")
+    ok(
+        "T3-12-the-team-check-runs-before-the-marker-exit",
+        r.returncode != 0 and "member/bob" in r.stderr,
+        r.stderr[-300:],
+    )
+    r = push(v7, "member/bob")
+    ok("T3-13-a-listed-remote-and-the-member-branch-pass", r.returncode == 0, r.stderr[-300:])
+
+
+# ---- which pre-push the cases run in a vault whose member edited it (SHW-T51) --------------------------------------
+
+
+def t51() -> None:
+    edited = Path(mkd(prefix="tm-edited-"))
+    own, aside = edited / ".githooks", edited / ".vault-release/conflicts/.githooks/pre-push.upstream"
+    own.mkdir()
+    aside.parent.mkdir(parents=True)
+    (own / "pre-push").write_text("#!/bin/sh\n# my own line\nexit 0\n", encoding="utf-8")
+    aside.write_text("the release's file\n", encoding="utf-8")
+    ok("T51-the-file-the-update-put-aside-is-tested", release_hook("pre-push", edited, own) == aside)
+    aside.unlink()
+    ok("T51-with-that-file-gone-there-is-none", release_hook("pre-push", edited, own) is None)
+    CASE.hook = "pre-push"
+    ok("a-case-that-would-fail", False)
+    CASE.hook = ""
+    said = CASE.skipped.pop() if CASE.skipped else ""
+    ok("T51-its-cases-are-named-as-skipped-and-do-not-fail", said.startswith("SKIP a-case-that-would-fail: "), said)
+
+
+# ---- a plain push and the founding of main (SHW-T06 steps 4 and 5) ------------------------------------------------
+OWN = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}  # the machine's own git settings stay out
+
+
+def mine(v: Path, *a: str) -> subprocess.CompletedProcess:
+    return git(v, *a, **OWN)
+
+
+def team_repo(user: str | None = "bob", lead: str = "alice", mode: str = "yes", main: bool = True) -> tuple:
+    """A hooked clone on `main`; with `main`, the remote has it and it is the upstream."""
+    v, bare = hooked(mode, lead, user)
+    if main:
+        mine(v, "push", "-q", "--no-verify", "origin", "HEAD:main")
+        mine(v, "fetch", "-q", "origin")
+        mine(v, "branch", "-q", "-u", "origin/main")
+    return v, bare
+
+
+def commit(v: Path, word: str) -> str:
+    with open(v / "note.md", "a", encoding="utf-8") as f:
+        f.write(word + "\n")
+    mine(v, "commit", "-q", "-am", word, "--no-verify")
+    return mine(v, "rev-parse", "HEAD").stdout.strip()
+
+
+def plain(v: Path) -> subprocess.CompletedProcess:
+    return mine(v, "push", "-q")
+
+
+def setting(v: Path) -> str:
+    return mine(v, "config", "--get-all", "remote.origin.push").stdout.strip()
+
+
+def tip(bare: Path, branch: str) -> str:
+    return mine(bare, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").stdout.strip()
+
+
+LEFT = "was not pushed"  # the hook's words for a branch that a plain push leaves behind
+
+
+def own_form(name: str, source: str = "main") -> str:
+    return f"refs/heads/{source}:refs/heads/member/{name}"
+
+
+def set_user(v: Path, user: str) -> None:
+    (v / IGNORE_LOCAL).write_text(LOCAL.format(name="Bob", user=user), encoding="utf-8")
+
+
+def c17() -> None:
+    # condition 17, the first test of step 4: the mechanism itself
+    v, bare = team_repo()
+    first = mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    base = tip(bare, "main")
+    head = commit(v, "two")
+    r = plain(v)
+    ok(
+        "C17a-a-plain-push-reaches-the-member-branch",
+        first.returncode == 0 and r.returncode == 0 and tip(bare, "member/bob") == head and tip(bare, "main") == base,
+        (first.stderr, r.stderr, setting(v)),
+    )
+    other = Path(mkd(prefix="tm-other-")) / "w"
+    mine(Path(mkd(prefix="tm-cwd-")), "clone", "-q", "-b", "main", str(bare), str(other))
+    (other / "from-lead.md").write_text("# l\n", encoding="utf-8")
+    mine(other, "add", "from-lead.md")
+    mine(other, "commit", "-q", "-m", "merged on main")
+    mine(other, "push", "-q", "origin", "HEAD:main")
+    r = mine(v, "pull", "-q", "--no-rebase", "--no-edit")
+    ok("C17b-git-pull-still-follows-main", r.returncode == 0 and (v / "from-lead.md").is_file(), r.stderr)
+    push_ref = mine(v, "for-each-ref", "--format=%(push)", "refs/heads/main").stdout.strip()
+    ok("C17c-git-names-the-push-target-of-the-branch", push_ref == "refs/remotes/origin/member/bob", push_ref)
+
+
+def c18() -> None:
+    # condition 18: the first push is a plain one
+    v, bare = team_repo()
+    base = tip(bare, "main")
+    head = commit(v, "two")
+    r = plain(v)
+    ok("C18a-a-first-plain-push-is-refused", r.returncode != 0 and tip(bare, "main") == base, r.stderr)
+    r = plain(v)
+    reached = r.returncode == 0 and tip(bare, "member/bob") == head
+    ok("C18b-the-next-plain-push-reaches-the-member-branch", reached, r.stderr)
+
+
+def c19_other_value() -> None:
+    # condition 19: what the hook leaves alone
+    v, bare = team_repo()
+    mine(v, "config", "remote.origin.push", "refs/heads/main:refs/heads/backup")
+    r = mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    ok("C19a-a-value-of-another-form-stays", setting(v) == "refs/heads/main:refs/heads/backup", (setting(v), r.stderr))
+
+
+def c19_no_user() -> None:
+    v, bare = team_repo(user=None)
+    r = mine(v, "push", "-q", "origin", "HEAD:member/someone")
+    ok("C19b-with-no-user-nothing-is-set", r.returncode == 0 and setting(v) == "", (setting(v), r.stderr))
+
+
+def c19_other_branch() -> None:
+    v, bare = team_repo()
+    mine(v, "switch", "-q", "-c", "work")
+    commit(v, "work")
+    r = mine(v, "push", "-q", "origin", "HEAD:member/side")
+    ok(
+        "C19c-a-first-push-from-another-branch-sets-nothing",
+        r.returncode == 0 and setting(v) == "",
+        (setting(v), r.stderr),
+    )
+    mine(v, "switch", "-q", "--detach")
+    commit(v, "detached")
+    r = mine(v, "push", "-q", "origin", "HEAD:refs/heads/member/side2")
+    ok(
+        "C19d-a-push-with-no-current-branch-sets-nothing",
+        r.returncode == 0 and setting(v) == "",
+        (setting(v), r.stderr),
+    )
+    mine(v, "switch", "-q", "main")
+    r = mine(v, "push", "-q", "origin", "HEAD:member/bob2")
+    ok("C19d2-a-later-first-push-from-main-sets-it", setting(v) == own_form("bob"), (setting(v), r.stderr))
+    head = commit(v, "on main")
+    mine(v, "switch", "-q", "work")
+    commit(v, "not sent yet")  # the one before is in the remote as member/side, so the line would be false (SHW-T16)
+    r = plain(v)
+    ok(
+        "C19e-a-plain-push-from-another-branch-says-what-it-sends",
+        r.returncode == 0
+        and tip(bare, "member/bob") == head
+        and "sends main to member/bob" in r.stderr
+        and "work was not pushed" in r.stderr,
+        r.stderr,
+    )
+    r = plain(v)
+    ok("C19f-and-says-it-again-when-there-is-nothing-to-send", "work was not pushed" in r.stderr, r.stderr)
+    r = mine(v, "push", "-q", "origin", "work")
+    ok("C19g-a-push-that-names-the-branch-says-nothing", "was not pushed" not in r.stderr, r.stderr)
+    r = plain(v)
+    ok("W3d-the-main-checkout-is-silent-once-the-branch-is-sent", r.returncode == 0 and LEFT not in r.stderr, r.stderr)
+    commit(v, "more work")
+    r = plain(v)
+    ok("W3e-and-speaks-again-at-a-new-commit", r.returncode == 0 and f"work {LEFT}" in r.stderr, r.stderr)
+
+
+# ---- a plain push from a git worktree says that its branch stayed behind (SHW-T16) ---------------------------------
+
+
+def side_tree(v: Path, *branch: str) -> Path:
+    """A git worktree of `v` with what setup puts there: the scripts and a .venv. No owner.local.md, as in real life."""
+    if mine(v, "ls-files", IGNORE_LOCAL).stdout:  # `vault` tracks it; `enable` has git ignore it
+        mine(v, "rm", "-q", "--cached", IGNORE_LOCAL)
+        with open(v / ".git/info/exclude", "a", encoding="utf-8") as f:
+            f.write(IGNORE_LOCAL + "\n")
+        mine(v, "commit", "-q", "-m", "the member's file is not tracked", "--no-verify")
+    w = Path(mkd(prefix="tm-side-")) / "w"
+    mine(v, "worktree", "add", "-q", *branch, str(w))
+    (w / "AI-Agent/scripts").symlink_to(HERE)
+    (w / ".venv").symlink_to(v / ".venv")
+    ok("W0-the-worktree-has-no-user-and-the-clone-has", not (w / IGNORE_LOCAL).exists() and (v / IGNORE_LOCAL).exists())
+    return w
+
+
+def member_with_setting(mode: str = "yes") -> tuple:
+    """A member's clone after the first push, so git holds the setting for the plain push."""
+    v, bare = team_repo(mode=mode)
+    mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    return v, bare
+
+
+def silent(r: subprocess.CompletedProcess) -> bool:
+    return r.returncode == 0 and LEFT not in r.stderr
+
+
+def w1_w2() -> None:
+    # condition 1: the line, once for each push, while the commit is on this machine only
+    v, bare = member_with_setting()
+    was = setting(v)
+    w = side_tree(v, "-b", "topic")
+    commit(w, "side")
+    head = commit(v, "on main")
+    r = plain(w)
+    own = [x for x in r.stderr.splitlines() if x.startswith("stratum:")]
+    ok(
+        "W1a-a-plain-push-from-a-worktree-says-what-it-sends-and-what-stayed",
+        r.returncode == 0
+        and own == [f"stratum: a plain git push sends main to member/bob; topic {LEFT}."]
+        and tip(bare, "member/bob") == head
+        and not tip(bare, "topic"),
+        r.stderr,
+    )
+    r = plain(w)
+    ok("W1b-and-says-it-again-with-nothing-to-send", r.returncode == 0 and f"topic {LEFT}" in r.stderr, r.stderr)
+    mine(w, "switch", "-q", "--detach")
+    commit(w, "detached")
+    r = plain(w)
+    said = f"the commit you are on {LEFT}"
+    ok("W1c-with-no-branch-it-names-the-commit", r.returncode == 0 and said in r.stderr, r.stderr)
+
+    # condition 2: silent when the commit is in the remote or goes there with this push
+    mine(w, "switch", "-q", "topic")
+    side = mine(w, "rev-parse", "HEAD").stdout.strip()
+    r = mine(w, "push", "-q", "origin", "topic")
+    ok("W2a-a-push-by-name-makes-a-branch-of-its-own", silent(r) and tip(bare, "topic") == side, r.stderr)
+    again = [mine(w, "push", "-q", "origin", "topic"), mine(w, "push", "-q", "origin", "HEAD:topic"), plain(w)]
+    ok("W2b-no-line-once-the-commit-is-in-the-remote", all(silent(r) for r in again), [r.stderr for r in again])
+    head = commit(v, "on main again")
+    r = plain(v)
+    ok("W2c-the-main-checkout-still-pushes", silent(r) and tip(bare, "member/bob") == head, r.stderr)
+    side = commit(w, "side two")
+    mine(v, "merge", "-q", "--no-edit", "-X", "ours", "topic", "--no-verify")
+    r = plain(w)
+    held = mine(bare, "merge-base", "--is-ancestor", side, "refs/heads/member/bob").returncode == 0
+    ok("W2d-no-line-when-this-push-sends-the-commit-inside-main", silent(r) and held, r.stderr)
+    commit(v, "ahead")
+    fresh = side_tree(v, "-b", "fresh")
+    r = plain(fresh)
+    ok("W2e-no-line-for-a-new-branch-with-nothing-of-its-own", silent(r), r.stderr)
+    ok("W2f-the-setting-is-as-before", setting(v) == was == own_form("bob"), setting(v))
+
+
+def w2_member_branch() -> None:
+    v, bare = member_with_setting()
+    w = side_tree(v, "-b", "topic")
+    side = commit(w, "side")
+    commit(v, "on main")
+    r, after = mine(w, "push", "-q", "origin", "HEAD:member/bob"), plain(v)
+    ok(
+        "W2g-the-guides-first-command-of-step-4-puts-a-worktrees-branch-on-the-member-branch",
+        r.returncode == 0 and tip(bare, "member/bob") == side and after.returncode != 0 and "rejected" in after.stderr,
+        (r.stderr, after.stderr),
+    )
+
+
+def w3_other_value() -> None:
+    # condition 3: silent where the setting is not the hook's, or team mode is off
+    v, bare = member_with_setting()
+    mine(v, "config", "remote.origin.push", "refs/heads/main:refs/heads/backup")
+    w = side_tree(v, "-b", "topic")
+    commit(w, "side")
+    r = plain(w)
+    ok("W3a-a-setting-of-another-form-brings-no-line", silent(r), r.stderr)
+
+
+def w3_team_mode_off() -> None:
+    v, bare = team_repo(mode="no")
+    w = side_tree(v, "-b", "topic")
+    commit(w, "side")
+    r = mine(w, "push", "-q", "origin", "main:member/bob")
+    ok("W3b-team-mode-off-brings-no-line", silent(r), r.stderr)
+    mine(v, "config", "remote.origin.push", own_form("bob"))
+    r = plain(w)
+    ok("W3c-nor-with-a-setting-left-from-before", LEFT not in r.stderr, r.stderr)
+
+
+# ---- the lead's commands in the order of the guide's section 11 (SHW-T11) ------------------------------------------
+PUBLIC_REPO = "https://github.com/Saud-Zaid/stratum"
+
+
+def g9() -> None:
+    seed, _ = hooked("no", "none", None)
+    (seed / "AI-Agent/scripts").unlink()
+    (seed / "AI-Agent/scripts").mkdir()
+    shutil.copy(HERE / "vault_doctor.py", seed / "AI-Agent/scripts/vault_doctor.py")  # it works on the vault it sits in
+    mine(seed, "add", "-f", "AI-Agent/scripts/vault_doctor.py")
+    mine(seed, "commit", "-q", "-m", "release", "--no-verify")
+    team_dir = Path(mkd(prefix="tm-found-"))
+    public, private = team_dir / "public.git", team_dir / "private.git"
+    for repo in (public, private):
+        run(["git", "init", "-q", "--bare", "-b", "main", str(repo)])
+    mine(seed, "push", "-q", "--no-verify", str(public), "HEAD:main")
+    (team_dir / "gitconfig").write_text(
+        f'[url "{public.as_uri()}"]\n\tinsteadOf = {PUBLIC_REPO}\n[user]\n\tname = t\n\temail = t@t\n', encoding="utf-8"
+    )
+    MAPPED = {"GIT_CONFIG_GLOBAL": team_dir / "gitconfig", "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def installed(address: str, name: str) -> Path:
+        """A clone with what setup adds: the hooks, a .venv and the scripts beside vault_doctor.py."""
+        c = team_dir / name
+        run(["git", "clone", "-q", address, str(c)], **MAPPED)
+        git(c, "config", "core.hooksPath", ".githooks", **MAPPED)
+        (c / ".venv").symlink_to(seed / ".venv")
+        for script in HERE.glob("*.py"):
+            if not (c / "AI-Agent/scripts" / script.name).exists():
+                (c / "AI-Agent/scripts" / script.name).symlink_to(script)
+        return c
+
+    lead_clone = installed(PUBLIC_REPO, "lead")
+    before = git(public, "for-each-ref", **MAPPED).stdout
+    doctor = [sys.executable, str(lead_clone / "AI-Agent/scripts/vault_doctor.py"), "--finish"]
+    pointed = run([*doctor, f"--backup-remote={private}"], cwd=lead_clone, **MAPPED)
+    turned = run(
+        [sys.executable, str(HERE / "team_mode.py"), "--vault", str(lead_clone), "enable", "--lead", "alice"], **MAPPED
+    )
+    git(lead_clone, "add", ".gitignore", "AI-Agent/owner.md", **MAPPED)
+    git(lead_clone, "commit", "-q", "-m", "team mode: on", **MAPPED)
+    founding = git(lead_clone, "push", "-q", "origin", "HEAD:main", **MAPPED)
+    ok(
+        "G9a-the-founding-push-after-enable-is-accepted",
+        pointed.returncode == 0
+        and "The first upload is one git push" in pointed.stdout
+        and turned.returncode == 0
+        and founding.returncode == 0
+        and tip(private, "main") == git(lead_clone, "rev-parse", "HEAD").stdout.strip()
+        and git(public, "for-each-ref", **MAPPED).stdout == before,
+        (pointed.stdout, pointed.stderr, turned.stdout, founding.stderr),
+    )
+    member_clone = installed(str(private), "member")
+    state = run([sys.executable, str(HERE / "team_mode.py"), "--vault", str(member_clone), "status"], **MAPPED).stdout
+    base = tip(private, "main")
+    commit(member_clone, "a member's note")
+    r = git(member_clone, "push", "-q", "origin", "main", **MAPPED)
+    ok(
+        "G9b-a-fresh-clone-is-in-team-mode-and-its-push-to-main-is-refused",
+        "team mode: yes" in state
+        and "team lead: alice" in state
+        and r.returncode != 0
+        and "team mode refuses" in r.stderr
+        and tip(private, "main") == base,
+        (state, r.stderr),
+    )
+    if OVERLAY.is_dir():  # checked at source: a member may write their own guide
+        guide = (OVERLAY / "GETTING-STARTED.md").read_text(encoding="utf-8").split("\n## 11. ", 1)[-1]
+        steps = ("--backup-remote", "enable --lead", "git push origin HEAD:main", "Each member installs by clone")
+        found = [guide.find(step) for step in steps]
+        ok("G9c-the-guide-gives-these-commands-in-this-order", -1 not in found and found == sorted(found), found)
+
+
+def c20_no_member_branch() -> None:
+    # condition 20: the case of the name
+    v, bare = team_repo(user="Saud-Zaid")
+    commit(v, "two")
+    r = plain(v)
+    ok(
+        "C20a-with-no-member-branch-the-name-is-lower-case",
+        "member/saud-zaid" in r.stderr and "Saud-Zaid" not in r.stderr and setting(v) == own_form("saud-zaid"),
+        (r.stderr, setting(v)),
+    )
+
+
+def c20_exact_name() -> None:
+    v, bare = team_repo(user="Saud-Zaid")
+    mine(v, "push", "-q", "--no-verify", "origin", "HEAD:member/Saud-Zaid")
+    mine(v, "fetch", "-q", "origin")
+    head = commit(v, "two")
+    r = plain(v)
+    said = r.stderr
+    r = plain(v)
+    members = [x for x in remote_refs(bare) if x.startswith("refs/heads/member/")]
+    ok(
+        "C20b-an-existing-member-branch-keeps-its-exact-name",
+        "member/Saud-Zaid" in said
+        and setting(v) == own_form("Saud-Zaid")
+        and r.returncode == 0
+        and members == ["refs/heads/member/Saud-Zaid"]
+        and tip(bare, "member/Saud-Zaid") == head,
+        (said, r.stderr, members, setting(v)),
+    )
+
+
+def c21_other_user() -> None:
+    # condition 21: the setting follows the settings
+    v, bare = team_repo()
+    mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    old = tip(bare, "member/bob")
+    set_user(v, "carol")
+    head = commit(v, "two")
+    r = plain(v)
+    lines = [x for x in r.stderr.splitlines() if x.startswith("stratum:")]
+    ok(
+        "C21a-a-changed-user-refuses-the-next-plain-push-once",
+        r.returncode != 0
+        and len(lines) == 1
+        and all(x in lines[0] for x in ("member/carol", "member/bob", "push again"))
+        and setting(v) == own_form("carol"),
+        (r.stderr, setting(v)),
+    )
+    r = plain(v)
+    ok(
+        "C21b-and-the-push-after-it-reaches-the-new-branch",
+        r.returncode == 0 and tip(bare, "member/carol") == head and tip(bare, "member/bob") == old,
+        r.stderr,
+    )
+
+
+def c21_team_mode_off() -> None:
+    v, bare = team_repo()
+    mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    (v / "AI-Agent/owner.md").write_text(owner_text("no"), encoding="utf-8")
+    head = commit(v, "two")
+    base = tip(bare, "main")
+    r = plain(v)
+    ok(
+        "C21c-team-mode-off-refuses-once-and-removes-the-setting",
+        r.returncode != 0 and "push again" in r.stderr and setting(v) == "" and tip(bare, "member/bob") != head,
+        (r.stderr, setting(v)),
+    )
+    r = plain(v)
+    ok("C21d-then-git-follows-its-own-default", r.returncode == 0 and tip(bare, "main") == head != base, r.stderr)
+
+
+def c22() -> None:
+    # condition 22: a solo vault
+    v, bare = team_repo(mode="no")
+    head = commit(v, "two")
+    r = plain(v)
+    ok(
+        "C22-a-solo-vault-gets-no-setting-and-no-refusal",
+        r.returncode == 0 and setting(v) == "" and tip(bare, "main") == head and "stratum:" not in r.stderr,
+        (r.stderr, setting(v)),
+    )
+
+
+def c13_lead() -> None:
+    # condition 13: the founding push
+    v, bare = team_repo(user="alice", main=False)
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    ok(
+        "C13a-the-lead-founds-main",
+        r.returncode == 0
+        and "refs/heads/main" in remote_refs(bare)
+        and "default branch" in r.stderr
+        and "founds main" in r.stderr,
+        r.stderr,
+    )
+
+
+def c13_member() -> None:
+    v, bare = team_repo(main=False)
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    ok(
+        "C13b-a-member-does-not-and-the-lead-is-named",
+        r.returncode != 0 and "alice" in r.stderr and "refs/heads/main" not in remote_refs(bare),
+        r.stderr,
+    )
+
+
+def c13_master(who: str) -> None:
+    v, bare = team_repo(user=who, main=False)
+    r = mine(v, "push", "-q", "origin", "HEAD:master")
+    refused = r.returncode != 0 and "refs/heads/master" not in remote_refs(bare)
+    ok(f"C13c-master-is-refused-for-{who}", refused, r.stderr)
+
+
+# condition 16: main is there
+def c16(who: str) -> None:
+    v, bare = team_repo(user=who)
+    base = tip(bare, "main")
+    commit(v, "two")
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    ok(f"C16-an-existing-main-is-refused-for-{who}", r.returncode != 0 and tip(bare, "main") == base, r.stderr)
+
+
+# condition 15: one reader of the user, in the hook and in the scripts
+TABLE = (
+    ("plain", "bob", "bob"),
+    ("backticks-and-capitals", "`Bob`", "bob"),
+    ("ask", "(ask)", ""),
+    ("none", "none", ""),
+    ("a-space", "Bob Smith", ""),
+    ("only-in-owner-md", None, ""),
 )
-r = push(v, "feature/x")
-ok("T3-6-team-mode-allows-another-branch-name", r.returncode == 0, r.stderr[-300:])
-v2, bare2 = hooked("yes", user=None)
-r = push(v2, "main")
-ok("T3-7-without-a-github-user-the-line-says-so", r.returncode != 0 and "member/" in r.stderr, r.stderr[-300:])
-v3, bare3 = hooked("no")
-r = push(v3, "main")
-ok(
-    "T3-8-outside-team-mode-main-is-allowed",
-    r.returncode == 0 and "refs/heads/main" in remote_refs(bare3),
-    r.stderr[-300:],
-)
-v4, bare4 = hooked("no")
-(v4 / "AI-Agent/owner.md").write_text(
-    owner_text("no").replace("(a team shares this vault, yes or no)", "(x)"), encoding="utf-8"
-)
-r = push(v4, "main")
-ok("T3-9-a-different-hint-text-still-reads-the-switch", r.returncode == 0, r.stderr[-300:])
-v5, bare5 = hooked("yes", user="alice")
-(v5 / "AI-Agent/owner.md").write_text(owner_text("yes", "alice").replace("yes, or no", "yes or no"), encoding="utf-8")
-r = push(v5, "main")
-ok("T3-10-the-lead-is-refused-too", r.returncode != 0 and "member/alice" in r.stderr, r.stderr[-300:])
-# the project remote check keeps its behaviour: a remote off the marker's list blocks with project_push_guard: block
-v6, bare6 = hooked("no", extra_owner="- project_push_guard (warn, block or off): block\n")
-(v6 / ".stratum-project").write_text("name: p\nremotes: git@example.invalid:other/p.git\n", encoding="utf-8")
-r = push(v6, "main")
-ok(
-    "T3-11-the-stratum-project-remote-check-still-blocks",
-    r.returncode != 0 and "remotes:" in r.stderr and "refs/heads/main" not in remote_refs(bare6),
-    r.stderr[-300:],
-)
-v7, bare7 = hooked("yes", extra_owner="- project_push_guard (warn, block or off): block\n")
-(v7 / ".stratum-project").write_text(f"name: p\nremotes: {bare7}\n", encoding="utf-8")
-r = push(v7, "main")
-ok("T3-12-the-team-check-runs-before-the-marker-exit", r.returncode != 0 and "member/bob" in r.stderr, r.stderr[-300:])
-r = push(v7, "member/bob")
-ok("T3-13-a-listed-remote-and-the-member-branch-pass", r.returncode == 0, r.stderr[-300:])
+
+
+def c15(row: str, written: str | None, user: str) -> None:
+    lead = user or (written or "carol").strip("`").lower()
+    extra = "- github user (your GitHub user name): carol\n" if written is None else ""
+    v, bare = hooked("yes", lead, written, extra)
+    r = mine(v, "push", "-q", "origin", "HEAD:member/probe")
+    got = setting(v)
+    read = V.github_user(v)
+    ok(
+        f"C15-{row}-the-hook-and-the-scripts-take-the-same-user",
+        got == (own_form(user) if user else "") and (read == user if user or " " not in read else True),
+        (got, read, r.stderr),
+    )
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    ok(
+        f"C15-{row}-founds-main-only-with-a-user",
+        (r.returncode == 0) == bool(user) and ("refs/heads/main" in remote_refs(bare)) == bool(user),
+        r.stderr,
+    )
+
+
+def c15_no_user_and_no_lead() -> None:
+    v, bare = hooked("yes", "none", None)
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    ok(
+        "C15-no-user-and-no-lead-founds-nothing-and-the-line-says-where",
+        r.returncode != 0
+        and "github user" in r.stderr
+        and IGNORE_LOCAL in r.stderr
+        and "refs/heads/main" not in remote_refs(bare),
+        r.stderr,
+    )
+
 
 # ---- T-5: team_mode.py enable and status ----------------------------------------------------------------------
 TM = HERE / "team_mode.py"
-ok("T5-0-the-script-exists", TM.is_file(), str(TM))
-if TM.is_file():
+
+
+def t5_script() -> None:
+    ok("T5-0-the-script-exists", TM.is_file(), str(TM))
+
+
+def t5_help() -> None:
     h = run([sys.executable, str(TM), "--help"])
     ok(
         "T5-1-help-says-it-is-the-leads-command-and-names-both-verbs",
         h.returncode == 0 and "lead" in h.stdout.lower() and "enable" in h.stdout and "status" in h.stdout,
         h.stdout[:300],
     )
+
+
+def t5_enable() -> None:
     v = vault("no", "none", None)
     before = (v / ".gitignore").read_text(encoding="utf-8")
     r = run([sys.executable, str(TM), "--vault", str(v), "enable"])
@@ -332,6 +931,9 @@ if TM.is_file():
     )
     s = run([sys.executable, str(TM), "--vault", str(v), "status"])
     ok("T5-10-status-reports-the-state", s.returncode == 0 and "team mode: yes" in s.stdout, s.stdout[-300:])
+
+
+def t5_solo_status() -> None:
     s0 = vault("no", "none", None)
     s = run([sys.executable, str(TM), "--vault", str(s0), "status"])
     ok(
@@ -339,15 +941,23 @@ if TM.is_file():
         s.returncode == 0 and "team mode: no" in s.stdout and git(s0, "status", "--porcelain").stdout == "",
         s.stdout[-300:],
     )
-    v = vault("no", "none", "bob", gitignore=(SRC / ".gitignore").read_text(encoding="utf-8"))
-    before = (v / ".gitignore").read_text(encoding="utf-8")
+
+
+def t5_gitignore() -> None:
+    # The start text is the test's own: the vault this runs in may be in team mode, and its .gitignore is the member's
+    # to edit. That the shipped .gitignore holds these two lines is asked in the build (export_release-tests.py R19d).
+    start = [".venv/", IGNORE_LOCAL, IGNORE_WATCH]
+    v = vault("no", "none", "bob", gitignore="\n".join(start) + "\n")
     run([sys.executable, str(TM), "--vault", str(v), "enable"])
-    added = [x for x in (v / ".gitignore").read_text(encoding="utf-8").splitlines() if x not in before.splitlines()]
+    after = (v / ".gitignore").read_text(encoding="utf-8").splitlines()
     ok(
-        "T5-12-the-shipped-gitignore-already-has-owner-local-and-gets-only-the-two-logs",
-        sorted(added) == sorted(IGNORE_DEVICE),
-        added,
+        "T5-12-a-gitignore-with-owner-local-and-the-watch-line-gets-only-the-two-logs",
+        after[: len(start)] == start and sorted(after[len(start) :]) == sorted(IGNORE_DEVICE),
+        after,
     )
+
+
+def t5_no_team_lines() -> None:
     # an old vault with no team lines gets them, and a vault outside git is refused
     v = vault("no", "none", None)
     (v / "AI-Agent/owner.md").write_text(
@@ -360,6 +970,9 @@ if TM.is_file():
         r.returncode == 0 and re.search(r"^- team mode\b[^\n]*: yes$", txt, re.M) is not None,
         txt[-300:],
     )
+
+
+def t5_no_repository() -> None:
     nog = Path(mkd(prefix="tm-nogit-"))
     (nog / "AI-Agent").mkdir()
     (nog / "AI-Agent/owner.md").write_text(owner_text(), encoding="utf-8")
@@ -370,6 +983,7 @@ if TM.is_file():
         and re.search(r"^- team mode\b[^\n]*: no$", (nog / "AI-Agent/owner.md").read_text(encoding="utf-8"), re.M),
         r.stderr[-200:],
     )
+
 
 # ---- T-5: the audit gives no error when the injection log is not kept -----------------------------------------------
 
@@ -406,18 +1020,26 @@ def audit_errors(t: Path) -> list:
     return [ln for ln in r.stdout.splitlines() if ln.startswith("error\t")]
 
 
-t = audit_copy("yes")
-errs = audit_errors(t)
-ok("T5-15-team-mode-g06-and-inj-give-no-error-without-the-log", errs == [], errs)
-t = audit_copy("no")
-errs = audit_errors(t)
-ok("T5-16-solo-vault-still-errors-on-a-missing-log", any("G06-injection-log-missing" in e for e in errs), errs)
+def t5_audit_team() -> None:
+    t = audit_copy("yes")
+    errs = audit_errors(t)
+    ok("T5-15-team-mode-g06-and-inj-give-no-error-without-the-log", errs == [], errs)
+
+
+def t5_audit_solo() -> None:
+    t = audit_copy("no")
+    errs = audit_errors(t)
+    ok("T5-16-solo-vault-still-errors-on-a-missing-log", any("G06-injection-log-missing" in e for e in errs), errs)
+
 
 # ---- T-6: the pre-commit warning on a rule file staged by someone who is not the lead --------------------------------
 
 
+PRE_COMMIT = release_hook("pre-commit") or HOOKS / "pre-commit"
+
+
 def commit_line() -> str:
-    hook = (HOOKS / "pre-commit").read_text(encoding="utf-8")
+    hook = PRE_COMMIT.read_text(encoding="utf-8")
     lines = [ln for ln in hook.splitlines() if "team_mode.py" in ln and not ln.startswith("#")]
     assert len(lines) == 1, lines
     return lines[0].replace(" AI-Agent/scripts/team_mode.py", " " + shlex.quote(str(TM)))
@@ -444,17 +1066,39 @@ def staged_commit(mode: str, lead: str, user: str | None, files: dict) -> tuple:
     return r.returncode, moved, [ln for ln in (r.stdout + r.stderr).splitlines() if ln.startswith("[team-mode] warn")]
 
 
-if TM.is_file() and any("team_mode.py" in ln for ln in (HOOKS / "pre-commit").read_text(encoding="utf-8").splitlines()):
+def wired() -> bool:
+    needs("pre-commit")
+    return any("team_mode.py" in ln for ln in PRE_COMMIT.read_text(encoding="utf-8").splitlines())
+
+
+def t6_member() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit("yes", "alice", "bob", {"AGENTS.md": "# changed\n"})
     ok(
         "T6-1-a-non-lead-staging-AGENTS-md-gets-one-warning-and-the-commit-passes",
         rc == 0 and moved and len(w) == 1 and "AGENTS.md" in w[0] and "alice" in w[0],
         w,
     )
+
+
+def t6_lead() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit("yes", "alice", "alice", {"AGENTS.md": "# changed\n"})
     ok("T6-2-the-lead-gets-no-warning", rc == 0 and moved and w == [], w)
+
+
+def t6_solo() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit("no", "none", "bob", {"AGENTS.md": "# changed\n"})
     ok("T6-3-solo-mode-gets-no-warning", rc == 0 and moved and w == [], w)
+
+
+def t6_rule_files() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit(
         "yes",
         "alice",
@@ -483,12 +1127,27 @@ if TM.is_file() and any("team_mode.py" in ln for ln in (HOOKS / "pre-commit").re
         ),
         w,
     )
+
+
+def t6_ordinary_note() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit("yes", "alice", "bob", {"02-Areas/a.md": "a\n"})
     ok("T6-5-an-ordinary-note-gets-no-warning", rc == 0 and moved and w == [], w)
+
+
+def t6_letter_case() -> None:
+    if not wired():
+        return
     rc, moved, w = staged_commit("yes", "Alice", "alice", {"AGENTS.md": "# changed\n"})
     ok("T6-6-the-comparison-ignores-case", rc == 0 and w == [], w)
-else:
+
+
+def t6_wired() -> None:
+    if wired():
+        return
     ok("T6-0-team_mode-is-wired-into-the-overlay-pre-commit", False, "no team_mode.py line in the hook")
+
 
 # ---- T-7: setup.sh reads core.hooksPath back ------------------------------------------------------------------
 
@@ -515,23 +1174,34 @@ def setup_run(config_env: dict) -> tuple:
     return run(["sh", str(d / "setup.sh")], cwd=d, PATH=f"{stub}:{os.environ['PATH']}", **config_env), d
 
 
-r, d = setup_run({})
-rb = git(d, "config", "core.hooksPath").stdout.strip()
-ok(
-    "T7-1-a-normal-setup-sets-the-hooks-path-and-prints-no-warning",
-    r.returncode == 0 and rb == ".githooks" and "commit check is off" not in r.stderr + r.stdout,
-    (r.returncode, rb, r.stderr[-300:]),
-)
-r, d = setup_run({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/elsewhere"})
-msg = [ln for ln in (r.stderr + r.stdout).splitlines() if "commit check is off" in ln]
-ok(
-    "T7-2-a-hooks-path-that-wins-elsewhere-prints-one-warning-and-setup-finishes",
-    r.returncode == 0 and len(msg) == 1 and "core.hooksPath" in msg[0] and "setup: done" in r.stdout,
-    (r.returncode, msg, r.stderr[-300:]),
-)
+def t7_normal() -> None:
+    r, d = setup_run({})
+    rb = git(d, "config", "core.hooksPath").stdout.strip()
+    ok(
+        "T7-1-a-normal-setup-sets-the-hooks-path-and-prints-no-warning",
+        r.returncode == 0 and rb == ".githooks" and "commit check is off" not in r.stderr + r.stdout,
+        (r.returncode, rb, r.stderr[-300:]),
+    )
+
+
+def t7_other_path() -> None:
+    r, d = setup_run(
+        {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/elsewhere"}
+    )
+    msg = [ln for ln in (r.stderr + r.stdout).splitlines() if "commit check is off" in ln]
+    ok(
+        "T7-2-a-hooks-path-that-wins-elsewhere-prints-one-warning-and-setup-finishes",
+        r.returncode == 0 and len(msg) == 1 and "core.hooksPath" in msg[0] and "setup: done" in r.stdout,
+        (r.returncode, msg, r.stderr[-300:]),
+    )
+
 
 # ---- export: the release ships the pieces ---------------------------------------------------------------------------
-if (HERE / "export_release.py").is_file() and OVERLAY.is_dir():  # the export runs from the mother vault
+
+
+def export() -> None:
+    if not (HERE / "export_release.py").is_file() or not OVERLAY.is_dir():  # the export runs from the mother vault
+        return
     out = Path(mkd(prefix="tm-export-")) / "rel"
     r = run([sys.executable, str(HERE / "export_release.py"), "--write", "--out", str(out)], VAULT=ROOT)
     ok("E-1-export-write-is-clean", r.returncode == 0, (r.stdout + r.stderr)[-300:])
@@ -576,9 +1246,139 @@ if (HERE / "export_release.py").is_file() and OVERLAY.is_dir():  # the export ru
         "",
     )
 
+
+# ---- enable and status say how main is founded and where a plain push goes (SHW-T06 step 6) -----------------------
+FOUNDS = "the lead runs this once, not the agent"
+
+
+def tm(v: Path, *a: str) -> subprocess.CompletedProcess:
+    return run([sys.executable, str(TM), "--vault", str(v), *a], **OWN)
+
+
+def local_user(v: Path) -> str:
+    m = re.search(r"^- github user[^:\n]*: (.*)$", (v / IGNORE_LOCAL).read_text(encoding="utf-8"), re.M)
+    return m.group(1) if m else ""
+
+
+def snapshot(v: Path) -> tuple:
+    files = {str(p): p.read_bytes() for p in v.rglob("*") if p.is_file() and ".git/" not in str(p)}
+    return files, mine(v, "config", "--list", "--local").stdout, mine(v, "ls-files", "-s").stdout
+
+
+def c14() -> None:
+    # condition 14: the lead who follows the tool is the lead for the hook
+    v, bare = hooked("no", "none", "(ask)")
+    r = tm(v, "enable", "--lead", "Alice")
+    said = r.stdout
+    ok(
+        "C14a-enable-writes-the-lead-as-the-local-github-user",
+        local_user(v) == "alice",
+        (local_user(v), said, r.stderr),
+    )
+    mine(v, "add", ".gitignore", "AI-Agent/owner.md")
+    mine(v, "commit", "-q", "-m", "team mode: on", "--no-verify")
+    r = mine(v, "push", "-q", "origin", "HEAD:main")
+    founded = r.returncode == 0 and "refs/heads/main" in remote_refs(bare)
+    ok("C14b-and-the-printed-founding-push-succeeds", founded, r.stderr)
+    ok(
+        "C23a-with-no-main-enable-prints-the-founding-command-and-its-words",
+        "git push origin HEAD:main" in said and FOUNDS in said and "HEAD:member/" not in said,
+        said,
+    )
+
+
+def c14_user_stays() -> None:
+    v, bare = hooked("no", "none", "bob")
+    tm(v, "enable", "--lead", "alice")
+    ok("C14c-a-github-user-that-is-set-stays", local_user(v) == "bob", local_user(v))
+
+
+def c23_main() -> None:
+    v, bare = team_repo(mode="no", user="(ask)")
+    r = tm(v, "enable", "--lead", "alice")
+    ok(
+        "C23b-with-a-main-enable-prints-the-member-push",
+        "git push origin HEAD:member/alice" in r.stdout and "HEAD:main" not in r.stdout,
+        r.stdout,
+    )
+
+
+def c23_origin_gone() -> None:
+    v, bare = team_repo(mode="no", user="(ask)", main=False)
+    mine(v, "remote", "set-url", "origin", str(bare) + "-gone")
+    r = tm(v, "enable", "--lead", "alice")
+    ok(
+        "C23c-when-origin-cannot-be-asked-enable-prints-both-with-their-condition",
+        all(x in r.stdout for x in ("has none", "git push origin HEAD:main", FOUNDS, "If it has", "HEAD:member/alice")),
+        r.stdout,
+    )
+
+
+def c23_status_no_main() -> None:
+    # condition 23: status
+    v, bare = team_repo(main=False)
+    before = snapshot(v)
+    r = tm(v, "status")
+    ok(
+        "C23d-status-says-main-is-missing-and-the-plain-push-is-not-set",
+        "origin main: missing" in r.stdout and "plain git push: no setting" in r.stdout and snapshot(v) == before,
+        r.stdout,
+    )
+
+
+def c23_status() -> None:
+    v, bare = team_repo()
+    mine(v, "push", "-q", "origin", "HEAD:member/bob")
+    before = snapshot(v)
+    r = tm(v, "status")
+    ok(
+        "C23e-status-says-main-is-present-and-where-a-plain-push-goes",
+        "origin main: present" in r.stdout
+        and "plain git push: sends main to member/bob\n" in r.stdout
+        and "fix:" not in r.stdout
+        and snapshot(v) == before,
+        r.stdout,
+    )
+    mine(v, "remote", "set-url", "origin", str(bare) + "-gone")
+    r = tm(v, "status")
+    ok("C23f-status-says-unknown-when-origin-does-not-answer", "origin main: unknown" in r.stdout, r.stdout)
+    set_user(v, "carol")
+    before = snapshot(v)
+    r = tm(v, "status")
+    ok(
+        "C23g-a-changed-user-is-a-mismatch-with-the-command-that-fixes-it",
+        "member/bob" in r.stdout
+        and "carol" in r.stdout
+        and "git config remote.origin.push refs/heads/main:refs/heads/member/carol" in r.stdout
+        and snapshot(v) == before,
+        r.stdout,
+    )
+    (v / "AI-Agent/owner.md").write_text(owner_text("no"), encoding="utf-8")
+    before = snapshot(v)
+    r = tm(v, "status")
+    ok(
+        "C23h-team-mode-off-is-a-mismatch-with-the-command-that-removes-it",
+        "team mode is off" in r.stdout
+        and "git config --unset remote.origin.push" in r.stdout
+        and snapshot(v) == before,
+        r.stdout,
+    )
+    mine(v, "config", "remote.origin.push", "refs/heads/main:refs/heads/backup")
+    r = tm(v, "status")
+    ok(
+        "C23i-a-value-of-another-form-is-named-as-the-members-own",
+        "refs/heads/main:refs/heads/backup" in r.stdout and "your own setting" in r.stdout and "fix:" not in r.stdout,
+        r.stdout,
+    )
+
+
 LEAD_AR = "".join(chr(c) for c in (0x627, 0x644, 0x642, 0x627, 0x626, 0x62F))  # the Arabic word for «the lead»
 # ---- S19d: the HALT wording names the lead in team mode (a release keeps state files add-only: checked at source) --
-if OVERLAY.is_dir():  # the live checkout keeps its own copies (the README is in Arabic)
+
+
+def s19d() -> None:
+    if not OVERLAY.is_dir():  # the live checkout keeps its own copies (the README is in Arabic)
+        return
     live = ROOT / "AI-Agent/state"
     for n in ("README.md", "kill-switch-state.json"):
         ok(
@@ -593,9 +1393,131 @@ if OVERLAY.is_dir():  # the live checkout keeps its own copies (the README is in
         "",
     )
 
-F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
-for name, c, got in R:
-    if not c:
+
+def each(fn: Callable, rows: Iterable) -> list:
+    """One case for each row, under the name of the row."""
+    return [(f"{fn.__name__}-{row[0]}", fn, tuple(row)) for row in rows]
+
+
+def one(*fns: Callable) -> list:
+    return [(fn.__name__, fn, ()) for fn in fns]
+
+
+# (name, function, arguments), in the order of the lines
+CASES = (
+    *one(
+        t2_reader,
+        t2_values,
+        t2_no_own_parser,
+        t2_ledger_reads_it,
+        t2_writer_id,
+        t3_member,
+        t3_no_user,
+        t3_solo,
+        t3_other_hint,
+        t3_lead,
+        t3_project_remote,
+        t3_before_the_marker,
+        t51,
+        c17,
+        c18,
+        c19_other_value,
+        c19_no_user,
+        c19_other_branch,
+        w1_w2,
+        w2_member_branch,
+        w3_other_value,
+        w3_team_mode_off,
+        g9,
+        c20_no_member_branch,
+        c20_exact_name,
+        c21_other_user,
+        c21_team_mode_off,
+        c22,
+        c13_lead,
+        c13_member,
+    ),
+    *each(c13_master, (("alice",), ("bob",))),
+    *each(c16, (("alice",), ("bob",))),
+    *each(c15, TABLE),
+    *one(
+        c15_no_user_and_no_lead,
+        t5_script,
+        t5_help,
+        t5_enable,
+        t5_solo_status,
+        t5_gitignore,
+        t5_no_team_lines,
+        t5_no_repository,
+        t5_audit_team,
+        t5_audit_solo,
+        t6_member,
+        t6_lead,
+        t6_solo,
+        t6_rule_files,
+        t6_ordinary_note,
+        t6_letter_case,
+        t6_wired,
+        t7_normal,
+        t7_other_path,
+        export,
+        c14,
+        c14_user_stays,
+        c23_main,
+        c23_origin_gone,
+        c23_status_no_main,
+        c23_status,
+        s19d,
+    ),
+)
+ALONE = {"t2_writer_id"}  # it takes a value out of os.environ
+LONG = {"export"}  # it builds a release: it starts first, so that the others run beside it
+
+
+def collect(fn: Callable, args: tuple, results: list, skipped: list) -> None:
+    CASE.results, CASE.skipped, CASE.hook = results, skipped, ""
+    fn(*args)
+
+
+def run_cases(cases: list, workers: int) -> dict:
+    """{name: (results, skipped)}. A case that ends with an exception of any kind is a failure with its name."""
+    out: dict = {name: ([], []) for name, _, _ in cases}
+    with ThreadPoolExecutor(workers) as pool:
+        jobs = {name: pool.submit(collect, fn, args, *out[name]) for name, fn, args in cases}
+    for name, job in jobs.items():
+        e = job.exception()
+        if e is not None:
+            out[name][0].append((f"{name.upper()}-ran", False, f"{type(e).__name__}: {e}"))
+    return out
+
+
+def leak_check() -> int:
+    scratch = tempfile.mkdtemp(prefix="tm-leakcheck-")
+    try:
+        env = {**os.environ, "TMPDIR": scratch}
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve())], env=env, check=False)
+        left = sorted(os.listdir(scratch))
+        print(f"LEAK-CHECK suite exit {r.returncode}, left behind: {left}")
+        return 1 if left or r.returncode else 0
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def main() -> int:
+    if "--leak-check" in sys.argv:
+        return leak_check()
+    side_by_side = [c for c in CASES if c[0] not in ALONE]
+    done = run_cases(sorted(side_by_side, key=lambda c: c[0] not in LONG), 4)
+    done |= run_cases([c for c in CASES if c[0] in ALONE], 1)
+    for name, _, _ in CASES:
+        R.extend(done[name][0])
+        SKIPPED.extend(done[name][1])
+    failed = [r for r in R if not r[1]]
+    for name, _, got in failed:
         print(f"FAIL {name}: {str(got)[:400]}")
-print(f"TEAM-MODE-TESTS {P}/{len(R)}")
-sys.exit(1 if F else 0)
+    print("".join(f"{line}\n" for line in SKIPPED) + f"TEAM-MODE-TESTS {len(R) - len(failed)}/{len(R)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

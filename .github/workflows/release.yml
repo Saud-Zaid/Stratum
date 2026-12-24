@@ -10,8 +10,10 @@ permissions:
   id-token: write
   attestations: write
 
+# This file ships with the release: the condition keeps its jobs from running in a member's own repository.
 jobs:
   release:
+    if: github.repository == 'Saud-Zaid/Stratum'
     runs-on: ubuntu-latest
     env:
       UV_NO_EDITABLE: "1"   # uv run would otherwise re-install the project editable (.pth)

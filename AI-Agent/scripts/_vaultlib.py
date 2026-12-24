@@ -15,7 +15,7 @@ import unicodedata
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Iterator, NamedTuple
+from typing import Any, Callable, Iterator, NamedTuple
 
 import yaml
 from markdown_it import MarkdownIt
@@ -198,7 +198,8 @@ def walk_vault(root: str | Path | None = None, prefix: str = "") -> Iterator[tup
         if PROJECT_MARKER in filenames and dirpath != str(root):
             dirnames[:] = []
             continue
-        dirnames[:] = [d for d in dirnames if unicodedata.normalize("NFC", d) not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if unicodedata.normalize("NFC", d) not in SKIP_DIRS
+                       and not (d == "worktrees" and os.path.basename(dirpath) == ".claude")]
         yield dirpath, dirnames, filenames
 
 
@@ -253,6 +254,33 @@ def _yaml_load(text: str):
     return yaml.load(text, Loader=_YAML_LOADER)
 
 
+# `key: value` on one line, the value unquoted and not a list or a map in brackets.
+_PLAIN_PAIR = re.compile(r"""(?P<indent>[ ]*)(?P<key>[^\s:#'"\[\]{}-][^:]*):[ \t]+(?P<value>[^\s'"\[{].*?)\s*""")
+
+
+def _colon_error(fm_raw: str, error: yaml.YAMLError) -> str:
+    """The error text for a colon inside an unquoted value: the key, the line in the file and the corrected line. An
+    empty string when the fault is another one, when the value goes on in a deeper line under it, or when the block with
+    the corrected line in it is still refused or does not give back the typed text."""
+    mark = getattr(error, "problem_mark", None)
+    rows = fm_raw.split("\n")
+    pair = _PLAIN_PAIR.fullmatch(rows[mark.line]) if mark and mark.line < len(rows) else None
+    if not pair or not re.search(r":(\s|$)", pair["value"]):
+        return ""
+    after = next((row for row in rows[mark.line + 1:] if row.strip()), "")
+    if len(after) - len(after.lstrip()) > len(pair["indent"]):
+        return ""
+    quoted = pair["value"].replace("\\", "\\\\").replace('"', '\\"')
+    fixed = f'{pair["indent"]}{pair["key"]}: "{quoted}"'
+    try:
+        _yaml_load("\n".join([*rows[:mark.line], fixed, *rows[mark.line + 1:]]))
+        same = list(_yaml_load(fixed.strip()).values()) == [pair["value"]]
+    except (yaml.YAMLError, ValueError):
+        return ""
+    where = f"key {pair['key']!r}, line {mark.line + 2} of the file"   # the block starts at line 2 of the file
+    return f"{where}: a colon inside an unquoted value; if this value is one text, write: {fixed}" if same else ""
+
+
 def load_frontmatter(fm_raw: str) -> tuple[dict, str]:
     """(mapping, error) of a front matter block. The single place that turns the raw block into values, shared by
     parse() and by the audit cache, so a cached document equals a freshly parsed one by construction."""
@@ -264,7 +292,7 @@ def load_frontmatter(fm_raw: str) -> tuple[dict, str]:
         elif loaded is not None:
             fm_error = "front matter is not a mapping"
     except yaml.YAMLError as e:
-        fm_error = str(e).splitlines()[0]
+        fm_error = _colon_error(fm_raw, e) or str(e).splitlines()[0]
     except ValueError as e:   # PyYAML builds dates itself: `due: 2026-11-31` raises ValueError, not YAMLError
         fm_error = f"invalid date or time value: {e}"
     return fm, fm_error
@@ -505,14 +533,9 @@ def retry_locked(fn, attempts: int = 8, pause: float = 0.15):
             time.sleep(pause * (n + 1))
 
 
-def get_vault_index_db(db_path: Path | None = None) -> Any:
-    """Open the derived vault-index store (SQLite, WAL). The store is disposable: an unreadable file or a
-    schema version other than INDEX_SCHEMA_VERSION is deleted and rebuilt, with a warning on stderr, never read.
-    A store that cannot be opened at all raises, so the caller can say so loudly and run without it."""
+def _sound_index(p: Path) -> tuple:
+    """(the open store, "") when the file at p is new or of this schema version, else (None, why it is not used)."""
     import sqlite3
-    p = Path(db_path) if db_path else INDEX_DB_PATH
-    p.parent.mkdir(parents=True, exist_ok=True)
-    why = ""
     conn = None
     try:
         conn = retry_locked(lambda: _open_index(p))
@@ -520,22 +543,39 @@ def get_vault_index_db(db_path: Path | None = None) -> Any:
         has_tables = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0] > 0
         if version == INDEX_SCHEMA_VERSION or (version == 0 and not has_tables):
             retry_locked(lambda: _init_index_schema(conn))
-            return conn
-        why = f"schema version {version}, expected {INDEX_SCHEMA_VERSION}"
+            return conn, ""
         conn.close()
+        return None, f"schema version {version}, expected {INDEX_SCHEMA_VERSION}"
     except sqlite3.DatabaseError as exc:
-        why = f"{type(exc).__name__}: {exc}"
         if conn is not None:   # Windows cannot delete a file that a connection still holds open
             try:
                 conn.close()
             except sqlite3.Error:
                 pass
-    print(f"WARN vault-index: store at {p} rebuilt ({why})", file=sys.stderr)
-    for suffix in ("", "-wal", "-shm"):
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def get_vault_index_db(db_path: Path | None = None, attempts: int = 8, pause: float = 0.15) -> Any:
+    """Open the derived vault-index store (SQLite, WAL). The store is disposable: an unreadable file or a
+    schema version other than INDEX_SCHEMA_VERSION is deleted and rebuilt, with a warning on stderr, never read.
+    Windows refuses to delete a file that another process holds open. That process may be an audit that is making the
+    store, so it is looked at again before each new try, and deleted only when it is still wrong.
+    A store that cannot be opened at all raises, so the caller can say so loudly and run without it."""
+    p = Path(db_path) if db_path else INDEX_DB_PATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    for n in range(attempts):
+        conn, why = _sound_index(p)
+        if conn is not None:
+            return conn
         try:
-            Path(str(p) + suffix).unlink()
-        except FileNotFoundError:
-            pass
+            for suffix in ("", "-wal", "-shm"):
+                Path(str(p) + suffix).unlink(missing_ok=True)
+            break
+        except PermissionError:
+            if n == attempts - 1:
+                raise
+            time.sleep(pause * (n + 1))
+    print(f"WARN vault-index: store at {p} rebuilt ({why})", file=sys.stderr)
     conn = _open_index(p)
     _init_index_schema(conn)
     return conn
@@ -682,6 +722,7 @@ PATCH_REL = "AI-Agent/config/release-patches/release_profile.patch.yaml"
 UNTOUCHABLE_CHECKS = frozenset({"secrets", "gatehash", "schema", "s13", "contract"})
 _PROFILE_MODES = ("vault", "release")
 _PROFILE_LANGS = ("ar", "en")
+_FAULTS_IN_NOTES = ("error", "warn")   # what a fault of form in a member's note is (SHW-T52)
 _PROFILE_DEFAULTS = {
     "mode": "vault",
     "language": "ar",
@@ -689,11 +730,13 @@ _PROFILE_DEFAULTS = {
     "headings": {"next_steps": [], "progress_log": []},
     "checks": {"disabled": []},
     "paths": {"live_doc": "", "system_homes": [], "collector_exclude_prefixes": [], "people_dir": "", "capabilities_doc": "", "progress_note": ""},
-    "markdown": {"md024_siblings_only_files": []},
+    "markdown": {"md024_siblings_only_files": [], "faults_in_notes": "error"},
     "limits": {"read_cap_bytes": 0, "operations_md_max_tokens": 0},
     "scripts": {"optional_modules": []},   # sibling modules a release does not ship; ADR-006 does not count them as foreign imports
     "sigkey": {"key_file": "", "fingerprint": ""},
 }
+# A release's own value for a line that its profile does not hold: a member's edit can keep an update from adding it.
+_RELEASE_DEFAULTS = {"markdown": {"faults_in_notes": "warn"}}
 
 
 def _merge_patch(base, patch):
@@ -1169,6 +1212,13 @@ def class_of(path: str, fm: dict, classes: dict, unclassed_ok) -> str | None:
     return best
 
 
+def _faults_in_notes_errors(markdown: object) -> list[str]:
+    """The problem with the value of `markdown.faults_in_notes`, if any; a missing one is named with the other keys."""
+    if not isinstance(markdown, dict) or markdown.get("faults_in_notes", "error") in _FAULTS_IN_NOTES:
+        return []
+    return [f"markdown.faults_in_notes must be one of {_FAULTS_IN_NOTES}"]
+
+
 def validate_profile(profile) -> list[str]:
     """Return structural problems of a profile dict (empty list = valid)."""
     if not isinstance(profile, dict):
@@ -1181,6 +1231,7 @@ def validate_profile(profile) -> list[str]:
         errs.append(f"mode must be one of {_PROFILE_MODES}")
     if profile.get("language") not in _PROFILE_LANGS:
         errs.append(f"language must be one of {_PROFILE_LANGS}")
+    errs.extend(_faults_in_notes_errors(profile.get("markdown")))
     for section, fields in _PROFILE_DEFAULTS.items():
         if not isinstance(fields, dict):
             continue
@@ -1216,7 +1267,8 @@ def load_profile(vault: Path | None = None) -> dict:
     if not path.is_file():
         return _merge_patch(_PROFILE_DEFAULTS, {})
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    profile = _merge_patch(_PROFILE_DEFAULTS, data)
+    release = isinstance(data, dict) and data.get("mode") == "release"
+    profile = _merge_patch(_merge_patch(_PROFILE_DEFAULTS, _RELEASE_DEFAULTS if release else {}), data)
     if profile.get("mode") == "release":
         patch = root / PATCH_REL
         if patch.is_file():
@@ -1322,6 +1374,7 @@ def session_db_path() -> Path:
 
 def ensure_o200k_cache(timeout: float = 15.0, retries: int = 3, sleeper=None) -> bool:
     """True when the o200k_base vocabulary is in the tiktoken cache with the published hash.
+    A missing or damaged file is downloaded; a damaged one is replaced only by bytes with the right hash.
     Always exports TIKTOKEN_CACHE_DIR when unset so tiktoken shares the vault cache dir instead of /tmp."""
     import hashlib
     import tempfile
@@ -1332,8 +1385,8 @@ def ensure_o200k_cache(timeout: float = 15.0, retries: int = 3, sleeper=None) ->
     target = cache / hashlib.sha1(_O200K_URL.encode("utf-8")).hexdigest()   # tiktoken's own cache key
     tmp: str | None = None
     try:
-        if target.is_file():
-            return hashlib.sha256(target.read_bytes()).hexdigest() == _O200K_SHA256
+        if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == _O200K_SHA256:
+            return True
         if os.environ.get("STRATUM_SKIP_NET") == "1":
             return False
         with urllib.request.urlopen(_O200K_URL, timeout=timeout) as resp:   # noqa: S310 (fixed https URL)
@@ -1365,6 +1418,76 @@ def ensure_o200k_cache(timeout: float = 15.0, retries: int = 3, sleeper=None) ->
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+VOCABULARY_MISSING = "tokenizer vocabulary not installed; run setup again when online"
+
+
+def o200k_cached() -> bool:
+    """True when the o200k_base vocabulary is in the tiktoken cache with the published hash. It looks in the cache
+    alone and never connects: only setup fetches (ensure_o200k_cache). Everything that counts tokens asks here first.
+    Exports TIKTOKEN_CACHE_DIR when unset, else tiktoken looks in another folder and downloads all the same."""
+    import hashlib
+
+    cache = default_tiktoken_cache_dir()
+    os.environ["TIKTOKEN_CACHE_DIR"] = str(cache)
+    target = cache / hashlib.sha1(_O200K_URL.encode("utf-8")).hexdigest()   # tiktoken's own cache key
+    try:
+        return hashlib.sha256(target.read_bytes()).hexdigest() == _O200K_SHA256
+    except OSError:
+        return False
+
+
+def _refuse_connection(event: str, args: tuple) -> None:
+    """The audit hook of ConnectionGuard: note a name lookup or a connection in the guard's file, then refuse it."""
+    log = os.environ.get("STRATUM_CONNECTION_LOG")
+    if log and (event == "socket.getaddrinfo" or (event == "socket.connect" and isinstance(args[1], tuple))):
+        host, port = args[:2] if event == "socket.getaddrinfo" else args[1][:2]
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"{host}:{port}\n")
+        raise ConnectionRefusedError("a test suite that runs without the tokenizer vocabulary may not connect")
+
+
+class ConnectionGuard:
+    """For a test suite: refuses every connection of this process and of the Python programs it starts, and keeps a
+    list of them in `requests`. It lives in the environment, so restoring the environment ends it."""
+
+    _hooked = False
+
+    def __init__(self) -> None:
+        import atexit
+        import inspect
+        import shutil
+        import tempfile
+
+        folder = Path(tempfile.mkdtemp(prefix="connection-guard-"))
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        self._log = folder / "requests.txt"
+        self._log.touch()
+        hook = inspect.getsource(_refuse_connection)
+        (folder / "sitecustomize.py").write_text(   # Python imports it by itself at the start of every program
+            f"from __future__ import annotations\nimport os\nimport sys\n\n\n{hook}\n\n"
+            "sys.addaudithook(_refuse_connection)\n", encoding="utf-8")
+        os.environ["STRATUM_CONNECTION_LOG"] = str(self._log)
+        os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(folder), os.environ.get("PYTHONPATH")]))
+        if not ConnectionGuard._hooked:
+            sys.addaudithook(_refuse_connection)
+            ConnectionGuard._hooked = True
+
+    @property
+    def requests(self) -> list[str]:
+        """host:port of every connection tried so far."""
+        return self._log.read_text(encoding="utf-8").splitlines()
+
+    def catches_child(self) -> bool:
+        """True when a program this process starts asks for the vocabulary and that is noted. The probe's own requests
+        are taken out again."""
+        before = self._log.read_text(encoding="utf-8")
+        code = f"import urllib.request as u\ntry:\n    u.urlopen({_O200K_URL!r}, timeout=5)\nexcept OSError:\n    pass"
+        subprocess.run([sys.executable, "-c", code], check=False, timeout=60)
+        caught = self._log.read_text(encoding="utf-8") != before
+        self._log.write_text(before, encoding="utf-8")
+        return caught
 
 
 def run_utf8(cmd, *, cwd=None, env=None, timeout=None, input=None, check: bool = False) -> subprocess.CompletedProcess:

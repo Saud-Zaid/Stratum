@@ -1,7 +1,16 @@
 #!/bin/sh
 # pre-commit gate: the audit ratchet, then the test suites of the staged files. Either failing blocks the commit.
+HOOKDIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 cd "$ROOT" || exit 1
+# The library beside this hook holds the check for local notes: with none, or an older one, the commit stops (SHW-T05).
+if [ -f "$HOOKDIR/stratum-hooklib.sh" ]; then . "$HOOKDIR/stratum-hooklib.sh"; fi
+if ! command -v stratum_privacy >/dev/null 2>&1; then
+  echo "error: the commit is stopped: $HOOKDIR/stratum-hooklib.sh is missing or from an older release, and without it a" \
+    "note marked privacy: local could go up. Nothing is lost. fix: copy the whole .githooks folder of your release there" \
+    "(it is in full.zip), or, if .githooks in your vault is whole, run: git config core.hooksPath .githooks" >&2
+  exit 1
+fi
 VAULT="$ROOT"
 export VAULT
 PYTHONUTF8=1
@@ -21,12 +30,23 @@ else
 fi
 # No PYTHONPATH: each script runs from AI-Agent/scripts, so its own folder is already on sys.path (no ':' vs ';' issue).
 
+# SHW-T05, first because it changes what is staged: a note marked `privacy: local` leaves the commit, which goes on.
+# A .gitignore that newly hides a note is refused (exit 3). AI-Agent/owner.md hidden_note_check: block | warn | off.
+stratum_privacy commit "$PY" AI-Agent/scripts/privacy_local.py --staged || exit 1
 # RL-0011 (warn-only, never blocks): a project changed with no new progress line prints one warning.
 # AI-Agent/owner.md progress_check: warn | off.
 git -c core.quotePath=false diff --cached -U0 --no-color -- 01-Projects/ | "$PY" AI-Agent/scripts/progress_check.py
-# S11 M29 (warn-only, never blocks): a commit that adds a folder outside the folder rules prints one line per finding.
-# AI-Agent/owner.md folder_check: warn | off.
-git -c core.quotePath=false diff --cached --name-only --diff-filter=A --no-renames | "$PY" AI-Agent/scripts/folder_check.py --staged
+# S11 M29, SHW-T01, SHW-T87: a commit that adds a new project outside the accepted templates is refused with the
+# commands that mend it. So is a file or folder name with a hidden direction mark, or a non-English one in AI-Agent/
+# or a dot folder; any other non-English name only prints a line, and so does a folder outside the other folder rules.
+# With `folder_check: block` in the owner's file every new non-English name is refused.
+# Only what the commit adds is judged; an Obsidian Git backup is warned, never refused.
+# AI-Agent/owner.md folder_check: block | warn | off. As in the project check below, the step exits 3 only to refuse:
+# any other nonzero exit is the check failing, and the commit goes on.
+git diff --cached --name-status -z -M --diff-filter=AR | "$PY" AI-Agent/scripts/folder_check.py --staged
+rc=$?
+[ "$rc" -eq 3 ] && exit 1
+[ "$rc" -eq 0 ] || echo "warning: AI-Agent/scripts/folder_check.py failed (exit $rc); the commit goes on without the folder and name check." >&2
 # S19b T-6 (warn-only, never blocks): with `team mode: yes` in AI-Agent/owner.md, a commit that stages a rule file
 # (AGENTS.md, owner.md, rules.md, skills/, .github/) and is not the team lead's prints one warning. Silent otherwise.
 git -c core.quotePath=false diff --cached --name-only --no-renames | "$PY" AI-Agent/scripts/team_mode.py check-staged

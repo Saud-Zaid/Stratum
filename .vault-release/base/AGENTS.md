@@ -6,7 +6,7 @@
 
 1. The owner's settings (name, reply language, push policy, web fetcher) are in `AI-Agent/owner.md`. If they are not shown at the end of this section, read that file before anything else. Reply in the language it names, even to a short technical question.
 2. Run `AI-Agent/vault-python AI-Agent/scripts/state.py` for the current state, in the foreground, and wait for it. If it fails, run `AI-Agent/vault-python AI-Agent/scripts/entry_map.py`, treat the state as unknown and tell the owner which step broke. Never rebuild the state from memory or old notes. If `AI-Agent/owner.md` says update check: yes, run `AI-Agent/vault-python AI-Agent/scripts/update_check.py` once a day.
-3. Before you write or edit a note, read `AI-Agent/skills/vault-writer/SKILL.md`. Before any subagent launch, read `AI-Agent/skills/agent-launch/SKILL.md` (RL-0030).
+3. Before you write, edit or move a note, read `AI-Agent/skills/vault-writer/SKILL.md`. Before any subagent launch, read `AI-Agent/skills/agent-launch/SKILL.md` (RL-0030).
 4. Your last message answers the task: the answer or the result, not a report on a background job or a reviewer's note.
 
 @AI-Agent/owner.md
@@ -27,6 +27,7 @@
 - **Live reference (RL-0035).** Before you use a script or a skill, read its `--help` or its `SKILL.md`, not a command recalled from a note or from memory. Run scripts under `AI-Agent/scripts/` through `AI-Agent/vault-python`.
 - **Humanizer.** If `AI-Agent/owner.md` says humanizer: yes, check what you write for the owner against the Card at the top of `AI-Agent/skills/humanizer/SKILL.md`, in the reply language; for public text, use the whole skill.
 - **Writing.** Agent files are in English. Every heading in a file is unique (RL-0013). Escape a literal dollar sign (RL-0012). Read a note over 4 KB by section, not whole (RL-0014). Prefer a check that a script, hook or schema runs over a rule that needs attention (RL-0008).
+- **Stuck.** If a step fails twice or needs what this machine lacks, stop and tell the owner what failed and what it needs. Build no workaround.
 
 ## Team mode
 

@@ -16,3 +16,5 @@ The change history of `AI-Agent/rules.md`, kept apart from it so the registry st
 - 2026-12-16 — the live-reference rule is now RL-0035, its id in the mother registry, where RL-0031 is a different rule (maintainer)
 - 2026-12-16 — RL-0007 and RL-0009 keep their full text in `AGENTS.md`, which every agent reads first; copies of rule text in the handoff and the skills became pointers to the rule id (maintainer)
 - 2026-12-16 — the owner's settings live in `AI-Agent/owner.md`; RL-0023, RL-0031 and RL-0033 joined with the mother registry's text (maintainer)
+- 2026-12-23 — RL-0036 is new: a note or a file that the owner wants to keep off GitHub is marked with `privacy_local.py`, and the hooks keep its text and its name out of every commit and push (maintainer)
+- 2026-12-24 — RL-0033 is now checked by the pre-commit hook: `AI-Agent/scripts/folder_check.py` warns about a new file or folder name with a non-English character, and refuses it under `AI-Agent/`; `- folder_check: block` in `AI-Agent/owner.md` refuses it everywhere. The rule's text did not change (maintainer)

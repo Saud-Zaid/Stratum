@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import blueprint as B
+import privacy_local
 import restore_pre_upgrade as RP
 import upgrade_core as U
 from _vaultlib import scrub_git_env
@@ -507,41 +510,413 @@ try:
         rc == 0 and (rj / LDB).read_bytes() == jb and (rj / LDIR / "host.jsonl").is_file(),
     )
 
-    # the untrack commit took the ledger file out of git: the undo stops before it writes, and the printed command works
+    # ---- the undo after `ledger_migrate.py --untrack` takes one call (SHW-T17)
+    OPS = "AI-Agent/state/operations.sqlite3"
+    quiet = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    had = {k: os.environ.get(k) for k in quiet}
+    os.environ.update(quiet)
+
+    def run_git(root: Path, *a: str) -> subprocess.CompletedProcess:
+        cmd = ["git", "-C", str(root), *a]
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+
+    def worktree(root: Path) -> dict:
+        return {k: v for k, v in snapshot(root).items() if not k.startswith(".git/")}
+
+    def head(root: Path) -> str:
+        return run_git(root, "rev-parse", "HEAD").stdout.strip()
+
+    def in_head(root: Path, rel: str) -> bool:
+        return run_git(root, "cat-file", "-e", "HEAD:" + rel).returncode == 0
+
+    def head_bytes(root: Path, rel: str) -> bytes:
+        return subprocess.run(["git", "-C", str(root), "show", "HEAD:" + rel], capture_output=True, check=False).stdout
+
+    def staged(root: Path) -> list:
+        return run_git(root, "diff", "--cached", "--name-only").stdout.split()
+
+    def touched(root: Path) -> list:
+        return sorted(run_git(root, "show", "--name-only", "--format=", "HEAD").stdout.split())
+
+    def untracked_vault(
+        ops: bool = False, commit: bool = True, older_backup: bool = False, mixed: bool = False
+    ) -> tuple:
+        """A vault in git, updated, then `--untrack`: (root, the framework backup)."""
+        root = tmp()
+        up(root, s_l100)
+        old_db(root, ROWS[:2] if older_backup else ROWS)
+        if ops:
+            con = sqlite3.connect(root / OPS)
+            con.execute("CREATE TABLE runs(id INTEGER)")
+            con.commit()
+            con.close()
+        (root / "note.md").write_text("a note\n", encoding="utf-8")
+        (root / ".gitignore").write_text(".vault-release/backups/\n", encoding="utf-8")
+        run_git(root, "init", "-q", "-b", "main")
+        run_git(root, "config", "user.name", "t")
+        run_git(root, "config", "user.email", "t@t")
+        run_git(root, "config", "core.hooksPath", ".git/hooks")
+        run_git(root, "add", "-A")
+        run_git(root, "commit", "-qm", "ledger tracked")
+        if older_backup:  # a row that no commit holds
+            (root / LDB).unlink()
+            old_db(root, ROWS)
+        up(root, s_l110)
+        backup = RP.backups(root)[-1]
+        if older_backup:
+            without_sqlite(root, backup)
+        after_update(root)
+        run_git(root, "rm", "-q", "--cached", "--ignore-unmatch", LDB, OPS)
+        lines = "AI-Agent/state/decision-ledger.sqlite3*\nAI-Agent/state/operations.sqlite3*\n"
+        (root / ".gitignore").write_text(".vault-release/backups/\n" + lines, encoding="utf-8")
+        if mixed:  # as an automatic backup commits it: with the member's own writing
+            (root / "note.md").write_text("a note, edited\n", encoding="utf-8")
+            (root / "new.md").write_text("a new note\n", encoding="utf-8")
+            run_git(root, "add", "-A")
+        if commit:
+            run_git(root, "add", ".gitignore")
+            run_git(root, "commit", "-qm", "untrack")
+        return root, backup
+
+    def without_sqlite(root: Path, backup: Path) -> None:
+        """The backup as an engine from before this one made it."""
+        with zipfile.ZipFile(backup) as zf:
+            kept = {n: zf.read(n) for n in zf.namelist() if n != "files/" + LDB}
+        record = json.loads(kept["backup.json"])
+        record["files"].pop(LDB, None)
+        record.pop("ledger_folder", None)
+        record["added"] = sorted(set(record["added"]) | {seed_rel})
+        kept["backup.json"] = json.dumps(record).encode()
+        with zipfile.ZipFile(backup, "w") as zf:
+            for n, b in kept.items():
+                zf.writestr(n, b)
+        (root / seed_rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / seed_rel).write_text("", encoding="utf-8")
+
+    def undo(root: Path, backup: Path) -> tuple:
+        msgs = []
+        rc = RP.restore(root, backup, out=msgs.append)
+        return rc, "\n".join(msgs)
+
+    rg, bk = untracked_vault(mixed=True)
+    before = head(rg)
+    rc, said = undo(rg, bk)
+    ok(
+        "X06-one-call-undoes-after-an-untrack-committed-with-the-members-notes",
+        rc == 0
+        and read(rg, "note.md") == "a note, edited\n"
+        and read(rg, "new.md") == "a new note\n"
+        and any((rg / ".vault-release/undone-ledger").glob("*/host.jsonl"))
+        and in_head(rg, LDB)
+        and run_git(rg, "rev-parse", "HEAD~1").stdout.strip() == before
+        and touched(rg) == [LDB]
+        and run_git(rg, "status", "--porcelain", "--", LDB).stdout == "",
+        (rc, said, touched(rg)),
+    )
+
+    rg, bk = untracked_vault(older_backup=True)
+    rc, said = undo(rg, bk)
+    held = tmp() / "held.sqlite3"
+    held.write_bytes(head_bytes(rg, LDB))
+    ids, meta = old_state(rg)
+    con = sqlite3.connect(held)
+    held_ids = [r[0] for r in con.execute("SELECT id FROM decisions ORDER BY id")] if held.stat().st_size else []
+    con.close()
+    ok(
+        "X07-an-older-backup-gives-every-row-on-disk-and-in-head",
+        rc == 0
+        and ids == [1, 2, 4]
+        and held_ids == [1, 2, 4]
+        and meta["ledger_hash"] == old_hash(ROWS)
+        and held.read_bytes() == (rg / LDB).read_bytes(),
+        (rc, ids, held_ids, said),
+    )
+
+    def later_commit(root: Path) -> None:
+        (root / ".gitignore").write_text(".vault-release/backups/\nAI-Agent/state/*.sqlite3*\n", encoding="utf-8")
+        run_git(root, "commit", "-qam", "tidy the ignore lines")
+
+    def unstaged_ignore(root: Path) -> None:
+        with (root / ".gitignore").open("a", encoding="utf-8") as fh:
+            fh.write("*.tmp\n")
+
+    def no_ignore_line(root: Path) -> None:
+        (root / ".gitignore").write_text(".vault-release/backups/\n", encoding="utf-8")
+        run_git(root, "commit", "-qam", "drop the ignore lines")
+
+    def staged_note(root: Path) -> None:
+        (root / "staged.md").write_text("staged\n", encoding="utf-8")
+        run_git(root, "add", "staged.md")
+
+    cases = (
+        ("a-later-commit-on-the-ignore-lines", later_commit, True),
+        ("an-unstaged-edit-of-gitignore", unstaged_ignore, True),
+        ("a-ledger-neither-tracked-nor-ignored", no_ignore_line, True),
+        ("a-staged-note", staged_note, True),
+        ("an-untrack-that-was-never-committed", lambda _root: None, False),
+    )
+    for case, obstacle, committed in cases:
+        rg, bk = untracked_vault(ops=True, commit=committed)
+        obstacle(rg)
+        mine = {k: v for k, v in worktree(rg).items() if k in (".gitignore", "note.md", "staged.md")}
+        before, waiting = head(rg), [f for f in staged(rg) if not f.endswith(".sqlite3")]
+        rc, said = undo(rg, bk)
+        new_commit = head(rg) != before
+        ok(
+            f"X08-{case}-costs-no-second-step",
+            rc == 0
+            and {k: v for k, v in worktree(rg).items() if k in mine} == mine
+            and in_head(rg, LDB)
+            and in_head(rg, OPS)
+            and staged(rg) == waiting
+            and new_commit == committed
+            and (not committed or touched(rg) == sorted([LDB, OPS]))
+            and not list((rg / ".git").glob("index?*")),
+            (rc, said, staged(rg), new_commit),
+        )
+
+    rg, bk = untracked_vault()
+    run_git(rg, "config", "--unset", "user.name")
+    run_git(rg, "config", "--unset", "user.email")
+    run_git(rg, "config", "user.useConfigOnly", "true")
+    as_it_was = worktree(rg), (rg / ".git/index").read_bytes(), head(rg)
+    rc, said = undo(rg, bk)
+    ok(
+        "X09-with-no-name-and-email-nothing-changes-and-the-two-commands-are-printed",
+        rc == 1
+        and (worktree(rg), (rg / ".git/index").read_bytes(), head(rg)) == as_it_was
+        and "git config user.name " in said
+        and "git config user.email " in said,
+        (rc, said),
+    )
+    run_git(rg, "config", "user.name", "t")
+    run_git(rg, "config", "user.email", "t@t")
+    rc, said = undo(rg, bk)
+    ok("X10-after-them-one-call-is-enough", rc == 0 and in_head(rg, LDB), (rc, said))
+
+    rg, bk = untracked_vault(ops=False)
+    rc, said = undo(rg, bk)
+    ok("X11-an-untrack-of-one-file-gives-a-commit-of-one", rc == 0 and touched(rg) == [LDB], touched(rg))
+    rg, bk = untracked_vault(ops=True)
+    rc, said = undo(rg, bk)
+    ok("X12-an-untrack-of-both-files-puts-both-back", rc == 0 and touched(rg) == sorted([LDB, OPS]), touched(rg))
+
     rg = tmp()
     up(rg, s_l100)
     old_db(rg, ROWS)
-
-    def g(*a: str) -> subprocess.CompletedProcess:
-        cmd = ["git", "-C", str(rg), "-c", "user.name=t", "-c", "user.email=t@t", *a]
-        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
-
-    g("init", "-q")
-    g("add", "-A")
-    g("commit", "-qm", "ledger tracked")
-    rc, out = up(rg, s_l110)
+    run_git(rg, "init", "-q", "-b", "main")
+    run_git(rg, "config", "user.name", "t")
+    run_git(rg, "config", "user.email", "t@t")
+    run_git(rg, "add", "-A")
+    run_git(rg, "commit", "-qm", "ledger tracked")
+    up(rg, s_l110)
     after_update(rg)
-    g("rm", "-q", "--cached", LDB)
-    (rg / ".gitignore").write_text("AI-Agent/state/*.sqlite3\n", encoding="utf-8")  # what ledger_migrate --untrack adds
-    g("add", ".gitignore")
-    g("commit", "-qm", "untrack")
-    snap_g = {k: v for k, v in snapshot(rg).items() if not k.startswith(".git/")}
-    msgs = []
-    rc = RP.restore(rg, RP.backups(rg)[-1], out=msgs.append)
-    sha = (g("log", "-1", "--format=%h").stdout or "").strip()
-    now_g = {k: v for k, v in snapshot(rg).items() if not k.startswith(".git/")}
-    ok(
-        "X06-the-undo-stops-before-writing-when-git-lost-the-ledger-and-names-the-revert",
-        rc == 1 and now_g == snap_g and f"git revert --no-edit {sha}" in "\n".join(msgs),
-        (rc, msgs),
+    before = head(rg)
+    rc, said = undo(rg, RP.backups(rg)[-1])
+    ok("X13-without-an-untrack-the-restore-adds-no-commit", rc == 0 and head(rg) == before, (rc, said))
+
+    hook = (
+        "#!/bin/sh\n"
+        "git cat-file -e HEAD:AI-Agent/state/decision-ledger.sqlite3 2>/dev/null || { echo no-ledger >&2; exit 1; }\n"
     )
-    rv = g("revert", "--no-edit", sha)
-    rc = RP.restore(rg, RP.backups(rg)[-1], out=lambda *_: None)
-    ids, meta = old_state(rg)
+    locks = (("the-index-is-locked", ".git/index.lock"), ("the-branch-is-locked", ".git/refs/heads/main.lock"))
+    for case, lock in locks:
+        rg, bk = untracked_vault()
+        staged_note(rg)
+        (rg / ".git/hooks").mkdir(exist_ok=True)
+        (rg / ".git/hooks/pre-commit").write_text(hook, encoding="utf-8", newline="\n")
+        (rg / ".git/hooks/pre-commit").chmod(0o755)
+        (rg / lock).write_text("", encoding="utf-8")
+        as_it_was = worktree(rg), head(rg)
+        index = (rg / ".git/index").read_bytes()
+        rc, said = undo(rg, bk)
+        ok(
+            f"X14-{case}-the-restore-stops-and-no-file-changes",
+            rc == 1
+            and (worktree(rg), head(rg)) == as_it_was
+            and (lock != ".git/index.lock" or (rg / ".git/index").read_bytes() == index)
+            and "run this again" in said
+            and not re.search(r"\bgit (add|commit|update-ref|revert|reset)\b", said),
+            (rc, said),
+        )
+        (rg / lock).unlink()
+        rc, said = undo(rg, bk)
+        waiting = "staged.md" in staged(rg)
+        backup_commit = run_git(rg, "commit", "-qam", "backup")
+        ok(
+            f"X15-{case}-one-call-after-the-lock-and-the-next-backup-passes-the-hook",
+            rc == 0 and waiting and backup_commit.returncode == 0 and in_head(rg, LDB),
+            (rc, said, waiting, backup_commit.stderr),
+        )
+
+    for k, v in had.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+    # ---- the install record an undo must not leave behind (SHW-T17, step 4)
+    core = "AI-Agent/core.py"
+    old_copy = "AI-Agent/scripts/restore_pre_upgrade.py"
+    stand_in = (
+        "import sys, zipfile, json\n"
+        "from pathlib import Path\n"
+        "root, backup = Path(sys.argv[1]), sys.argv[2]\n"
+        "with zipfile.ZipFile(backup) as zf:\n"
+        "    meta = json.loads(zf.read('backup.json'))\n"
+        "    for rel in meta['files']:\n"
+        "        (root / rel).parent.mkdir(parents=True, exist_ok=True)\n"
+        "        (root / rel).write_bytes(zf.read('files/' + rel))\n"
+        "for rel in meta['added']:\n"
+        "    (root / rel).unlink(missing_ok=True)\n"
+    )
+    z1, z1_dir = release("1.0.0", {core: ("core v1\n", "replace"), old_copy: (stand_in, "replace")})
+    z2, _ = release("1.1.0", {core: ("core v2\n", "replace"), old_copy: ("# the new restore\n", "replace")})
+    z3, _ = release("1.2.0", {core: ("core v3\n", "replace"), old_copy: ("# a newer restore\n", "replace")})
+    record = ".vault-release/installed.json"
+
+    def from_zip() -> Path:
+        """A tree as an unpacked release leaves it: the release's files and manifest, no install record."""
+        root = tmp() / "vault"
+        shutil.copytree(z1_dir, root)
+        return root
+
+    rz = from_zip()
+    rc0, _ = up(rz, z2)
+    rc, said = undo(rz, RP.backups(rz)[-1])
+    gone = not (rz / record).exists()
+    rc2, out2 = up(rz, z3)
     ok(
-        "X07-after-that-revert-the-undo-runs-and-git-holds-the-ledger-file",
-        rv.returncode == 0 and rc == 0 and ids == [1, 2, 4] and g("cat-file", "-e", "HEAD:" + LDB).returncode == 0,
-        (rv.stderr, rc, ids),
+        "X16-the-undo-of-a-zip-install-removes-the-record-and-the-next-update-has-no-conflict",
+        rc0 == 0 and rc == 0 and gone and f"REMOVED  {record}" in said and rc2 == 0 and "CONFLICT" not in out2,
+        (rc0, rc, gone, rc2, out2),
+    )
+
+    # ---- the undo's own warning on local files (SHW-T05, condition 38)
+    tool = "AI-Agent/scripts/privacy_local.py"
+    p1, _ = release("1.0.0", {core: ("core v1\n", "replace")})
+    p2, _ = release("1.1.0", {core: ("core v2\n", "replace"), tool: ("# the tool\n", "replace")})
+    p3, _ = release("1.2.0", {core: ("core v3\n", "replace"), tool: ("# the tool\n", "replace")})
+
+    def vault_with(count: int, *updates: U.Source) -> tuple:
+        """A vault in git with `count` local files on its list, updated in turn; and its newest backup."""
+        root = tmp()
+        run_git(root, "init", "-q")
+        for source in updates:
+            up(root, source)
+        privacy_local.write_file(
+            root / ".git/info/exclude",
+            privacy_local.write_block("*.log\n", [f"00-Inbox/n{i}.md" for i in range(count)]).encode(),
+        )
+        return root, RP.backups(root)[-1]
+
+    def watched_undo(root: Path, backup: Path) -> tuple:
+        """(exit code, lines, the core file's text when the first line was printed)."""
+        lines, texts = [], []
+        rc = RP.restore(root, backup, out=lambda line: (lines.append(line), texts.append(read(root, core))))
+        return rc, lines, texts[0]
+
+    tail = (
+        " marked privacy: local. The release you are going back to does not know that value. Leave them where they "
+        "are: a note that you rename, move or mark after this goes up with the next backup. Or do not push until you "
+        "update again."
+    )
+    for count, start in ((1, "1 note here is"), (3, "3 notes here are")):
+        rc, lines, then = watched_undo(*vault_with(count, p1, p2))
+        ok(
+            f"X18-the-undo-warns-first-and-last-with-{count}-local",
+            rc == 0 and lines[0] == lines[-1] == start + tail and then == "core v2\n" and lines.count(lines[0]) == 2,
+            (rc, lines, then),
+        )
+    rc, lines, _ = watched_undo(*vault_with(0, p1, p2))
+    ok("X19-no-local-file-no-line", rc == 0 and "privacy: local" not in "\n".join(lines), (rc, lines))
+    rp, bk = vault_with(1, p1, p2)
+    (rp / ".git/info/exclude").unlink()
+    (rp / ".git/info/exclude").mkdir()
+    rc, lines, _ = watched_undo(rp, bk)
+    ok(
+        "X20-a-list-that-cannot-be-read-gives-the-line-without-a-number-and-the-undo-ends",
+        rc == 0 and lines[0] == lines[-1] == "Some notes here may be" + tail and read(rp, core) == "core v1\n",
+        (rc, lines),
+    )
+    rc, lines, _ = watched_undo(*vault_with(2, p1, p2, p3))
+    ok("X21-a-release-that-has-the-tool-gives-no-line", rc == 0 and "privacy: local" not in "\n".join(lines), lines)
+
+    rk = tmp()
+    up(rk, z1)
+    old_record = (rk / record).read_bytes()
+    up(rk, z2)
+    rc, said = undo(rk, RP.backups(rk)[-1])
+    ok(
+        "X17-a-record-that-was-there-before-comes-back-as-it-was",
+        rc == 0 and (rk / record).read_bytes() == old_record and f"REMOVED  {record}" not in said,
+        (rc, said),
+    )
+
+    rz = from_zip()
+    up(rz, z2)
+    bk = RP.backups(rz)[-1]
+    write = RP.write_atomic
+
+    def stops_after_the_old_copy(path: Path, data: bytes, **kw: bool) -> None:
+        write(path, data, **kw)
+        if path.name == "restore_pre_upgrade.py":
+            raise OSError("a file is held open")
+
+    RP.write_atomic = stops_after_the_old_copy
+    try:
+        undo(rz, bk)
+        stopped = False
+    except OSError:
+        stopped = True
+    finally:
+        RP.write_atomic = write
+    again = subprocess.run([sys.executable, str(rz / old_copy), str(rz), str(bk)], capture_output=True, check=False)
+    gone = not (rz / record).exists()
+    rc2, out2 = up(rz, z3)
+    ok(
+        "X18-a-restore-stopped-halfway-and-run-again-by-the-old-copy-leaves-no-record",
+        stopped and again.returncode == 0 and gone and rc2 == 0 and "CONFLICT" not in out2,
+        (stopped, again.returncode, gone, rc2, out2),
+    )
+
+    # a blueprint's own backup, made before the first update, holds no record either: restoring it must not remove one
+    pk = tmp() / "demo"
+    (pk / "files/Templates/Demo").mkdir(parents=True)
+    (pk / "files/Templates/Demo/Note.md").write_text("# demo\n", encoding="utf-8", newline="")
+    man = {
+        "format": 1,
+        "name": "demo",
+        "version": "1.0.0",
+        "requires": ">=1.0.0-beta.10",
+        "title": {"en": "Demo"},
+        "summary": {"en": "A demo pack"},
+        "license": "MIT",
+        "folders": [],
+        "files": {"Templates/Demo/Note.md": {"policy": "merge"}},
+        "schema": {},
+        "obsidian_types": {},
+    }
+    (pk / "blueprint.json").write_text(json.dumps(man), encoding="utf-8")
+    B.seal(pk)
+    rz = from_zip()
+    said = []
+    rc0 = B.install(rz, str(pk), out=said.append)
+    own = RP.backups(rz)
+    bp_backup = own[-1] if own else None
+    rc1, _ = up(rz, z2)
+    kept = (rz / record).read_bytes()
+    rc, out = undo(rz, bp_backup) if bp_backup else (1, "no blueprint backup")
+    ok(
+        "X19-a-blueprint-backup-from-before-the-first-update-leaves-the-record-alone",
+        rc0 == 0
+        and rc1 == 0
+        and rc == 0
+        and not (rz / "Templates/Demo/Note.md").exists()
+        and (rz / record).is_file()
+        and (rz / record).read_bytes() == kept
+        and f"REMOVED  {record}" not in out,
+        (rc0, rc1, rc, said, out),
     )
 
     # ---- the closing verification gate

@@ -35,6 +35,7 @@ Escalate retrieval tier by tier (RL-0014: partial reading); a whole file is the 
 
 1. **Non-ASCII normalization (vaults with Arabic notes):** search with `_vaultlib.normalize_ar` (diacritics stripped; Eastern Arabic-Indic digits mapped to ASCII). Obsidian's own search can ignore diacritics, but agent search (`search_vault` Dataview/JsonLogic, `search_vault_simple` substring) does not: on a miss retry the alef (with and without hamza) and the teh-marbuta/heh variants.
 2. **Scope:** primary knowledge in `01-Projects/`, `02-Areas/`, `03-Resources/`; downrank `00-Inbox/` for established architecture; experiments in `05-Zettelkasten/`.
+3. **Search tool first:** `AI-Agent/vault-python AI-Agent/scripts/g04_search.py "<terms>"` gives the best sections of the vault's own folders, with their lines. It finds words in the text of a section, not in its heading, and it does not read folders of your own such as `my-notes/`. On 0 hits, search the whole vault with grep before you say that a note is not there. For an exact string, use grep at once.
 
 ## Traps
 

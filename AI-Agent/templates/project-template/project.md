@@ -8,25 +8,19 @@ status: active
 
 # project-name
 
-The project note. It states the goal, the state and the links; the work goes in the four folders beside it:
-
-- `notes/`: working notes, one topic per note.
-- `decisions/`: one note per decision: the question, the options and the verdict.
-- `research/`: sources read and their summaries, including what agents research for this project.
-- `outputs/`: what the project delivers (reports, exports). Run data (logs, run folders, downloads) goes to the data
-  store `stratum-data/`, not here.
-
-A new folder elsewhere in the project is allowed: the commit prints one `folder-check` warning line, and nothing needs
-to move.
+<!-- Where things go in this project: an idea to ideas.md, a research note to research/, a decision to decisions/, working notes to notes/, deliverables to outputs/. The project's own rules for agents, if it has any, are in AGENTS.md. One command makes each file from its template: AI-Agent/vault-python AI-Agent/scripts/new_project.py --help -->
 
 ## Goal
 
-(one paragraph: what the project must achieve, measured how)
+<!-- What does success look like for this project, and how is it measured? -->
 
 ## Next Steps
 
-- [ ] (the first step)
+- [ ] Write the goal and the first real step
 
 ## Progress Log
 
+<!-- One line per checkpoint (a decision, a finished step, a blocker) as it happens, not at the end of a conversation: - YYYY-MM-DD — what happened (author) -->
 - 2026-12-16 — project made from the template
+
+<!-- When the project is closed, the three questions (problem / solution / lesson) are mandatory: add them in a "Lessons learned" section here at that point (see the guide). -->

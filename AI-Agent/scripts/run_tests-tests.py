@@ -5,11 +5,14 @@ and the exit code is 0 only when every selected test passed. All work happens in
 Usage: AI-Agent/vault-python AI-Agent/scripts/run_tests-tests.py"""
 from __future__ import annotations
 
+import ast
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import run_tests as RT
@@ -50,6 +53,27 @@ _PASS, _FAIL = "print('ok')\n", "import sys\nprint('boom')\nsys.exit(3)\n"
 _SLOW = "import time\ntime.sleep(30)\n"
 # one file per test script (two processes appending to one shared file lose a line on Windows), stamped with the clock at run time
 _ORDER = "import os,sys,time\nopen(os.environ['VAULT'] + '/order-' + os.path.basename(sys.argv[0]) + '.log', 'w').write(str(time.time_ns()))\n"
+
+
+def _ends_with_an_error(node: ast.AST) -> bool:
+    """True for a statement that can end a program with an error: an assert, unittest's main, or an exit whose code is
+    not fixed at 0 or at 77 (the skip)."""
+    if isinstance(node, ast.Assert):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    name = ast.unparse(node.func)
+    if name == "unittest.main":
+        return True
+    fixed = not node.args or (isinstance(node.args[0], ast.Constant) and node.args[0].value in (None, 0, 77))
+    return name.rsplit(".", 1)[-1] in ("exit", "_exit", "SystemExit") and not fixed
+
+
+def can_fail(source: str) -> bool:
+    """False for a test file that ends with 0 whatever its cases say."""
+    return any(_ends_with_an_error(n) for n in ast.walk(ast.parse(source)))
+
+
 tmp = []
 try:
     r1 = vault([("t/a-tests.py", "direct", "parallel"), ("t/b-tests.py", "direct", "serial"), ("t/c-tests.py", "direct", "parallel")],
@@ -106,6 +130,215 @@ try:
     c6 = cli(r6, "--set", "all")
     ok("T18-cli-set-all-runs-bare-entries", c6.returncode == 0 and "PASS    t/bare-tests.py" in c6.stdout and "RUN-TESTS 2/2 passed (1 skipped)" in c6.stdout, (c6.stdout[-200:], c6.stderr[-200:]))
     ok("T19-the-real-classification-loads-for-every-set", isinstance(_noexc(lambda: RT.load_plan(RT.VAULT, "all")), list), repr(_noexc(lambda: RT.load_plan(RT.VAULT, "all")))[:200])
+    # --- a temp folder per test file (SHW-T08): what a test leaves is counted and removed, and the run goes on
+    _LEAVES = "import tempfile, pathlib\npathlib.Path(tempfile.mkdtemp(prefix='left-'), 'x').write_text('x')\n"
+    _LOCKED = (
+        "import os, tempfile, pathlib\nd = pathlib.Path(tempfile.mkdtemp())\n(d / 'f').write_text('x')\n"
+        "os.chmod(d / 'f', 0o444)\nos.chmod(d, 0o555)\n"
+    )
+
+    def cli_in(root: Path, system_temp: Path, *a: str) -> subprocess.CompletedProcess:
+        """The runner with `system_temp` as the system's temp folder."""
+        env = dict(os.environ, VAULT=str(root), **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(system_temp)))
+        return subprocess.run([sys.executable, str(HERE / "run_tests.py"), *a], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=env, timeout=60, check=False)
+
+    def system_temp() -> Path:
+        """A folder of this test that stands for the system's temp folder."""
+        tmp.append(Path(tempfile.mkdtemp(prefix="systemp-")))
+        return tmp[-1]
+
+    def line_of(r: subprocess.CompletedProcess, path: str) -> str:
+        """The runner's own line for a test file."""
+        return next((ln for ln in r.stdout.splitlines() if ln[8:].startswith(path + " (")), "")
+
+    r7 = vault([("t/leaves-tests.py", "direct", "parallel"), ("t/clean-tests.py", "direct", "serial")],
+               files={"t/leaves-tests.py": _LEAVES, "t/clean-tests.py": _PASS})
+    tmp.append(r7)
+    s7 = system_temp()
+    c7 = cli_in(r7, s7)
+    ok("T20-what-a-test-leaves-is-counted-on-its-line-and-in-the-summary-and-is-gone",
+       c7.returncode == 0 and "left 1 " in line_of(c7, "t/leaves-tests.py") and not list(s7.iterdir())
+       and "1 test file(s) left something" in c7.stdout, (c7.stdout, list(s7.iterdir())))
+    ok("T21-a-test-that-leaves-nothing-has-no-count", line_of(c7, "t/clean-tests.py").endswith("s)"), c7.stdout)
+
+    r8 = vault([("t/locked-tests.py", "direct", "serial")], files={"t/locked-tests.py": _LOCKED})
+    tmp.append(r8)
+    s8 = system_temp()
+    c8 = cli_in(r8, s8)
+    ok("T22-a-read-only-file-in-a-read-only-folder-is-removed-with-the-runs-own-folder",
+       c8.returncode == 0 and not list(s8.iterdir()), (c8.stdout, list(s8.iterdir())))
+    _real_rm = RT.rmtree_force
+
+    def _held(path: Path) -> None:
+        """What Windows does while a left process holds a file."""
+        raise PermissionError(13, "held by another process", str(path))
+
+    RT.rmtree_force = _held
+    try:
+        res8 = _noexc(lambda: RT.run_plan(r7, RT.load_plan(r7), timeout=20))
+    finally:
+        RT.rmtree_force = _real_rm
+    ok("T23-a-removal-that-raises-is-named-on-the-tests-line-and-keeps-its-result",
+       isinstance(res8, list) and [r["status"] for r in res8] == ["PASS", "PASS"]
+       and "not removed" in RT.result_line(res8[0]), res8)
+    for r in res8 if isinstance(res8, list) else []:   # the stub left them: this test cleans up after itself
+        if r["folder"]:
+            shutil.rmtree(Path(r["folder"]).parent, ignore_errors=True)
+
+    _STRAY = "import os, pathlib\npathlib.Path(os.environ['SYSTEM_TEMP'], 'stray-entry').write_text('x')\n"
+    r9 = vault([("t/stray-tests.py", "direct", "serial")], files={"t/stray-tests.py": _STRAY})
+    tmp.append(r9)
+    s9 = system_temp()
+    os.environ["SYSTEM_TEMP"] = str(s9)
+    c9, c9b = cli_in(r9, s9, "--temp-check"), cli_in(r7, system_temp(), "--temp-check")
+    os.environ.pop("SYSTEM_TEMP")
+    ok("T24-temp-check-names-an-entry-a-test-wrote-into-the-systems-temp-folder",
+       c9.returncode == 1 and "stray-entry" in c9.stdout, c9.stdout)
+    ok("T25-temp-check-passes-when-the-systems-temp-folder-gained-nothing", c9b.returncode == 0, c9b.stdout)
+
+    # --- skips are named (SHW-T08)
+    _here = "t/skip-tests.py"
+    c10 = [cli(r4, *a) for a in (
+        (), ("--allow-skip", "t/ok-tests.py"), ("--allow-skip", _here), ("--allow-skip", "skip"),
+        ("--allow-skip", _here, "--allow-skip", "t/ok-tests.py"))]
+    ok("T26-without-the-argument-a-skip-changes-nothing", c10[0].returncode == 0, c10[0].stdout)
+    ok("T27-a-skip-that-no-value-names-fails-with-the-file-named",
+       c10[1].returncode == 1 and f"SKIP not allowed: {_here}" in c10[1].stdout, c10[1].stdout)
+    ok("T28-a-skip-named-by-its-whole-path-passes", c10[2].returncode == 0, c10[2].stdout)
+    ok("T29-a-part-of-the-path-allows-nothing",
+       c10[3].returncode == 1 and f"not allowed: {_here}" in c10[3].stdout, c10[3].stdout)
+    ok("T30-a-value-that-no-test-skipped-fails-with-the-value-named",
+       c10[4].returncode == 1 and "did not skip: t/ok-tests.py" in c10[4].stdout, c10[4].stdout)
+    r10 = vault([(_here, "direct", "serial"), ("t/probe.py", "probe_cli", "serial")],
+                files={_here: "import sys\nsys.exit(77)\n", "t/probe.py": _PASS})
+    tmp.append(r10)
+    c11, c12 = cli(r10, "--allow-skip", _here), cli(good, "--only", "no-such-test")
+    ok("T31-the-probe-is-not-a-test-file-and-does-not-count-as-a-skip",
+       c11.returncode == 0 and "does not count" in c11.stdout, c11.stdout)
+    ok("T32-a-selection-that-matches-no-test-fails", c12.returncode == 1 and "no test" in c12.stdout, c12.stdout)
+
+    # --- a test that cannot fail (SHW-T08): vaultlib-tests.py printed FAIL and ended with 0
+    _src = (HERE / "vaultlib-tests.py").read_text(encoding="utf-8").replace(
+        "import subprocess\nimport sys\n", f"import subprocess\nimport sys\nsys.path.insert(0, {str(HERE)!r})\n", 1)
+    _planted = _src.replace("\nfailed = [", '\nok("planted", False)\nfailed = [', 1)
+    r11 = vault([("t/vaultlib-tests.py", "direct", "serial"), ("t/planted-tests.py", "direct", "serial")],
+                files={"t/vaultlib-tests.py": _src, "t/planted-tests.py": _planted, "note.md": "# A note\n"})
+    tmp.append(r11)
+    c13, c14 = cli(r11, "--only", "vaultlib-tests"), cli(r11, "--only", "planted-tests")
+    ok("T33-a-planted-failure-in-vaultlib-tests-reaches-the-runners-exit-code",
+       c13.returncode == 0 and c14.returncode == 1 and "FAIL planted" in c14.stdout,
+       (c13.stdout[-300:], c14.stdout[-300:]))
+    _core = [e["path"] for e in RT.load_plan(RT.VAULT) if e["runner"] in RT.RUNNABLE]
+    _there = [p for p in _core if (RT.VAULT / p).is_file()]
+    _cannot = [p for p in _there if not can_fail((RT.VAULT / p).read_text(encoding="utf-8"))]
+    ok("T34-every-core-test-file-has-a-way-to-end-with-an-error", not _cannot, _cannot)
+    ok("T35-that-check-refuses-a-file-that-only-prints-and-one-that-only-skips",
+       not can_fail("print('FAIL x')\n") and not can_fail("import sys\nsys.exit(77)\n")
+       and not can_fail("import sys\nsys.exit(0)\n") and can_fail("import sys\nsys.exit(1 if x else 0)\n"))
+
+    # --- Windows' text defaults (SHW-T08): a file, the program's own output, a child's output and a pipe
+    _TEXT = """import locale, os, pathlib, subprocess, sys, tempfile
+p = pathlib.Path(tempfile.mkdtemp(), "\\u0645\\u0644\\u0641")
+p.write_bytes(b"\\xc3\\xa9")
+child = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdout.encoding.encode())"]
+raw = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(bytes([0xc3, 0xa9]))"]
+piped = subprocess.run(raw, stdout=subprocess.PIPE, text=True).stdout
+utf8 = dict(os.environ, PYTHONUTF8="1")
+seen = {
+    "file": p.read_text() == "\\u00c3\\u00a9" and p.open().encoding == "cp1252",
+    "stdout": sys.stdout.encoding == "cp1252",
+    "child": subprocess.run(child, stdout=subprocess.PIPE).stdout == b"cp1252",
+    "pipe": piped == "\\u00c3\\u00a9",
+    "locale": locale.getencoding() == "cp1252",
+    "name": p.name in os.listdir(p.parent),
+    "utf8-mode": subprocess.run(child, stdout=subprocess.PIPE, env=utf8).stdout == b"utf-8",
+}
+print(sorted(k for k, v in seen.items() if not v))
+sys.exit(0 if all(seen.values()) else 1)
+"""
+    r12 = vault([("t/text-tests.py", "direct", "serial")], files={"t/text-tests.py": _TEXT})
+    tmp.append(r12)
+    c15 = cli(r12, "--text-defaults", "cp1252")
+    ok("T36-text-defaults-cp1252-reach-files-stdout-a-child-and-a-pipe-and-spare-file-names-and-utf8-mode",
+       c15.returncode == 0, c15.stdout + c15.stderr)
+
+    # --- a run that is stopped or held (SHW-T08, condition 21)
+    _WAITS = "import os, pathlib, time\nend = time.time() + 40\n" \
+             "while time.time() < end and not pathlib.Path(os.environ['VAULT'], 'go').exists():\n    time.sleep(0.05)\n"
+    r13 = vault([("t/quick-tests.py", "direct", "parallel"), ("t/boom-tests.py", "direct", "parallel"),
+                 ("t/waits-tests.py", "direct", "serial")],
+                files={"t/quick-tests.py": _PASS, "t/boom-tests.py": _FAIL, "t/waits-tests.py": _WAITS})
+    tmp.append(r13)
+    _log = r13 / "run.log"
+    with _log.open("wb") as _out:
+        _p = subprocess.Popen([sys.executable, str(HERE / "run_tests.py")], stdout=_out, stderr=_out,
+                              env=dict(os.environ, VAULT=str(r13)))
+        _until = time.time() + 30
+        _early = ""
+        while time.time() < _until and not ("PASS    t/quick" in _early and "boom\n" in _early):
+            time.sleep(0.05)
+            _early = _log.read_text(encoding="utf-8").replace("\r\n", "\n")
+        _still = _p.poll() is None
+        (r13 / "go").write_text("", encoding="utf-8")
+        _p.wait(60)
+    ok("T37-the-lines-and-a-failures-output-are-in-the-log-while-the-run-goes-on",
+       _still and "PASS    t/quick-tests.py" in _early and "--- FAIL t/boom-tests.py\nboom\n" in _early
+       and "t/waits-tests.py (" not in _early, (_still, _early))
+    ok("T38-the-end-names-the-failed-files-once-more",
+       "NOT PASSED t/boom-tests.py: FAIL" in _log.read_text(encoding="utf-8"), _log.read_text(encoding="utf-8"))
+
+    # the child writes to `beat` for as long as it lives and holds the test's output open
+    _BEAT = "import os, pathlib, sys, time\nend = time.time() + 40\n" \
+            "while time.time() < end:\n    pathlib.Path(sys.argv[1]).write_text(str(time.time()))\n" \
+            "    time.sleep(0.05)\n"
+    _LEAVES_A_CHILD = "import os, pathlib, subprocess, sys, time\nroot = pathlib.Path(os.environ['VAULT'])\n" \
+                      "beat = root / (pathlib.Path(sys.argv[0]).stem + '.beat')\n" \
+                      "subprocess.Popen([sys.executable, str(root / 't/beat.py'), str(beat)])\n" \
+                      "while not beat.exists():\n    time.sleep(0.05)\nprint('begun', flush=True)\n"
+    r14 = vault([("t/held-tests.py", "direct", "serial")],
+                files={"t/held-tests.py": _LEAVES_A_CHILD + "time.sleep(40)\n", "t/beat.py": _BEAT})
+    tmp.append(r14)
+    _t0 = time.time()
+    res14 = RT.run_plan(r14, RT.load_plan(r14), timeout=4)[0]
+    _took = time.time() - _t0
+    _beats = []
+    for _ in range(2):
+        time.sleep(0.5)
+        _beats.append((r14 / "held-tests.beat").read_text(encoding="utf-8"))
+    ok("T39-a-test-past-its-limit-is-ended-with-its-child-and-does-not-hold-the-run",
+       res14["status"] == "TIMEOUT" and _took < 20 and "begun" in res14["tail"] and _beats[0] == _beats[1],
+       (res14, _took, _beats))
+
+    # a time limit around the runner (SIGTERM) or a closed terminal (SIGHUP): on each lane the test and its child end
+    def stopped_by(name: str, lane: str) -> tuple:
+        """(the runner's exit code, did the child live on, what is left in the system's temp folder)."""
+        root = vault([("t/held-tests.py", "direct", lane)],
+                     files={"t/held-tests.py": _LEAVES_A_CHILD + "time.sleep(40)\n", "t/beat.py": _BEAT})
+        tmp.append(root)
+        left, beat, until = system_temp(), root / "held-tests.beat", time.time() + 30
+        p = subprocess.Popen([sys.executable, str(HERE / "run_tests.py")], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, VAULT=str(root), TMPDIR=str(left)))
+        while not beat.exists() and time.time() < until:
+            time.sleep(0.05)
+        p.send_signal(getattr(signal, name))
+        code = p.wait(20)
+        seen = []
+        for _ in range(2):
+            time.sleep(0.4)
+            seen.append(beat.read_text(encoding="utf-8"))
+        return code, seen[0] != seen[1], [x.name for x in left.iterdir()]
+
+    if os.name == "nt":
+        print("SKIP T40: Windows ends a program without a signal")
+    else:
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)   # under nohup it is off, for the runner too
+        for _name, _code in (("SIGTERM", 143), ("SIGHUP", 129)):
+            for _lane in ("serial", "parallel"):
+                _got = stopped_by(_name, _lane)
+                ok(f"T40-{_name}-on-the-{_lane}-lane-ends-the-running-test-with-its-child",
+                   _got == (_code, False, []), _got)
 finally:
     for t in tmp:
         shutil.rmtree(t, ignore_errors=True)

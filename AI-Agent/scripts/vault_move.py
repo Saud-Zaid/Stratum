@@ -4,7 +4,8 @@
 """vault_move.py (S13 M27/M34): move a file or folder of a vault and rewrite every link and path that pointed into it.
 
 Promoted from the frozen phase-0 record 01-Projects/Stratum-Harness/phase0/step09/move.py (which stays byte-identical);
-its link resolver and path rewriter are folded in, so this tool is one file and needs the standard library only.
+its link resolver and path rewriter are folded in. It needs the standard library, and privacy_local.py beside it where
+git holds the vault.
 
 Usage: vault_move.py --tree <vault> --dry-run [--runs-closed] [--leave PREFIX]... <old> <new>
        vault_move.py --tree <vault> --lessons-ack <note | "none: reason"> [--commit] [--runs-closed]
@@ -30,13 +31,19 @@ Usage: vault_move.py --tree <vault> --dry-run [--runs-closed] [--leave PREFIX]..
   7. moves (git mv in a git tree, else a rename), writes the planned files and appends {old, new, moved, expires} to the
      tree's path table (default AI-Agent/config/path-map.json);
   8. with --commit makes two commits, the rename only and then the rewrite (whose message names the lessons). A failure
-     after the rename commit rolls that commit back (soft reset, files and path restored), so a move is never half done.
+     after the rename commit rolls that commit back (soft reset, files and path restored), so a move is never half done;
+  9. keeps local files (`privacy: local`, or listed with privacy_local.py) on this machine (SHW-T69): the list takes the
+     new paths before the move and drops the old ones after it; a listed attachment is never rewritten; a move whose own
+     name is local gets no row in the path table. --commit is refused while git still tracks a local file that the move
+     touches, or when the lessons note is local. The report's `local` says what was left and which ordinary files now
+     hold the new name of a local file.
 Prints a JSON report. Exit 0 moved (or dry run), 2 refused, 3 a file changed after it was read.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -47,6 +54,8 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Any, NamedTuple
 
 TEXT_EXT = {
     ".md",
@@ -359,6 +368,8 @@ class Plan:
         self.runs, self.frozen_breaks = [], []
         self.left = {"files": [], "links": 0, "paths": 0}
         self.counts = {}  # old path -> (links, path mentions) planned in it
+        self.files: list = []  # every file of the tree before the move
+        self.after = Index([])  # the tree after the move
         self.projects = []  # marked project folders (S16): never read or edited, their links to the move counted
 
 
@@ -454,6 +465,7 @@ def plan_move(root: Path, old: str, new: str, runs_closed: bool = False, table: 
     m = mapper(old, new)
     idx_new = Index([m(f) for f in files])
     plan = Plan(root, old, new)
+    plan.files, plan.after = files, idx_new
     plan.runs = touched
     plan.projects = projects
     for f in files:
@@ -474,16 +486,20 @@ def plan_move(root: Path, old: str, new: str, runs_closed: bool = False, table: 
 # ----------------------------------------------------------------------------------------------------------------- git
 def git(root: Path, *a: str, check: bool = True) -> subprocess.CompletedProcess:
     """git in root, with no GIT_* variable; Refused when it fails and check is set."""
-    r = subprocess.run(
-        ["git", "-c", "core.quotepath=off", "-C", str(root), *a],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=ENV,
-        timeout=120,
-        check=False,
-    )
+    cmd = ["git", "-c", "core.quotepath=off", "-C", str(root), *a]
+    try:
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=ENV,
+            timeout=120,
+            check=False,
+        )
+    except FileNotFoundError as e:
+        r = subprocess.CompletedProcess(cmd, 127, "", f"git was not found: {e}")
     if check and r.returncode != 0:
         raise Refused(f"git {' '.join(a[:3])} failed: {r.stderr.strip()[-300:]}")
     return r
@@ -523,6 +539,244 @@ def check_ack(root: Path, ack: str | None) -> str:
     )
 
 
+# ---------------------------------------------------------------------------------------- local files (privacy: local)
+PRIVACY = "AI-Agent/vault-python AI-Agent/scripts/privacy_local.py"
+STATE_KINDS = {"attachments": dict, "former": dict, "marks": list, "leftover": list}
+
+
+class Seen:
+    """What a move meets of the files that stay on this machine. Without a store no git repository holds the tree."""
+
+    def __init__(self, store: Any = None) -> None:
+        self.store = store
+        self.listed: dict = {}  # path as on the disk -> path as on the list
+        self.private: set = set()  # planned writes whose text must not lie about under another name
+        self.left: list = []  # listed attachments that mention the old path; they are not rewritten
+        self.told: list = []  # ordinary files that get the new name of a local file
+        self.row = True  # the path table gets a row
+
+    def report(self, plan: Plan, m: Callable[[str], str]) -> dict:
+        """The report's part about local files; nothing when there is nothing to say."""
+        out: dict = {}
+        if self.left:
+            out["not_rewritten"] = [m(f) for f in self.left]
+        told = [m(f) for f in self.told if f in plan.writes]
+        if told:
+            out["new_name_now_in"] = told
+        if not self.row:
+            out["no_table_row"] = "what moves is local, so its name is not written into the path table"
+        return {"local": out} if out else {}
+
+
+def _privacy() -> ModuleType:
+    try:
+        import privacy_local  # noqa: PLC0415 (only where git holds the vault)
+    except ImportError as e:
+        raise Refused(f"privacy_local.py cannot be loaded, so local files cannot be told apart: {e}") from e
+    return privacy_local
+
+
+def git_top(root: Path) -> str:
+    """The top folder of the repository that holds root, '' when none does. Refused when git gives no answer although a
+    .git is there: a move without the look at local files could upload one."""
+    r = git(root, "rev-parse", "--show-toplevel", check=False)
+    if r.returncode == 0:
+        return r.stdout.rstrip("\r\n")
+    if any(os.path.lexists(p / ".git") for p in (root, *root.parents)):
+        raise Refused(
+            f"a .git is there, but git gives no answer, so local files cannot be told apart: {r.stderr.strip()[-300:]}"
+            "; run `git status` in the vault, mend what it names, then move"
+        )
+    return ""
+
+
+def open_list(root: Path) -> Any:
+    """The list of local files as privacy_local holds it, or Refused with the file that cannot be read."""
+    local, name = _privacy(), "info/exclude"
+    try:
+        local.listed(root)
+        name = "stratum-local/state.json"
+        store = local.open_store(root)
+        bad = [k for k, kind in STATE_KINDS.items() if not isinstance(store.state.get(k), kind)]
+        if bad:
+            raise ValueError(f"{bad[0]} has another form")
+    except (local.Refused, OSError, ValueError, TypeError, AttributeError) as e:
+        raise Refused(
+            f"the list of local files cannot be read, {name} in the git folder: {e}; nothing was moved. "
+            f"Run `{PRIVACY} list`, mend that file, then move"
+        ) from e
+    return store
+
+
+def says_local(path: str, data: bytes) -> bool:
+    """The note's own header says local. A header without that word is not parsed, so an ordinary note needs no YAML."""
+    local = _privacy()
+    head = local.header_lines(data) if local.is_note(path) else None
+    if head is None or "local" not in "\n".join(head[0]).casefold():
+        return False
+    try:
+        return local.read_header(data).state == "local"
+    except ImportError as e:
+        raise Refused(f"the header of {path} cannot be read ({e}); start the tool with AI-Agent/vault-python") from e
+
+
+def is_local(plan: Plan, seen: Seen, path: str) -> bool:
+    """A file of the tree is on the list, or its header says local."""
+    return path in seen.listed or says_local(path, _privacy().on_disk(plan.root, path) or b"")
+
+
+def _still_tracked(plan: Plan, seen: Seen, tracked: set) -> str:
+    """A local file that git tracks and that the move renames or rewrites, or ''. Git's spelling of a name can differ
+    from the disk's in case or Unicode form."""
+    plain = _privacy().plain
+    listed, writes, old = {plain(p) for p in seen.listed}, {plain(f) for f in plan.writes}, plain(plan.old)
+    for f in sorted(tracked):
+        if (under(plain(f), old) or plain(f) in writes) and (plain(f) in listed or is_local(plan, seen, f)):
+            return f
+    return ""
+
+
+def _check_commit(plan: Plan, seen: Seen, tracked: set, ack: str) -> None:
+    """--commit makes its two commits without a hook, so nothing local may reach them."""
+    f = _still_tracked(plan, seen, tracked)
+    if f:
+        raise Refused(f"{f} is local (privacy: local) and git still tracks it: save the vault first, then move")
+    note = Path(os.path.normpath(plan.root / ack))
+    if ack and not ACK_NONE.match(ack) and note.is_file() and note.is_relative_to(plan.root):
+        rel = _privacy().as_on_disk(plan.root, note.relative_to(plan.root).as_posix())
+        if is_local(plan, seen, rel):
+            raise Refused(
+                f"--lessons-ack names {rel}, which is local, and --commit writes that name into a commit message: "
+                'name another note, or give "none: <reason>"'
+            )
+
+
+def _gets_name(plan: Plan, f: str, names: set) -> bool:
+    """The planned text of f holds one of these new names, as a path or as a link, and its text of today does not."""
+    before = (_privacy().on_disk(plan.root, f) or b"").decode("utf-8", "replace")
+    after, src = plan.writes[f], mapper(plan.old, plan.new)(f)
+    if any(after.count(form) > before.count(form) for n in names for form in {n, n.removesuffix(".md")}):
+        return True
+    known = {target for _k, _s, _e, target in links(before)}
+    return any(t not in known and resolve(plan.after, src, kind, t) in names for kind, _s, _e, t in links(after))
+
+
+def look(plan: Plan, commit: bool = False, ack: str = "") -> Seen:
+    """The local files among what moves and what is rewritten. Refused, before anything changes, when the move would
+    bring one of them into a commit. A listed attachment leaves the plan: it is known by its content alone."""
+    top = git_top(plan.root)
+    if not top:
+        return Seen()
+    local, seen, m = _privacy(), Seen(open_list(plan.root)), mapper(plan.old, plan.new)
+    inner = os.path.relpath(plan.root, Path(top).resolve()).replace(os.sep, "/")
+    for p in seen.store.paths:
+        seen.listed[local.as_on_disk(plan.root, p.removeprefix(f"{inner}/"))] = p
+    moved = {f for f in plan.files if under(f, plan.old) and is_local(plan, seen, f)}
+    seen.left = sorted(f for f in plan.writes if f in seen.listed and not local.is_note(f))
+    if inner != "." and (moved or seen.left):
+        raise Refused(
+            f"{sorted(moved | set(seen.left))[0]} is local, and the list of local files does not work in a vault "
+            "inside a bigger repository: give the vault a repository of its own, then move"
+        )
+    tracked = tracked_set(plan.root)
+    if commit:
+        _check_commit(plan, seen, tracked, ack)
+    old, own = local.plain(plan.old), {local.plain(f) for f in moved}
+    held = any(under(local.plain(f), old) and local.plain(f) not in own for f in tracked)
+    seen.row = not moved or (held and plan.old not in moved)
+    _drop_untracked(plan, seen.left)
+    seen.private = {f for f, text in plan.writes.items() if f in seen.listed or says_local(f, text.encode("utf-8"))}
+    names = {m(f) for f in moved} | (set() if seen.row else {plan.new})
+    seen.told = sorted(f for f in plan.writes if names and f not in seen.private and _gets_name(plan, f, names))
+    return seen
+
+
+class Follow:
+    """The list goes with the files: `begin` adds the new paths before the move, `end` drops the old ones after it, so a
+    stop between the two leaves a file listed. `undo` takes back what `begin` changed and nothing else. What belongs to
+    a path is known to `Store.rename` alone. A save or a session start may run in between: it finds no file at a path
+    and drops it, so `end` and `undo` go by the entries that `begin` saw and wrote."""
+
+    def __init__(self, plan: Plan, seen: Seen) -> None:
+        m = mapper(plan.old, plan.new)
+        self.root, self.old = plan.root, plan.old
+        self.moves = [(p, m(disk)) for disk, p in seen.listed.items() if under(disk, plan.old)]
+        self.before: dict = {}
+        self.after: dict = {}
+
+    def begin(self) -> None:
+        """List the new paths beside the old ones. An attachment's content of today is taken along."""
+        if not self.moves:
+            return
+        local, store = _privacy(), open_list(self.root)
+        self.before = self._entries(store)
+        try:
+            for was, now in self.moves:
+                if was in store.attachments():
+                    local.refresh_id(store, was)
+                store.rename(was, now, keep_old=True)
+            self.after = self._entries(store)
+            store.save()
+        except (local.Refused, OSError) as e:
+            self.undo()
+            raise Refused(f"the list of local files could not be written: {e}; nothing was moved") from e
+
+    def end(self) -> str:
+        """Drop the old paths; what to say when that fails. A linked working tree shares the list with the main one,
+        where the files may still be at their old paths, so there they stay."""
+        if not self.moves:
+            return ""
+        try:
+            store = open_list(self.root)
+            self._put_back(store, self.after, {now for _was, now in self.moves if now not in store.paths})
+            if store.main_tree:
+                for was, now in self.moves:
+                    store.rename(was, now)
+            store.save()
+        except (Refused, OSError) as e:
+            return f"the old paths are still on the list: {e}"
+        return ""
+
+    def undo(self) -> None:
+        """The entries of the moved paths as they were, whatever ran in between; what others added stays. When the files
+        could not go back, both paths stay listed."""
+        if not self.after or not os.path.lexists(self.root / self.old):
+            return
+        store = open_list(self.root)
+        now = {"paths": store.paths, **store.state}
+        for key, after in self.after.items():
+            _take_back(self.before[key], after, now[key])
+        self._put_back(store, self.before, {path for pair in self.moves for path in pair})
+        store.save()
+
+    @staticmethod
+    def _put_back(store: Any, then: dict, paths: set) -> None:
+        """These paths get exactly what they had `then`, in every part of the list and the state."""
+        now = {"paths": store.paths, **store.state}
+        for key, held in then.items():
+            if isinstance(held, dict):
+                for path in paths:
+                    now[key].pop(path, None)
+                now[key].update({p: held[p] for p in paths if p in held})
+            elif isinstance(held, list):
+                now[key][:] = [p for p in now[key] if p not in paths] + [p for p in held if p in paths]
+
+    @staticmethod
+    def _entries(store: Any) -> dict:
+        return copy.deepcopy({"paths": store.paths, **store.state})
+
+
+def _take_back(before: Any, after: Any, now: Any) -> None:
+    """Undo in `now` the change from before to after, in a list of paths or in a table by path."""
+    if isinstance(now, dict):
+        for path in [p for p in {**before, **after} if before.get(p) != after.get(p)]:
+            now.pop(path, None)
+            if path in before:
+                now[path] = before[path]
+    elif isinstance(now, list):
+        now[:] = [p for p in now if p in before or p not in after] + [p for p in before if p not in after]
+
+
 # ----------------------------------------------------------------------------------------------------------- applying
 def _drop_untracked(plan: Plan, untracked: list) -> None:
     for f in untracked:
@@ -541,60 +795,84 @@ def _move_path(root: Path, a: str, b: str, by_git: bool) -> None:
         os.rename(root / a, root / b)
 
 
-def _write_all(plan: Plan, m: Callable[[str], str], before_write: Callable[[str], None] | None) -> list:
-    """Write the planned files; [(target, bytes before)]. ChangedAfterRead puts back what it wrote."""
-    written = []
-    try:
-        for f, text in plan.writes.items():
-            target = plan.root / m(f)
-            if before_write:
-                before_write(m(f))
-            cur = target.read_bytes()
-            if sha(cur) != plan.reads[f]:
-                raise ChangedAfterRead(f"{m(f)} changed after it was read; the move was undone and nothing was written")
-            tmp = target.with_name(target.name + ".move-tmp")
+def _beside(target: Path, git_dir: Path | None) -> Path:
+    """Where the new text waits before it takes the file's place. For a local file that is the git folder: beside it, a
+    killed run would leave the copy to the next save. On another disk it cannot be swapped in from there, so it lies
+    beside the file under a note's ending, and the save reads its header."""
+    if git_dir is None:
+        return target.with_name(target.name + ".move-tmp")
+    if git_dir.stat().st_dev == target.parent.stat().st_dev:
+        return git_dir / f"{sha(os.fsencode(target))[:16]}.move-tmp"
+    return target.with_name(target.stem + ".move-tmp" + target.suffix)
+
+
+def _write_all(
+    plan: Plan, seen: Seen, m: Callable[[str], str], before_write: Callable[[str], None] | None, written: list
+) -> None:
+    """Write the planned files; each one done is added to written as (target, bytes before)."""
+    for f, text in plan.writes.items():
+        target = plan.root / m(f)
+        if before_write:
+            before_write(m(f))
+        cur = target.read_bytes()
+        if sha(cur) != plan.reads[f]:
+            raise ChangedAfterRead(f"{m(f)} changed after it was read; the move was undone and nothing was written")
+        tmp = _beside(target, seen.store.git_dir if f in seen.private else None)
+        try:
             tmp.write_bytes(text.encode("utf-8"))
             os.replace(tmp, target)
-            written.append((target, cur))
-    except ChangedAfterRead:
-        for target, cur in reversed(written):
-            target.write_bytes(cur)
-        raise
-    return written
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        written.append((target, cur))
 
 
-def _append_table(root: Path, table: str, old: str, new: str, expires: str) -> bytes | None:
-    """Append the move to the path table; the table's bytes before (None when it did not exist)."""
+class Row(NamedTuple):
+    """Whether the path table got a row, and its bytes before (None when there was no table)."""
+
+    added: bool = False
+    before: bytes | None = None
+
+
+def _append_table(root: Path, table: str, old: str, new: str, expires: str) -> Row:
+    """Append the move to the path table. A table that cannot be written is put back."""
     tp = root / table
-    prev = tp.read_bytes() if tp.is_file() else None
-    tab = json.loads(prev.decode("utf-8")) if prev is not None else {"version": 1, "entries": []}
+    row = Row(True, tp.read_bytes() if tp.is_file() else None)
+    tab = json.loads(row.before.decode("utf-8")) if row.before is not None else {"version": 1, "entries": []}
     tab.setdefault("entries", []).append(
         {"old": old, "new": new, "moved": dt.date.today().isoformat(), "expires": expires}
     )
     tp.parent.mkdir(parents=True, exist_ok=True)
-    tp.write_text(json.dumps(tab, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    return prev
+    try:
+        tp.write_text(json.dumps(tab, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    except OSError:
+        _table_back(tp, row)
+        raise
+    return row
 
 
-def _restore(plan: Plan, written: list, table: str, prev_table: bytes | None) -> None:
+def _table_back(tp: Path, row: Row) -> None:
+    if row.added and row.before is None:
+        tp.unlink(missing_ok=True)
+    elif row.added:
+        tp.write_bytes(row.before)
+
+
+def _restore(plan: Plan, written: list, table: str, row: Row) -> None:
     for target, cur in reversed(written):
         target.write_bytes(cur)
-    tp = plan.root / table
-    if prev_table is None:
-        tp.unlink(missing_ok=True)
-    else:
-        tp.write_bytes(prev_table)
+    _table_back(plan.root / table, row)
 
 
-def _rollback(plan: Plan, pre: str, written: list, table: str, prev_table: bytes | None) -> None:
+def _rollback(plan: Plan, pre: str, written: list, table: str, row: Row) -> None:
     """Undo a move whose rename commit landed: files and table restored, branch reset (soft), path renamed back."""
-    _restore(plan, written, table, prev_table)
+    _restore(plan, written, table, row)
     git(plan.root, "reset", "-q", "--soft", pre)
     os.rename(plan.root / plan.new, plan.root / plan.old)
     git(plan.root, "reset", "-q", "--", plan.old, plan.new, table, *[str(t.relative_to(plan.root)) for t, _ in written])
 
 
-def _commit_two(plan: Plan, written: list, table: str, prev_table: bytes | None, ack: str) -> list:
+def _commit_two(plan: Plan, written: list, table: str, row: Row, ack: str) -> list:
     root, old, new = plan.root, plan.old, plan.new
     pre = git(root, "rev-parse", "HEAD").stdout.strip()
     git(root, *IDENT, "commit", "-q", "--no-verify", "-m", f"move (rename only): {old} -> {new}")
@@ -602,7 +880,8 @@ def _commit_two(plan: Plan, written: list, table: str, prev_table: bytes | None,
         paths = [str(t.relative_to(root)) for t, _ in written]
         if paths:
             git(root, "add", "-u", "--", *paths)
-        git(root, "add", "-f", "--", table)
+        if row.added:
+            git(root, "add", "-f", "--", table)
         git(
             root,
             *IDENT,
@@ -615,7 +894,7 @@ def _commit_two(plan: Plan, written: list, table: str, prev_table: bytes | None,
             f"lessons: {ack}",
         )
     except Refused as e:
-        _rollback(plan, pre, written, table, prev_table)
+        _rollback(plan, pre, written, table, row)
         raise Refused(f"{e}; the rename commit was rolled back, nothing is left half done") from e
     return [git(root, "rev-parse", "HEAD~1").stdout.strip(), git(root, "rev-parse", "HEAD").stdout.strip()]
 
@@ -632,6 +911,38 @@ def _precheck(plan: Plan, commit: bool, by_git: bool) -> None:
         raise Refused("the git index already holds staged changes; commit or unstage them first")
 
 
+def _carry_out(
+    plan: Plan,
+    seen: Seen,
+    follow: Follow,
+    by_git: bool,
+    before_write: Callable[[str], None] | None,
+    table: str,
+    expires: str,
+) -> tuple:
+    """Move and write; (what was written, the table's row). A failure puts the texts, the path and the list back."""
+    root, old, new, written, moved = plan.root, plan.old, plan.new, [], False
+    follow.begin()
+    try:
+        _move_path(root, old, new, by_git)
+        moved = True
+        _write_all(plan, seen, mapper(old, new), before_write, written)
+        return written, _append_table(root, table, old, new, expires) if seen.row else Row()
+    except BaseException as e:
+        try:
+            for target, cur in reversed(written):
+                target.write_bytes(cur)
+            if moved:
+                _move_path(root, new, old, by_git)
+        except (OSError, Refused) as again:
+            raise Refused(f"the move failed ({e}) and could not be undone ({again}): look at {old} and {new}") from e
+        finally:
+            follow.undo()
+        if isinstance(e, (OSError, ValueError)):
+            raise Refused(f"the move was undone, a file could not be read or written: {e}") from e
+        raise
+
+
 def apply(
     plan: Plan,
     ack: str,
@@ -642,20 +953,21 @@ def apply(
     expires: str = EXPIRES,
 ) -> dict:
     """Carry out a plan; the JSON report."""
-    root, old, new = plan.root, plan.old, plan.new
+    root, old, new, m = plan.root, plan.old, plan.new, mapper(plan.old, plan.new)
+    seen = look(plan, commit, ack)
     by_git = use_git and is_repo(root) and bool(git(root, "ls-files", "--", old).stdout.strip())
     stage = stage_check(plan) if by_git else {"git": False, "tracked": 0, "untracked": []}
     if commit:
         _drop_untracked(plan, stage["untracked"])
     _precheck(plan, commit, by_git)
-    _move_path(root, old, new, by_git)
+    follow = Follow(plan, seen)
+    written, row = _carry_out(plan, seen, follow, by_git, before_write, table, expires)
     try:
-        written = _write_all(plan, mapper(old, new), None if before_write is None else before_write)
-        prev_table = _append_table(root, table, old, new, expires)
-    except ChangedAfterRead:
-        _move_path(root, new, old, by_git)
+        commits = _commit_two(plan, written, table, row, ack) if commit else []
+    except BaseException:
+        follow.undo()
         raise
-    commits = _commit_two(plan, written, table, prev_table, ack) if commit else []
+    late = follow.end()
     return {
         "moved": {"old": old, "new": new},
         "by_git_mv": by_git,
@@ -669,11 +981,15 @@ def apply(
         "table": table,
         "commits": commits,
         "written": [str(t.relative_to(root)) for t, _ in written],
+        **seen.report(plan, m),
+        **({"warning": late} if late else {}),
     }
 
 
-def dry_report(plan: Plan) -> dict:
-    """The dry-run report: counts, the files to rewrite, what is left, and the staging check."""
+def dry_report(plan: Plan, commit: bool = False, ack: str = "") -> dict:
+    """The dry-run report: counts, the files to rewrite, what is left, local files, and the staging check. What the move
+    would refuse because of a local file is refused here too."""
+    seen = look(plan, commit, ack)
     return {
         "dry_run": True,
         "files_to_rewrite": sorted(plan.writes),
@@ -682,6 +998,7 @@ def dry_report(plan: Plan) -> dict:
         "paths": plan.paths,
         "left": {"files": plan.left["files"], "links": plan.left["links"], "paths": plan.left["paths"]},
         "stage": stage_check(plan),
+        **seen.report(plan, str),
     }
 
 
@@ -713,7 +1030,7 @@ def main(argv: list | None = None) -> int:
         ack = None if a.dry_run else check_ack(Path(a.tree), a.lessons_ack)
         plan = plan_move(Path(a.tree), a.old, a.new, a.runs_closed, a.table, tuple(a.leave))
         if a.dry_run:
-            rep = dry_report(plan)
+            rep = dry_report(plan, a.commit, (a.lessons_ack or "").strip())
         else:
             rep = apply(plan, ack, commit=a.commit, use_git=not a.no_git, table=a.table, expires=a.expires)
     except ChangedAfterRead as e:

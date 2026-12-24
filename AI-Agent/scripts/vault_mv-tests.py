@@ -59,8 +59,8 @@ def make(files):
     return d
 
 
-def mv(d, old, new, *flags):
-    env = dict(os.environ, VAULT=str(d))
+def mv(d: Path, old: str, new: str, *flags: str, **extra: str) -> tuple:
+    env = dict(os.environ, VAULT=str(d), **extra)
     r = subprocess.run([sys.executable, str(HERE / "vault_mv.py"), old, new, *flags], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     return r.returncode, r.stdout, r.stderr
 
@@ -193,6 +193,13 @@ rc, out, err = mv(d, _U(r"\u0645\u0644\u0627\u062d\u0638\u0629"), (_U(r"\u0627\u
 ok("Arabic name to a name with a space applies and keeps the graph", rc == 0 and edges_ok(d, g0, (_U(r"\u0645\u0644\u0627\u062d\u0638\u0629") + '.md'), (_U(r"\u0627\u0633\u0645") + ' ' + _U(r"\u062c\u062f\u064a\u062f") + '.md')), (rc, err[:300]))
 t = read(d, (_U(r"\u0631\u0627\u0628\u0637") + '.md'))
 ok("percent-encoded link stays encoded, plain link with a space is angle-wrapped", "(%D8%A7%D8%B3%D9%85%20%D8%AC%D8%AF%D9%8A%D8%AF.md)" in t and ('(<' + _U(r"\u0627\u0633\u0645") + ' ' + _U(r"\u062c\u062f\u064a\u062f") + '.md>)') in t, t)
+
+d = make(AR)
+g0 = G.Graph(d)
+OLD_AR, NEW_AR = (_U(r"\u0645\u0644\u0627\u062d\u0638\u0629"), _U(r"\u0627\u0633\u0645"))
+rc, out, err = mv(d, OLD_AR, NEW_AR, "--apply", PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+ok("Arabic name moves when the console is cp1252, and the output names it", rc == 0 and NEW_AR + ".md" in out
+   and edges_ok(d, g0, OLD_AR + ".md", NEW_AR + ".md"), (rc, out[:200], err[:300]))
 
 # --- 8 a copy of the real vault: a real move, oracle on the whole graph
 vault = REAL_VAULT

@@ -154,7 +154,21 @@ finally:
 if RELEASE:
     ok("T27-default-headings-unchanged", S.NEXT == ("Next Steps",) and S.LOG == ("Progress Log", "Changelog"), (S.NEXT, S.LOG))
 else:
-    ok("T27-default-headings-unchanged", S.NEXT == (_U(r"\u0627\u0644\u062e\u0637\u0648\u0627\u062a \u0627\u0644\u0642\u0627\u062f\u0645\u0629"),) and S.LOG == (_U(r"\u0633\u062c\u0644 \u0627\u0644\u062a\u0642\u062f\u0645"), _U(r"\u0633\u062c\u0644 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a")), (S.NEXT, S.LOG))
+    ok(
+        "T27-default-headings-unchanged",
+        S.NEXT
+        == (
+            _U(r"\u0627\u0644\u062e\u0637\u0648\u0627\u062a \u0627\u0644\u0642\u0627\u062f\u0645\u0629"),
+            "Next Steps",
+        )
+        and S.LOG
+        == (
+            _U(r"\u0633\u062c\u0644 \u0627\u0644\u062a\u0642\u062f\u0645"),
+            _U(r"\u0633\u062c\u0644 \u0627\u0644\u062a\u063a\u064a\u064a\u0631\u0627\u062a"),
+            "Progress Log",
+        ),
+        (S.NEXT, S.LOG),
+    )
 ok("T28-check_on-default-true", (not S.check_on("arch") and not S.check_on("club")) if RELEASE else (S.check_on("arch") and S.check_on("club")))
 _saved = S.PROFILE
 try:
@@ -401,6 +415,317 @@ try:
     ok("T89-remote-alert-silent-with-a-remote", S.backup_remote_alert(_bv) == [])
 finally:
     shutil.rmtree(_bv, ignore_errors=True)
+
+
+# T90-T91 (SPT-T01): active_streams and stale_state name the rule run_default had inline
+_old = []
+for _p in S.hubs():
+    _text = S.read(_p)
+    if (S.frontmatter(_text) or {}).get("status") != "active":
+        continue
+    _old.append((
+        _p,
+        [S.OPEN.match(x).group(1) for x in S.section_lines(_text, S.NEXT) if S.OPEN.match(x)],
+        S.latest(S.section_lines(_text, S.LOG)),
+    ))
+ok("T90-active-streams-equal-the-old-inline-loop", list(S.active_streams()) == _old, len(_old))
+_day = S.datetime.date(2026, 12, 22)
+ok(
+    "T91-stale-state-boundary",
+    S.stale_state(["- 2026-12-01 - x"], _day) == (S.datetime.date(2026, 12, 1), False)      # 21 days
+    and S.stale_state(["- 2026-11-30 - x"], _day) == (S.datetime.date(2026, 11, 30), True)  # 22 days
+    and S.stale_state(["- no date"], _day) == (None, True)
+    and S.stale_state([], _day) == (None, True),
+)
+
+# T92-T96 (SHW-T01): one folder-check row for the names and projects that entered past the commit check
+import os
+import folder_check as FC
+_genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _fgit(root: Path, *a: str, when: int = 0) -> None:
+    """git in the scratch vault, past every hook; `when` sets the commit's time."""
+    extra = {"GIT_COMMITTER_DATE": f"{when} +0000", "GIT_AUTHOR_DATE": f"{when} +0000"} if when else {}
+    who = ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.hooksPath=/dev/null")
+    _sp.run(["git", "-C", str(root), *who, *a], capture_output=True, check=True, env=_genv | extra)
+
+
+def _fcommit(root: Path, when: int, *paths: str) -> None:
+    """One commit that adds the paths at a given time."""
+    for p in paths:
+        (root / p).parent.mkdir(parents=True, exist_ok=True)
+        (root / p).write_text("x\n", encoding="utf-8")
+    _fgit(root, "add", "-A")
+    _fgit(root, "commit", "-q", "-m", "c", when=when)
+
+
+_fv = Path(tempfile.mkdtemp(prefix="state-folder-"))
+_fnow, _fday = 1_800_000_000, 86400
+_fw = [_U(r"\u0645\u0644\u0627\u062d\u0638\u0629") + str(i) for i in range(6)]
+try:
+    _fgit(_fv, "init", "-q")
+    (_fv / "AI-Agent/scripts").mkdir(parents=True)
+    (_fv / FC.SCRIPT).write_text(f"# {FC.MARKER}\n", encoding="utf-8")
+    _fcommit(_fv, _fnow - 30 * _fday, "03-Resources/keep.md")
+    ok("T92-folder-alert-silent-with-no-finding", S.folder_check_alert(_fv, _fnow) == [])
+    _fcommit(_fv, _fnow - 20 * _fday, f"03-Resources/{_fw[5]}.md")
+    _w = S.folder_check_alert(_fv, _fnow)
+    ok("T93-folder-alert-counts-an-old-finding-without-its-path", len(_w) == 1 and "1 older than 7 days" in _w[0]
+       and _w[0].startswith("WARN\tfolder-check\t1 ") and _fw[5] not in _w[0], _w)
+    _fcommit(_fv, _fnow - 3 * _fday, "01-Projects/By-Hand/plan.md")
+    for _i in range(4):
+        _fcommit(_fv, _fnow - 2 * _fday + _i, f"03-Resources/{_fw[_i]}.md")
+    _w = S.folder_check_alert(_fv, _fnow)
+    ok("T94-folder-alert-one-row-the-project-first-then-the-newest", len(_w) == 1
+       and _w[0].startswith("WARN\tfolder-check\t6 ") and "folder_check.py --report" in _w[0]
+       and f": 01-Projects/By-Hand, 03-Resources/{_fw[3]}.md, 03-Resources/{_fw[2]}.md; 1 older" in _w[0], _w)
+    (_fv / "AI-Agent/owner.md").write_text("# Owner\n\n- folder_check: off\n", encoding="utf-8")
+    ok("T95-folder-alert-silent-when-the-switch-is-off", S.folder_check_alert(_fv, _fnow) == [])
+finally:
+    shutil.rmtree(_fv, ignore_errors=True)
+_fv = Path(tempfile.mkdtemp(prefix="state-folder-"))
+ok("T96-folder-alert-silent-where-git-fails", S.folder_check_alert(_fv, _fnow) == [])
+shutil.rmtree(_fv, ignore_errors=True)
+
+# T97-T99 (SHW-T05, condition 25): what happened to a local note is told once at the session start, under one heading
+import contextlib
+import io
+import privacy_local as PL
+
+
+def _started(vault: Path) -> str:
+    """The local-files part of the session start in `vault`."""
+    kept, S.VAULT = S.VAULT, vault
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            S.print_local_files()
+    finally:
+        S.VAULT = kept
+    return said.getvalue()
+
+
+_pv = Path(tempfile.mkdtemp(prefix="state-local-")).resolve()
+try:
+    ok("T97-local-files-nothing-without-a-notice-or-without-git", _started(_pv) == ""
+       and _fgit(_pv, "init", "-q") is None and _started(_pv) == "", _started(_pv))
+    _note = _pv / "health.md"
+    _note.write_text("---\ntype: note\nprivacy: local\n---\nmine\n", encoding="utf-8")
+    _fgit(_pv, "add", "-A")
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        _rc = PL.main(["--root", str(_pv), "--staged"])
+    _one, _two = _started(_pv), _started(_pv)
+    ok("T98-local-files-told-once-under-one-heading", _rc == 0 and _one.startswith("## local files\n")
+       and "health.md" in _one and "no copy on GitHub" in _one and _one.count("## ") == 1 and _two == "",
+       (_rc, _one, _two))
+    _note.write_text("---\ntype: note\nprivacy: private\n---\nmine\n", encoding="utf-8")
+    _was, _said = PL.listed(_pv), _started(_pv)
+    ok("T99-local-files-a-value-typed-back-leaves-the-list", _was == ["health.md"] and PL.listed(_pv) == []
+       and "health.md" in _said, (_was, _said))
+finally:
+    shutil.rmtree(_pv, ignore_errors=True)
+
+# T100-T101 (SHW-T51): an old hook is named once at the session start, with the doctor's command
+_ov = Path(tempfile.mkdtemp(prefix="state-hooks-")).resolve()
+_step = '"$PY" AI-Agent/scripts/privacy_local.py {} || exit 1\n'
+try:
+    (_ov / ".githooks").mkdir()
+    for _h, _w in PL.HOOKS.items():
+        (_ov / ".githooks" / _h).write_text("#!/bin/sh\n" + _step.format(_w), encoding="utf-8")
+        (_ov / ".githooks" / _h).chmod(0o755)
+    (_ov / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    _bare = S.old_hooks_alert(_ov)
+    _fgit(_ov, "init", "-q")
+    _w = S.old_hooks_alert(_ov)
+    ok("T100-old-hooks-one-line-with-the-command", _bare == [] and len(_w) == 1 and ".githooks/pre-push may" in _w[0]
+       and "vault_doctor.py --check" in _w[0] and "pre-commit" not in _w[0], (_bare, _w))
+    (_ov / ".githooks/pre-push").write_text("#!/bin/sh\n" + _step.format("push-check"), encoding="utf-8")
+    ok("T101-old-hooks-silent-with-the-new-ones", S.old_hooks_alert(_ov) == [], S.old_hooks_alert(_ov))
+finally:
+    shutil.rmtree(_ov, ignore_errors=True)
+
+# T102-T114 (SHW-T36): the notes in a new root folder are told once, with what a sort of them starts with
+_uv = Path(tempfile.mkdtemp(prefix="state-outside-")).resolve() / "vault"
+_ar = _U(r"\u0648\u0635\u0641\u0627\u062a")
+_unow, _uday = 1_800_000_000, 86400
+
+
+def _put(path: str, text: str = "x\n") -> None:
+    """One file of the scratch vault, with its folders."""
+    (_uv / path).parent.mkdir(parents=True, exist_ok=True)
+    (_uv / path).write_text(text, encoding="utf-8")
+
+
+def _told(now: int = _unow) -> str:
+    """The row for the scratch vault, or nothing; two rows are a fault."""
+    rows = S.outside_notes(_uv, now)
+    return rows[0] if len(rows) == 1 else "".join(map(repr, rows))
+
+
+try:
+    _put("my-notes/a.md")
+    _put("release_manifest.json", '{"files": {"docs/jev.md": {}, "README.md": {}}}')
+    ok("T102-outside-silent-without-git", _told() == "", _told())
+    _fgit(_uv, "init", "-q")
+    (_uv / "release_manifest.json").rename(_uv / "kept.json")
+    _w = _told()
+    (_uv / "kept.json").rename(_uv / "release_manifest.json")
+    ok("T114-outside-silent-without-a-release-manifest", _w == "", _w)
+    ok("T103-outside-one-note-before-the-first-commit",
+       _told().startswith("NOTE\tmy-notes/\t1 note, not saved yet. A sort")
+       and "a commit of this folder. Then each note moves to 00-Inbox, 01-Projects," in _told()
+       and "not to new folders in here. " in _told() and "vault-writer/SKILL.md, section 8." in _told()
+       and "\n" not in _told(), _told())
+    shutil.rmtree(_uv / "my-notes")
+    for _f in ("00-Inbox/a.md", "05-Zettelkasten/a.md", "06-MOCs/a.md", "Private/a.md", "Templates/a.md", "docs/jev.md",
+               ".hidden/a.md", "root.md", "code/README.md", "code/a.py", "Excalidraw/d.excalidraw.md",
+               "repo/.stratum-project", "repo/a.md"):
+        _put(_f)
+    try:
+        (_uv / "linked").symlink_to(_uv / "00-Inbox", target_is_directory=True)
+    except OSError:
+        print("SKIP the linked folder of T104: this system makes no link")
+    ok("T104-outside-silent-for-the-vault's-own-and-what-holds-no-note", _told() == "", _told())
+    _put("my-notes/a.md")
+    _put("my-notes/old/b.md")
+    _fgit(_uv, "add", "-A")
+    _fgit(_uv, "commit", "-q", "-m", "c", when=_unow)
+    ok("T105-outside-saved-notes-are-not-called-unsaved",
+       _told().startswith("NOTE\tmy-notes/\t2 notes. A sort"), _told())
+    ok("T106-outside-fourteen-days-then-silent",
+       _told(_unow + 14 * _uday - 1) != "" and _told(_unow + 14 * _uday) == "",
+       (_told(_unow + 14 * _uday - 1), _told(_unow + 14 * _uday)))
+    _put("my-notes/c.md")
+    ok("T107-outside-an-old-folder-stays-silent-with-a-new-note", _told(_unow + 20 * _uday) == ""
+       and "3 notes, not saved yet" in _told(), (_told(_unow + 20 * _uday), _told()))
+    _put("AI-Agent/owner.md", "# Owner\n\n- team mode: yes\n")
+    _w = _told()
+    (_uv / "my-notes/c.md").unlink()
+    ok("T108-outside-in-a-team-only-this-member's-unsaved-notes",
+       "\t1 note, not saved yet" in _w and _told() == "", (_w, _told()))
+    (_uv / "AI-Agent/owner.md").unlink()
+    _put(f"{_ar}/b.md")
+    ok("T109-outside-one-line-for-two-and-an-arabic-name", f"\tmy-notes/, {_ar}/\t3 notes, not saved yet. " in _told()
+       and "a commit of these folders. " in _told() and "new folders in them. " in _told(), _told())
+    _put("n1/c.md")
+    _put("n2\nGATE CLEAR/c.md") if os.name != "nt" else _put("n2/c.md")
+    ok("T110-outside-three-names-and-no-raw-line-break", "\n" not in _told() and "\tmy-notes/, n1/, n2" in _told()
+       and "/ and 1 more\t5 notes, " in _told() and _ar not in _told(), _told())
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        (_uv / "n1").chmod(0)
+        try:
+            _w = _told()
+        finally:
+            (_uv / "n1").chmod(0o755)
+        ok("T111-outside-a-folder-that-cannot-be-read-is-left-out", "n1/" not in _w and "\t4 notes, " in _w, _w)
+    _own = S.outside_notes
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as _said:
+            for S.outside_notes in (lambda: [], lambda: ["ROW"]):
+                S.print_outside_notes()
+    finally:
+        S.outside_notes = _own
+    ok("T112-outside-a-heading-of-its-own-only-with-a-row",
+       _said.getvalue() == "## notes outside the vault's folders\nROW\n\n", _said.getvalue())
+    _fgit(_uv.parent, "init", "-q")
+    shutil.rmtree(_uv / ".git")
+    ok("T113-outside-unsaved-also-in-a-vault-below-another-repository", ", not saved yet. " in _told(), _told())
+finally:
+    shutil.rmtree(_uv.parent, ignore_errors=True)
+
+# T115-T129 (SHW-T67): what git ignores is never saved, so it is not named; every other new folder still is
+_uv = Path(tempfile.mkdtemp(prefix="state-ignored-")).resolve() / "vault"
+_ulater = _unow + 400 * _uday
+
+
+def _named(folder: str, notes: str) -> bool:
+    """True when the row names this one folder with this number of notes, today and 400 days ahead."""
+    return all(_told(at).startswith(f"NOTE\t{folder}/\t{notes}") for at in (_unow, _ulater))
+
+
+try:
+    _put("release_manifest.json", '{"files": {"docs/jev.md": {}}}')
+    _put(".gitignore", "/secret/\nvenv/\nnode_modules/\n/mixed/off/\n/mixed/b.md\n")
+    _fgit(_uv, "init", "-q")
+    for _f in ("secret/a.md", "venv/lib/a.md", "node_modules/x/a.md"):
+        _put(_f)
+        ok(f"T115-ignored-folder-is-not-named-{_f.split('/')[0]}", _told() == _told(_ulater) == "", _told())
+    _put("own/health.md", "---\nprivacy: local\n---\nx\n")
+    _w = _told()
+    _put(".git/info/exclude", "/own/health.md\n")
+    ok("T116-ignored-a-local-note-that-the-hook-took-out", "\town/\t1 note, " in _w and _told() == _told(_ulater) == "",
+       (_w, _told()))
+    _put("my-notes/a.md")
+    ok("T117-ignored-an-unsaved-folder-is-still-named", _named("my-notes", "1 note, not saved yet. "), _told())
+    _w = _sp.run([sys.executable, S.__file__], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                 env=_genv | {"VAULT": str(_uv), "STRATUM_NET_LOG": str(_uv.parent / "net.log")},
+                 timeout=120, check=False)
+    ok("T118-outside-the-whole-script-prints-the-row", _w.returncode == 0
+       and "## notes outside the vault's folders\nNOTE\tmy-notes/\t1 note, not saved yet. " in _w.stdout,
+       (_w.stdout + _w.stderr)[-600:])
+    shutil.rmtree(_uv / "my-notes")
+    for _f in ("mixed/a.md", "mixed/b.md", "mixed/off/c.md"):
+        _put(_f)
+    _w = _named("mixed", "1 note, not saved yet. ")
+    _fgit(_uv, "add", "-f", "mixed/b.md")
+    ok("T119-ignored-notes-are-not-counted-but-a-saved-one-is", _w and _named("mixed", "2 notes, "), _told())
+    _fgit(_uv, "rm", "-q", "--cached", "mixed/b.md")
+    shutil.rmtree(_uv / "mixed")
+    _put(f"{_ar}/{_ar}.md")
+    ok("T120-ignored-an-arabic-folder-is-still-named", _named(_ar, "1 note, not saved yet. "), _told())
+    shutil.rmtree(_uv / _ar)
+    for _f in ("Old Vault/a.md", "Old Vault/sub/b.md"):
+        _put(_f)
+    _fgit(_uv / "Old Vault", "init", "-q")
+    _w = _named("Old Vault", "2 notes")
+    _fgit(_uv / "Old Vault", "add", "-A")
+    _fgit(_uv / "Old Vault", "commit", "-q", "-m", "c", when=_unow)
+    ok("T121-ignored-an-old-vault-with-its-own-git-is-still-named", _w and _named("Old Vault", "2 notes"), _told())
+    _fgit(_uv, "add", "-A")
+    _fgit(_uv, "commit", "-q", "-m", "c", when=_unow)
+    ok("T122-ignored-the-same-after-the-vault's-own-save", "\tOld Vault/\t2 notes" in _told(), _told())
+    _put(".gitignore", "/secret/\nvenv/\nnode_modules/\n/Old Vault/\n")
+    _fgit(_uv, "rm", "-q", "--cached", "Old Vault")
+    ok("T123-ignored-an-old-vault-that-the-owner-ignores", _told() == "", _told())
+    _put("Letters/a.md")
+    _fgit(_uv, "add", "-A")
+    _fgit(_uv, "commit", "-q", "-m", "c", when=_unow)
+    _fgit(_uv, "config", "core.ignorecase", "true")
+    (_uv / "Letters").rename(_uv / "l")
+    (_uv / "l").rename(_uv / "letters")
+    ok("T124-ignored-a-folder-renamed-in-case-only-is-still-named", "\tletters/\t1 note. " in _told(), _told())
+    (_uv / "letters/a.md").rename(_uv / "letters/n")
+    (_uv / "letters/n").rename(_uv / "letters/A.md")
+    ok("T125-ignored-so-is-a-note-renamed-in-case-only", "\tletters/\t1 note. " in _told(), _told())
+    shutil.rmtree(_uv / "letters")
+    ok("T126-ignored-the-two-forms-of-a-letter-are-one",
+       S._as_git_says(_U(r"e\u0301/\u0627\u0654.md")) == S._as_git_says(_U(r"\u00c9/\u0623.md")), "")
+    _put("my-notes/Old Vault/a.md")
+    _put("my-notes/Old Vault/sub/b.md")
+    _fgit(_uv / "my-notes/Old Vault", "init", "-q")
+    _w = _named("my-notes", "2 notes")
+    _fgit(_uv / "my-notes/Old Vault", "add", "-A")
+    _fgit(_uv / "my-notes/Old Vault", "commit", "-q", "-m", "c", when=_unow)
+    _fgit(_uv, "add", "-A")
+    _fgit(_uv, "commit", "-q", "-m", "c", when=_unow)
+    ok("T128-ignored-an-old-vault-with-its-own-git-deeper-in-a-new-folder", _w and "\tmy-notes/\t2 notes" in _told(),
+       (_w, _told()))
+    if os.name != "nt":   # Windows takes no star in a name
+        _put("ab/a.md")
+        _fgit(_uv, "add", "-A")
+        _fgit(_uv, "commit", "-q", "-m", "c", when=_unow)
+        _put("a*/a.md")
+        ok("T129-outside-a-star-in-a-name-is-not-a-pattern", "\ta*/\t1 note, not saved yet. " in _told(_ulater),
+           _told(_ulater))
+        shutil.rmtree(_uv / "a*")
+    if sys.platform == "linux":   # the only system here that takes a name in an old code page
+        _w = os.fsdecode(b"\xe6\xd5\xdd")
+        (_uv / _w).mkdir()
+        (_uv / _w / f"{_w}.md").write_text("x\n", encoding="utf-8")
+        ok("T127-ignored-a-name-in-an-old-code-page-is-still-named",
+           "\t1 note, not saved yet. " in _told(_ulater), ascii(_told(_ulater)))
+finally:
+    shutil.rmtree(_uv.parent, ignore_errors=True)
 
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)

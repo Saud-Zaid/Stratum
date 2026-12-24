@@ -5,27 +5,170 @@
 # S19b T-3: with `team mode: yes` in AI-Agent/owner.md, a push to main or master is refused (exit 1) before anything
 # else; the member pushes to member/<github user> and opens a pull request. --no-verify, the GitHub web editor and a
 # phone skip this hook: the lead's check (T-4) finds those later.
+# Team mode also writes one git setting at a push from main or master, so that a plain `git push` goes to the member
+# branch while `git pull` still follows main: remote.<name>.push = refs/heads/main:refs/heads/member/<user>. The hook
+# corrects or removes only a value of that form, when the user or the mode changed. The team lead may create main once,
+# on a remote that has none.
 HOOKDIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
 ROOT="$(git rev-parse --show-toplevel)" || exit 1
 cd "$ROOT" || exit 1
-. "$HOOKDIR/stratum-hooklib.sh" || exit 1
-team="$(stratum_owner_value 'team mode' | tr 'A-Z' 'a-z')"
-if [ "$team" = yes ]; then
-  user="$(stratum_owner_value 'github user')"
-  case "$user" in '' | '(ask)' | none) user='<your github user>' ;; esac
-  while read -r _lref _lsha rref _rsha; do
-    case "$rref" in
-      refs/heads/main | refs/heads/master)
-        echo "stratum: team mode refuses a push to ${rref#refs/heads/}. Push to member/$user instead (git push origin HEAD:member/$user) and open a pull request." >&2
-        exit 1
-        ;;
-    esac
-  done
+# The library beside this hook holds the check for local notes: with none, or an older one, the push stops (SHW-T05).
+if [ -f "$HOOKDIR/stratum-hooklib.sh" ]; then . "$HOOKDIR/stratum-hooklib.sh"; fi
+if ! command -v stratum_privacy >/dev/null 2>&1; then
+  echo "error: the push is stopped: $HOOKDIR/stratum-hooklib.sh is missing or from an older release, and without it a" \
+    "note marked privacy: local could go up. Nothing is lost. fix: copy the whole .githooks folder of your release there" \
+    "(it is in full.zip), or, if .githooks in your vault is whole, run: git config core.hooksPath .githooks" >&2
+  exit 1
 fi
-[ -f .stratum-project ] || exit 0
-[ -f AI-Agent/scripts/project_repo.py ] || exit 0
+
+# A settings value as owner_settings.py takes a GitHub user: no backticks, lower case, «(ask)» and none as not set.
+plain_value() {
+  _v=$(printf '%s' "$1" | tr -d '\r' |
+    sed -E 's/[[:blank:]]+$//; s/^`+//; s/`+$//; s/^[[:blank:]]+//; s/[[:blank:]]+$//' | tr 'A-Z' 'a-z')
+  case "$_v" in none | '(ask)') _v='' ;; esac
+  printf '%s' "$_v"
+}
+
+# The member's user, from owner.local.md alone: in team mode owner.md holds the lead's answers, not the member's.
+team_user() {
+  [ -f AI-Agent/owner.local.md ] || return 0
+  _line=$(sed -n -E \
+    's/^- github user(([[:blank:]]*\([^)]*\))[^:]*|[[:blank:]][^:]*)?:[[:blank:]]*(.*)$/\3/p' \
+    AI-Agent/owner.local.md | head -n 1)
+  plain_value "$_line"
+}
+
+# The exact name of a branch under <remote>/member/ that is the user in any case; nothing when there is none.
+member_branch() {
+  git for-each-ref --format='%(refname)' "refs/remotes/$1/member/" | while IFS= read -r _ref; do
+    _found=${_ref#"refs/remotes/$1/member/"}
+    if [ "$(printf '%s' "$_found" | tr 'A-Z' 'a-z')" = "$2" ]; then
+      printf '%s' "$_found"
+      break
+    fi
+  done
+}
+
+# True when git's input has a line that writes the remote branch $1.
+goes_to() {
+  printf '%s\n' "$lines" | {
+    while read -r _l _a _r _b; do
+      [ "$_r" = "$1" ] && exit 0
+    done
+    exit 1
+  }
+}
+
+# True when every line of git's input sends the local branch $1, or there is no line.
+sends_only() {
+  printf '%s\n' "$lines" | {
+    while read -r _l _a _r _b; do
+      [ -z "$_l" ] || [ "$_l" = "refs/heads/$1" ] || exit 1
+    done
+    exit 0
+  }
+}
+
+# Say that a plain push to $1 leaves the current commit on this machine. Silent when a branch of the remote holds that
+# commit, as this clone last saw it, or when this push sends it inside the source. Reads plain_push_setting's values.
+say_left_behind() {
+  [ "$_current" != "$_source" ] && sends_only "$_source" || return 0
+  [ -z "$(git for-each-ref --count=1 --contains HEAD "refs/remotes/$1")" ] || return 0
+  [ -z "$lines" ] || ! git merge-base --is-ancestor HEAD "refs/heads/$_source" 2>/dev/null || return 0
+  echo "stratum: a plain git push sends $_source to member/$_old;" \
+    "${_current:-the commit you are on} was not pushed." >&2
+}
+
+# Set, correct or remove remote.<name>.push. Ends the hook when this push still aimed at a branch that no longer fits.
+plain_push_setting() {
+  git config --get "remote.$1.url" >/dev/null || return 0
+  _value=$(git config --get-all "remote.$1.push")
+  _current=$(git symbolic-ref -q --short HEAD)
+  if [ -z "$_value" ]; then
+    [ -n "$name" ] || return 0
+    case "$_current" in main | master) ;; *) return 0 ;; esac
+    git config "remote.$1.push" "refs/heads/$_current:refs/heads/member/$name"
+    echo "stratum: a plain git push now sends $_current to member/$name; git pull still follows $_current." >&2
+    return 0
+  fi
+  [ "$(printf '%s\n' "$_value" | wc -l)" -eq 1 ] || return 0
+  case "$_value" in
+    refs/heads/main:refs/heads/member/?* | refs/heads/master:refs/heads/member/?*) ;;
+    *) return 0 ;; # not the form this hook writes: the member's own
+  esac
+  _source=${_value%%:*}
+  _source=${_source#refs/heads/}
+  _old=${_value#*:refs/heads/member/}
+  if [ "$team" = yes ]; then
+    # With no user there is nothing to correct the setting by: a git worktree has no owner.local.md.
+    if [ -z "$user" ] || [ "$(printf '%s' "$_old" | tr 'A-Z' 'a-z')" = "$user" ]; then
+      say_left_behind "$1"
+      return 0
+    fi
+  fi
+  if [ -n "$name" ]; then
+    git config "remote.$1.push" "refs/heads/$_source:refs/heads/member/$name"
+    _msg="stratum: a plain git push now sends $_source to member/$name, not to member/$_old"
+  else
+    git config --unset "remote.$1.push"
+    _msg="stratum: removed the setting that sent a plain git push to member/$_old"
+  fi
+  if goes_to "refs/heads/member/$_old"; then
+    echo "$_msg; push again." >&2
+    exit 1
+  fi
+  echo "$_msg." >&2
+}
+
+team="$(stratum_owner_value 'team mode' | tr 'A-Z' 'a-z')"
+lines="$(cat)" # git's input, one line per ref: <local ref> <local object> <remote ref> <remote object>
+user=''
+name=''
+if [ "$team" = yes ]; then
+  user="$(team_user)"
+  if [ -n "$user" ] && git check-ref-format "refs/heads/member/$user"; then
+    name="$(member_branch "$1" "$user")"
+    name=${name:-$user}
+  fi
+fi
+plain_push_setting "$1" # before the refusal, so a refused first push still leaves the setting
+if [ "$team" = yes ]; then
+  mine=${name:-'<your github user>'}
+  founds=''
+  while read -r _lref _lsha rref rsha; do
+    case "$rref" in
+      refs/heads/main)
+        case "$rsha" in
+          *[!0]*) ;; # origin has a main: refused below
+          ?*)
+            lead="$(plain_value "$(stratum_owner_value 'team lead')")"
+            if [ -n "$name" ] && [ "$user" = "$lead" ]; then
+              founds=yes
+              continue
+            fi
+            why="only the team lead (${lead:-none is set in AI-Agent/owner.md}) creates main"
+            [ -n "$user" ] || why="$why; set github user in AI-Agent/owner.local.md to your GitHub user"
+            echo "stratum: team mode: $why. Push to member/$mine instead and open a pull request." >&2
+            exit 1
+            ;;
+        esac
+        ;;
+      refs/heads/master) ;;
+      *) continue ;;
+    esac
+    echo "stratum: team mode refuses a push to ${rref#refs/heads/}. Push to member/$mine instead (git push origin HEAD:member/$mine) and open a pull request." >&2
+    exit 1
+  done <<EOF
+$lines
+EOF
+  if [ -n "$founds" ]; then
+    echo "stratum: the team lead ($user) founds main with this push." >&2
+    echo "stratum: if a member branch was pushed before, set main as the default branch in the repository's settings on GitHub." >&2
+  fi
+fi
+VAULT="$ROOT"
 PYTHONUTF8=1
-export PYTHONUTF8
+export VAULT PYTHONUTF8
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export PATH
 if [ -x .venv/bin/python ]; then
@@ -35,6 +178,10 @@ elif [ -x .venv/Scripts/python.exe ]; then
 else
   PY=AI-Agent/vault-python
 fi
+# SHW-T05, for every vault: a push that carries the text or the name of a note marked `privacy: local` is refused.
+printf '%s\n' "$lines" | stratum_privacy push "$PY" AI-Agent/scripts/privacy_local.py push-check "$1" "$2" || exit 1
+[ -f .stratum-project ] || exit 0
+[ -f AI-Agent/scripts/project_repo.py ] || exit 0
 # S16d K1: the check exits 3 only to block; any other nonzero exit (a crash) warns and the push goes on.
 "$PY" AI-Agent/scripts/project_repo.py --vault "$ROOT" push-check "$1" "$2"
 rc=$?

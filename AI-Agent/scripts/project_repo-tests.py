@@ -21,6 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import privacy_local as PL  # noqa: E402
 import project_repo as PR  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -229,6 +230,29 @@ ok(
     (out, git(w / "01-Projects/Urban", "log")),
 )
 
+# T13b (SHW-T05): a folder that holds a local file is not adopted; the refusal names it
+w = vault()
+note = w / "01-Projects/Urban/notes/health.md"
+note.write_text("---\ntype: note\nprivacy: local\n---\nmine\n", encoding="utf-8")
+before = (git(w, "ls-files"), PR.tree_hash(w / "01-Projects/Urban"))
+rc, out = cli(w, "adopt", "01-Projects/Urban", "--apply", "--confirm", "Urban")
+ok(
+    "T13b-a-folder-with-a-local-note-is-refused-by-name",
+    rc != 0
+    and "01-Projects/Urban/notes/health.md" in out
+    and not (w / "01-Projects/Urban/.git").exists()
+    and (git(w, "ls-files"), PR.tree_hash(w / "01-Projects/Urban")) == before,
+    (rc, out),
+)
+note.unlink()
+scan = w / "01-Projects/Urban/scan.pdf"
+scan.write_bytes(b"%PDF")
+exclude = w / ".git/info/exclude"
+exclude.parent.mkdir(exist_ok=True)
+exclude.write_text(PL.write_block("", ["01-Projects/Urban/scan.pdf"]), encoding="utf-8")
+rc, out = cli(w, "adopt", "01-Projects/Urban")
+ok("T13c-a-listed-attachment-is-refused-too", rc != 0 and "01-Projects/Urban/scan.pdf" in out, (rc, out))
+
 # T14-T16: doctor (P6/P7): an unmarked nested .git, the link guard, people named apart, frontmatter not counted, off
 (v / "03-Resources/clone").mkdir(parents=True)
 git(v / "03-Resources/clone", "init", "-q")
@@ -365,7 +389,9 @@ ok(
     and len(bl) == 1
     and "git remote add origin" in bl[0]
     and "push without asking" in bl[0]
-    and " no " in bl[0],
+    and " no " in bl[0]
+    and "privacy: local" in bl[0]
+    and "ask the owner whether that repository is private" in bl[0],
     (rc, bl),
 )
 rc, bl = backup_lines(v, OWN.format(push="yes", backup="git@example.invalid:sam/vault.git"))
@@ -496,6 +522,44 @@ ok(
     and "bp-capstone/SKILL.md" in suggested(out),
     suggested(out),
 )
+
+# SHW-T06 step 7: the first branch of a project repository is main, whatever git's own default is
+home = Path(tempfile.mkdtemp(prefix="pr-home-"))
+TMP.append(home)
+(home / ".gitconfig").write_text("[init]\n\tdefaultBranch = master\n", encoding="utf-8")
+before_env = {k: ENV.get(k) for k in ("HOME", "XDG_CONFIG_HOME")}
+ENV.update(HOME=str(home), XDG_CONFIG_HOME=str(home))
+
+
+def branch(p: Path) -> str:
+    return git(p, "symbolic-ref", "--short", "HEAD").strip()
+
+
+probe = home / "probe"
+git(home, "init", "-q", str(probe))
+ok("B0-git-alone-would-name-it-master", branch(probe) == "master", branch(probe))
+v = vault()
+rc, out = cli(v, "new", "01-Projects/fresh")
+ok("B1-new-names-the-first-branch-main", rc == 0 and branch(v / "01-Projects/fresh") == "main", out)
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--apply", "--confirm", "Urban")
+ok("B2-adopt-of-a-folder-with-no-git-names-it-main", rc == 0 and branch(v / "01-Projects/Urban") == "main", out)
+v = vault()
+rc, out = cli(v, "adopt", "01-Projects/Urban", "--keep-history", "--apply", "--confirm", "Urban")
+u = v / "01-Projects/Urban"
+ok(
+    "B3-adopt-with-keep-history-names-it-main-and-carries-the-split",
+    rc == 0 and branch(u) == "main" and git(u, "rev-list", "--count", "main").strip() == "3",
+    (out, git(u, "branch", "-a")),
+)
+for label, extra in (("plain", []), ("keep-history", ["--keep-history"])):
+    v = vault()
+    u = v / "01-Projects/Urban"
+    git(u, "init", "-q")
+    git(u, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    rc, out = cli(v, "adopt", "01-Projects/Urban", *extra, "--apply", "--confirm", "Urban")
+    ok(f"B4-a-folder-with-its-own-git-keeps-its-branch-{label}", rc == 0 and branch(u) == "trunk", (out, branch(u)))
+for k, val in before_env.items():
+    ENV.pop(k, None) if val is None else ENV.update({k: val})
 
 for t in TMP:
     shutil.rmtree(t, ignore_errors=True)

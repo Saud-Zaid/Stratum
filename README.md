@@ -7,18 +7,18 @@ A notes and projects folder your AI agent keeps in order: every change is checke
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 [![Obsidian optional, 1.15.1 or later](https://img.shields.io/badge/Obsidian-optional%2C%20%E2%89%A5%201.15.1-7c3aed)](GETTING-STARTED.md)
 
-Stratum is a ready-made folder for your notes and projects, kept in order by an AI agent such as Claude Code, Cursor or Gemini CLI. You talk to the agent; it runs the commands and reads the error messages, so you never need to. Your notes stay plain Markdown files: open them in [Obsidian](https://obsidian.md) if you like, or in any editor. Obsidian is only a window; the agent does not need it.
+Stratum is a ready-made folder (a vault) for your notes and projects, kept in order by an AI agent such as Claude Code, Cursor or Gemini CLI. You talk to the agent; it runs the commands and reads the error messages, so you never need to. Your notes stay plain Markdown files: open them in [Obsidian](https://obsidian.md) if you like, or in any editor. Obsidian is only a window; the agent does not need it.
 
-- **Your agent sorts your notes.** Say «Sort the notes in my-notes» and it moves each one into Projects (work with an end), Areas (ongoing parts of your life), Resources (reference) or Archive (done), adds properties at the top, keeps the links between them working, and changes no word of your text. A note it cannot place waits in the inbox. It lists every move, and «Undo the sort» puts the folder back as it was.
+- **Your agent sorts your notes.** Say «Sort my-notes into the vault folders. Show me the plan first.» After your yes it saves the notes, then moves them into Projects (work with an end, each in its own folder), Areas (ongoing parts of your life), Resources (reference) or Archive (done), adds properties and keeps their links working. A note it cannot place waits in the inbox. «Undo the sort» puts them back in `my-notes`. A file it renamed with your yes keeps that name.
 
 - **Every change is checked before it is saved.** If the agent leaves out a note's properties (frontmatter), pastes an API key into a note, or adds hidden characters, the save is refused and the agent is told what to fix.
-- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden `.git` folder inside the `stratum` folder, so a new agent session can bring them back too. If a task goes wrong halfway, the last saved version still holds every note as it was.
+- **Every saved version is kept, on your computer.** The agent saves a new version of your notes at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden `.git` folder inside the `stratum` folder, so another agent, or a Git app, can bring them back too. If a task goes wrong halfway, the last saved version still holds every note as it was.
 
 The check does not judge what your text says: it catches broken notes, not bad edits, and the saved versions are there for those. The agent's rules forbid it to skip the check; that is a rule it follows, not a lock it cannot open.
 
 **Try it without risk.** Install Stratum as a new folder and copy in a few notes, in your own folders if you like: notes there need no properties, so a missing one gives a warning, not a refusal. Your old notes stay exactly where they are. Your notes remain plain Markdown files, so leaving means copying them back.
 
-> **Beta.** `1.0.0-beta.12` passes its tests on Linux, macOS and Windows. Its own names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.13` passes its tests on Linux, macOS and Windows. Its own names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
@@ -27,28 +27,26 @@ An AI agent that edits your notes is fast, and easy to trust too much: it can br
 **The check refuses a save that:**
 
 - leaves out the frontmatter a note's folder requires, or breaks its YAML;
-- puts an API key, a token or another credential into any note;
-- hides bidirectional control characters, which make text read differently from how it displays;
-- repeats a heading inside one note.
+- puts an API key, a token or another credential into a note; or
+- hides bidirectional control characters, which make text read differently from how it displays.
 
-Broken links and overlong sections are listed as warnings and do not block.
+Broken links, repeated headings and overlong sections are listed as warnings and do not block.
 
 The agent talks to you in the language and dialect you choose, Arabic included.
 
 ## What you will see
 
-You get seven ready folders (use them or your own) and, in Obsidian, a dashboard, twelve templates and five capture shortcuts. A real test: an agent told «Sort the notes in my-notes».
+You get seven ready folders (use them or your own) and, in Obsidian, a dashboard, twelve templates and five capture shortcuts. A real test, run twice:
 
 ```text
-Before                         After
-my-notes/garden app plan.md    01-Projects/garden app plan.md
-my-notes/stuff/watering idea.md  01-Projects/watering idea.md
-my-notes/health.md             02-Areas/health.md
-my-notes/old/journal-jan.md    04-Archive/journal-jan.md
-my-notes/untitled 2.md         00-Inbox/untitled 2.md
+Before                       After
+my-notes/garden app plan.md  01-Projects/garden-app/notes/garden app plan.md
+my-notes/health.md           02-Areas/health.md
+my-notes/old/journal-jan.md  04-Archive/journal-jan.md
+my-notes/untitled 2.md       00-Inbox/untitled 2.md
 ```
 
-All 12 notes kept every word and no link broke. That was 12 notes; with hundreds, sort a folder at a time.
+Both times all 14 notes kept every word and no link broke. In one run the agent removed two properties of a note and said so only later.
 
 <details><summary>What the agent sees when a save is refused</summary>
 
@@ -72,28 +70,30 @@ The agent reads this list and fixes the note; you do not need to.
 
 ## Quickstart
 
-**The easy way:** paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». Then keep talking to the agent; open the folder in Obsidian only to browse it.
+**The easy way:** paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». Keep the `stratum` folder out of OneDrive, Dropbox and iCloud. Then keep talking to the agent; open the folder in Obsidian only to browse it.
 
 **What it puts on your computer.** Git keeps the saved versions; uv installs the Python that Stratum's scripts run on. Stratum's own runtime sits in a `.venv` folder inside the `stratum` folder. To remove Stratum, copy your notes out and delete the folder; Git, uv and uv's downloads stay unless you remove them.
 
 <details><summary>For the agent: requirements and commands</summary>
 
-**Requirements:** Git and [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.13 for you). Install Git or uv if missing. The first setup needs the network; later runs work offline. Obsidian **>= 1.15.1** is optional: it adds a dashboard, templates and capture shortcuts.
+**Requirements:** Git 2.28 or newer and [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.13). Setup prints the install line for a missing one. The first setup needs the network. Obsidian **>= 1.15.1** is optional: it adds a dashboard, templates and capture shortcuts.
+
+Clone it where it will stay, not in a temporary or synced folder.
 
 ```sh
 git clone https://github.com/Saud-Zaid/Stratum.git stratum
 cd stratum
-./setup.sh
+sh setup.sh
 ```
 
-On Windows, run `setup.ps1` in PowerShell (or `setup.cmd`) instead. You will see `setup: done.` at the end. A [plugin](#plugins) it cannot fetch is listed with its retry command; setup still finishes. To install from a release's `full.zip` instead of a clone, follow «Installing from the release zip» in [GETTING-STARTED.md](GETTING-STARTED.md).
+On Windows run `.\setup.cmd` instead (`setup.ps1` alone needs `powershell -ExecutionPolicy Bypass -File .\setup.ps1`). It ends with `setup: done`. To look for faults later, run `sh setup.sh --check`; it changes nothing. For a `full.zip` install, see [GETTING-STARTED.md](GETTING-STARTED.md).
 
 </details>
 
 1. If you use Obsidian, choose **Open folder as vault** and pick the `stratum` folder. Stratum is its own vault: do not copy it into one you already use.
 2. Start your agent in the folder. In its first session it asks the questions in `AI-Agent/owner.md` (your name, reply language, whether it may keep a backup copy online, and where; answer «none» to keep everything on your computer) before any other work. See «Your first session with an agent» in [GETTING-STARTED.md](GETTING-STARTED.md).
 
-**Your existing notes.** Your old notes stay where they are. Copy your notes into `00-Inbox/` or into folders of your own: they are accepted without properties, and links between them keep working while the file names stay the same. Then ask the agent to sort them, and work in the new folder from then on; the old one is your backup. If you use Obsidian, its settings do not come along; add your plugins from its settings, as in any vault.
+**Your existing notes** stay where they are. Copy them into `00-Inbox/` or folders of your own: they need no properties, and links between them work while file names stay. Then ask the agent to sort them, and work in the new folder from then on; the old one is your backup. If you use Obsidian, its settings do not come along; add your plugins from its settings.
 
 ## What is inside
 
@@ -109,7 +109,7 @@ Obsidian users get thirteen plugins; without Obsidian they do nothing.
 
 <details><summary>How the plugins are installed</summary>
 
-Thirteen plugins are enabled: twelve from Obsidian's community list and `stratum-iso-dates`, written for Stratum. `install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. `mcp-tools-istefox` ships **disabled** ([Agent Capabilities](03-Resources/Agent-Capabilities.md)).
+Setup installs fourteen plugins and enables thirteen: twelve from Obsidian's community list and `stratum-iso-dates`, written for Stratum. `install_plugins.py` fetches each plugin over HTTPS and checks its SHA-256 against `.obsidian/plugins.lock.json`. `mcp-tools-istefox` ships **disabled** ([Agent Capabilities](03-Resources/Agent-Capabilities.md)).
 
 Each plugin is listed in the [user guide](03-Resources/Second-Brain-User-Guide.md#installed-plugins).
 

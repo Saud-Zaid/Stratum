@@ -29,7 +29,7 @@ Before executing any modification, assess the operation's blast radius:
 
 ## Structure of a Task-Spec Note
 
-When executing High blast radius work, create a task specification in `01-Projects/` using `Templates/Task-Spec.md`. Key sections:
+When executing High blast radius work, create a task specification from `Templates/Task-Spec.md`: in `notes/` of the project the work belongs to, or in `00-Inbox/` when it belongs to none. Key sections:
 
 ### 1. Scope & Anti-Goals
 - **Target Files:** Exhaustive whitelist of files permitted to be touched.
