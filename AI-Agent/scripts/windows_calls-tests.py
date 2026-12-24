@@ -9,7 +9,9 @@ A use is guarded when Windows never reaches it: an import inside a `try` that ca
 `os.name`, `sys.platform` or `hasattr`, read for the side Windows takes. A guard the scan cannot follow is named in
 FOLLOWED_BY_HAND with its reason.
 
-It sees missing names only. Text encodings, mode bits, a file held open, quoting, a script that Windows does not start,
+It also reports a path glued to `file://`: on Windows its backslashes break the address, and as_uri() writes it right.
+
+It sees no more than that. Text encodings, mode bits, a file held open, quoting, a script that Windows does not start,
 short paths and line ends are other kinds of Windows fault, and it is blind to them.
 Usage: AI-Agent/vault-python AI-Agent/scripts/windows_calls-tests.py"""
 
@@ -21,6 +23,7 @@ import os
 import signal
 import sys
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
@@ -248,6 +251,26 @@ def unguarded(source: str) -> list[tuple[int, str]]:
     return [(u.line, u.name) for u in Scan(source).uses() if missing(u.name) and not u.guarded]
 
 
+def glued(source: str) -> list[int]:
+    """The lines where a value follows `file://` directly, in an f-string or by `+`."""
+    pairs = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            pairs += [(a, b) for a, b in pairwise(node.values) if isinstance(b, ast.FormattedValue)]
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            pairs.append((node.left, node.right))
+    return [a.lineno for a, _ in pairs if isinstance(a, ast.Constant) and str(a.value).endswith("file://")]
+
+
+def test_the_addresses(files: dict[str, Path]) -> None:
+    wrong = ('x = f"[url file://{p}/public]"\n', 'x = "file://" + p\n')
+    right = ('x = f"[url {p.as_uri()}]"\n', 'x = "file:///etc/passwd"\n', 'x = f"see file:// and {p}"\n')
+    ok("T12-a-path-glued-to-file-is-reported", [glued(w) for w in wrong] == [[1], [1]], wrong)
+    ok("T13-as-uri-and-a-plain-address-are-not", not [r for r in right if glued(r)], right)
+    bad = [f"{rel}:{line}" for rel, path in files.items() for line in glued(path.read_text(encoding="utf-8"))]
+    ok("T14-no-shipped-file-glues-a-path-to-file", files and not bad, bad)
+
+
 def test_the_scan() -> None:
     ok("T01-a-bare-call-is-reported-with-its-line", unguarded("import os\n\nos.pread(1, 2, 3)\n") == [(3, "os.pread")])
     ok("T02-under-hasattr-it-is-not", not unguarded('import os\nif hasattr(os, "pread"):\n    os.pread(1, 2, 3)\n'))
@@ -309,6 +332,7 @@ def main() -> int:
         test_the_list(Path(folder))
     files = shipped()
     test_the_release(files)
+    test_the_addresses(files)
     failed = [r for r in R if not r[1]]
     for name, passed, got in R:
         print(("PASS " if passed else "FAIL ") + name + ("" if passed else f" -> {got}"))

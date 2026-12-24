@@ -927,7 +927,7 @@ class World:
         self.mine = box.dir / "mine.git"
         for repo in (self.public, self.mine):
             box.git(box.dir, "init", "-q", "--bare", "-b", "main", str(repo))
-        put(box.config, f'[url "file://{box.dir}/public"]\n\tinsteadOf = {PUBLIC}\n')
+        put(box.config, f'[url "{(box.dir / "public").as_uri()}"]\n\tinsteadOf = {PUBLIC}\n')
         seed = box.unpack("seed")
         for rel in EXECUTABLE:
             (seed / rel).chmod(0o755)
@@ -979,13 +979,14 @@ class World:
 
 def git_in(world: World, vault: Path, *lines: str) -> None:
     for line in lines:
-        world.box.git(vault, *line.format(mine=world.mine, public=PUBLIC).split())
+        world.box.git(vault, *(word.format(mine=world.mine, public=PUBLIC) for word in line.split()))
 
 
 def third_remote(world: World, vault: Path) -> None:
     third = world.box.dir / "third.git"
     world.box.git(world.box.dir, "init", "-q", "--bare", str(third))
-    git_in(world, vault, f"remote add third {third}", "config branch.main.pushRemote third")
+    world.box.git(vault, "remote", "add", "third", str(third))
+    git_in(world, vault, "config branch.main.pushRemote third")
 
 
 DONE = (
@@ -1451,7 +1452,7 @@ def c23_the_origin_has_the_token() -> None:
     put(
         world.box.config,
         world.box.config.read_text(encoding="utf-8")
-        + f'[url "file://{world.box.dir}/"]\n\tinsteadOf = https://me:s3cr3t@host.test/\n',
+        + f'[url "{world.box.dir.as_uri()}/"]\n\tinsteadOf = https://me:s3cr3t@host.test/\n',
     )
     vault, _ = start(world, lambda w: w.clone(), ())
     world.box.git(vault, "remote", "set-url", "origin", "https://me:s3cr3t@host.test/mine.git")

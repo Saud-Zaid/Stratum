@@ -925,7 +925,7 @@
     },
     "AI-Agent/scripts/vault_doctor-tests.py": {
       "policy": "replace",
-      "sha256": "9ae578b193b9060314b74ff9e9eb6aea63b625d305eed48e1a7f5628bd67dd44"
+      "sha256": "f6a23ed24cd320cbce0311374295356322a335f4e5632900e44bb54eeb0f4d4e"
     },
     "AI-Agent/scripts/vault_doctor.py": {
       "policy": "replace",
@@ -973,7 +973,7 @@
     },
     "AI-Agent/scripts/windows_calls-tests.py": {
       "policy": "replace",
-      "sha256": "1a7e020908711b4878fa4ebfe0688805a513935e7e8eda43c653b8d796eaab34"
+      "sha256": "6c99bb9170059f2eb5a9fdd3c6d622694135c4c29dd80be1e1d5bbf94dcab7fb"
     },
     "AI-Agent/skills/README.md": {
       "policy": "replace",
