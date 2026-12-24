@@ -122,12 +122,15 @@ class Trial:
             self.lost.add(name)
             self.check(f"{name}: {type(e).__name__}: {e}", False)
 
-    def run(self, command: list[str], cwd: Path, want: int | None = 0, **env: str) -> Result:
-        """Run a command, print it with its output, and raise when its exit code is not the wanted one."""
+    def run(self, command: list[str], cwd: Path, want: int | None = 0, **env: str | None) -> Result:
+        """Run a command, print it with its output, and raise when its exit code is not the wanted one.
+
+        A variable given as None is not there for the command.
+        """
         r = subprocess.run(
             [str(c) for c in command],
             cwd=cwd,
-            env={**self.env, **env},
+            env={k: v for k, v in {**self.env, **env}.items() if v is not None},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -491,7 +494,8 @@ class Update:
         t.git(vault, "add", "-A")
         t.git(vault, "commit", "-q", "-m", "the release as installed")
         t.say(f"setup command: {' '.join(SETUP)}")
-        setup(t, vault)
+        # beta.12's setup.cmd fails under PowerShell 7, which these jobs run in; this tree's gets the variable as it is
+        t.run(SETUP, vault, **{k: None for k in t.env if k.upper() == "PSMODULEPATH"})
 
     def first_notes(self) -> None:
         """An ordinary and a private note, two lines in the release's own files, and a push."""

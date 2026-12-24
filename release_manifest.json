@@ -75,11 +75,11 @@
     },
     ".github/scripts/member_trial.py": {
       "policy": "replace",
-      "sha256": "0841be1d00caa5441fdeb1df7201853c17b7f44720a741f0c920f2b0aa49f847"
+      "sha256": "a89ceff30325225f7e2f417cc1bc68f90e3b4265b654b985a5e565dace0448ba"
     },
     ".github/workflows/ci.yml": {
       "policy": "replace",
-      "sha256": "05c017f2b2907160b22db4f31617554473f04d5eca586099a12fbcfa78ee552c"
+      "sha256": "5f522047deb43dca8def238a5ad0f9092e03a8451aba7f19be74506a1290b1ff"
     },
     ".github/workflows/pr-title.yml": {
       "policy": "replace",
@@ -709,7 +709,7 @@
     },
     "AI-Agent/scripts/member_trial-tests.py": {
       "policy": "replace",
-      "sha256": "e1c74641f7595dfbc9e5aa5c1ab723fabb316e1496b9139fef8bd9aab2e9627f"
+      "sha256": "bd078f3faa28276b0861532c80316bcef14299524f608012b2771099d9d16242"
     },
     "AI-Agent/scripts/migrations/notes/.gitkeep": {
       "policy": "replace",
@@ -973,7 +973,7 @@
     },
     "AI-Agent/scripts/windows_calls-tests.py": {
       "policy": "replace",
-      "sha256": "d0addfb3f21f55b4ab3c1b2e1f21ed980f8b5afaa055f5184e2afd2684b56705"
+      "sha256": "f0d2f6797419e6f34451f3dbfdb5f71ba5f42329c89f003eb1205e9fbdb865e7"
     },
     "AI-Agent/skills/README.md": {
       "policy": "replace",
@@ -1274,7 +1274,7 @@
     },
     "CHANGELOG.md": {
       "policy": "replace",
-      "sha256": "3ba75e25f3cc849e414e39eb00a7c789fc9bdbf9587739242efa4645efbf39c4"
+      "sha256": "32482a5d7449125ad8c32fb218b4d2026accffe22f68e82a2ed6e5ed4f8488eb"
     },
     "CITATION.cff": {
       "policy": "replace",
@@ -1414,7 +1414,7 @@
     },
     "setup.cmd": {
       "policy": "replace",
-      "sha256": "0d5e9f834731a420c8a16057377bfce07ad5ea065b75f593c0d2dbedcb842873"
+      "sha256": "808992ae88406cc32f85cfa2511fa3171e66df6539df6bbb86b58e1f495af109"
     },
     "setup.ps1": {
       "policy": "replace",

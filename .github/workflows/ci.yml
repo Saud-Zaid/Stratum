@@ -217,7 +217,8 @@ jobs:
       - name: Pack a next version N+1 from the same tree, with one changed note
         run: |
           mkdir -p "$RUNNER_TEMP/next"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/next"
+          # cd, not tar -C: on Windows tar reads the backslashes of the path as escapes
+          git archive HEAD | (cd "$RUNNER_TEMP/next" && tar -x)
           uv run python - "$RUNNER_TEMP/next" "$RUNNER_TEMP/n1" <<'PY'
           import re, sys
           from pathlib import Path

@@ -51,6 +51,10 @@ UNIX_ONLY = {
 # (file, name): why Windows never reaches it, where the scan cannot tell
 FOLLOWED_BY_HAND = {
     ("AI-Agent/schema/ledger-tests.py", "os.pread"): "takes os.pread away and puts it back only when getattr found it",
+    **{
+        ("AI-Agent/scripts/privacy_local-tests.py", name): "only in wait_at_the_door, called under hasattr(os, 'fork')"
+        for name in ("os.fork", "os.WNOHANG", "os.wait")
+    },
 }
 R: list[tuple[str, bool, object]] = []
 

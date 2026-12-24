@@ -6,6 +6,8 @@
 The trial itself installs a release and runs in the CI. Here its parts meet planted faults: two that do not depend on
 each other, an update that changes nothing, a comparison whose git fails or gives nothing, a download that is wrong.
 The published release is a stand-in on this machine; nothing reaches the network.
+Two faults of the first Windows run are held here as well: what setup.cmd hands on to Windows PowerShell, and a path
+that a workflow gives to tar.
 Usage: AI-Agent/vault-python AI-Agent/scripts/member_trial-tests.py"""
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import http.server
 import importlib.util
 import io
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -188,11 +192,63 @@ def test_start() -> None:
     ok("M15-a-plain-windows-console-can-print-the-log", r.returncode == 1 and M.ARABIC in r.stdout, r)
 
 
+def clears_first(text: str) -> bool:
+    """A setup.cmd that empties PSModulePath, for itself only, before it starts Windows PowerShell."""
+    lines = [line.strip().lower() for line in text.splitlines()]
+    start = next((i for i, line in enumerate(lines) if line.startswith("powershell")), -1)
+    before = lines[: max(start, 0)]
+    return "setlocal" in before and 'set "psmodulepath="' in before[before.index("setlocal") :]
+
+
+def test_setup_cmd(folder: Path) -> None:
+    """Under PowerShell 7, cmd hands its module path on, and Windows PowerShell 5.1 then lacks Get-FileHash."""
+    shipped = HERE.parents[1] / "setup.cmd"
+    text = shipped.read_text(encoding="utf-8")
+    ok("M16-setup-cmd-clears-the-module-path-before-it-starts-powershell", clears_first(text), text)
+    without = "\n".join(line for line in text.splitlines() if "PSModulePath=" not in line)
+    ok("M17-a-setup-cmd-that-does-not-is-seen", not clears_first(without), without)
+    t = M.Trial(folder)
+    t.env["PSModulePath"] = "of-version-7"
+    show = [sys.executable, "-c", "import os; print({k.upper(): v for k, v in os.environ.items()}.get('PSMODULEPATH'))"]
+    (kept, _), (dropped, _) = (
+        logged(lambda: t.run(show, folder)),
+        logged(lambda: t.run(show, folder, PSModulePath=None)),
+    )
+    ok("M18-the-trial-can-leave-a-variable-out", (kept.text.strip(), dropped.text.strip()) == ("of-version-7", "None"))
+    if os.name != "nt":
+        return
+    shutil.copy(shipped, folder / "setup.cmd")
+    M.write(folder / "setup.ps1", "Write-Output $env:PSModulePath\nWrite-Output $args\nexit 3\n")
+    env = {**os.environ, "PSModulePath": str(folder / "of-version-7")}
+    r = subprocess.run([*M.SETUP, "--check"], cwd=folder, env=env, capture_output=True, check=False)
+    good = r.returncode == 3 and b"--check" in r.stdout and b"of-version-7" not in r.stdout
+    ok("M19-on-windows-the-inherited-path-is-gone-and-the-exit-code-comes-back", good, r)
+
+
+def tar_paths(text: str) -> list[str]:
+    """The lines of a workflow that give tar a path of the runner: tar reads the backslashes of a Windows path."""
+    joined = re.sub(r"\\\n\s*", " ", text)
+    code = [line.strip() for line in joined.splitlines() if not line.strip().startswith("#")]
+    path = r"\btar\s[^|;&)]*(RUNNER_TEMP|GITHUB_WORKSPACE|runner\.temp|github\.workspace|TEMP\b|TMP\b)"
+    return [line for line in code if re.search(path, line)]
+
+
+def test_workflows() -> None:
+    files = sorted((SCRIPTS.parent / "workflows").glob("*.yml"))
+    bad = [f"{f.name}: {line}" for f in files for line in tar_paths(f.read_text(encoding="utf-8"))]
+    ok("M20-no-workflow-gives-tar-a-path-of-the-runner", files and not bad, bad)
+    faulty = ('x | tar -x -C "$RUNNER_TEMP/next"', "tar xf ${{ runner.temp }}/a.tar", 'tar -x \\\n  -C "$RUNNER_TEMP"')
+    fine = ('x | (cd "$RUNNER_TEMP/next" && tar -x)', '# tar -C "$RUNNER_TEMP"', 'tar -x; ls "$RUNNER_TEMP"')
+    seen = [len(tar_paths(x)) for x in (*faulty, *fine)]
+    ok("M21-a-workflow-that-does-is-seen", seen == [1, 1, 1, 0, 0, 0], seen)
+
+
 def main() -> int:
-    for test in (test_two_faults, test_update_that_does_nothing, test_comparisons, test_download):
+    for test in (test_two_faults, test_update_that_does_nothing, test_comparisons, test_download, test_setup_cmd):
         with tempfile.TemporaryDirectory(prefix="mtt") as name:
             test(Path(name).resolve())
     test_start()
+    test_workflows()
     failed = [x for x in R if not x[1]]
     for name, passed, got in R:
         print(("PASS " if passed else "FAIL ") + name + ("" if passed else f" -> {ascii(got)}"))

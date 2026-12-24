@@ -50,6 +50,7 @@ All notable changes to this project are documented in this file. The format foll
 - The lead's check no longer reports the release's credential pattern file, links to notes that exist, or the setup commits made before team mode was on. Findings saved by beta.12 are judged again at the next run that reaches GitHub.
 - The plugin line of setup counts plugins and not files: 14 installed, 13 enabled.
 - Setup downloads a damaged tokenizer vocabulary again. Until now you had to delete it by hand.
+- Windows: `.\setup.cmd` works in a PowerShell 7 terminal. Until now it could stop there because Windows PowerShell did not find its own commands, such as `Get-FileHash`.
 - Windows: a note with an Arabic name is moved and its links follow, also when `vault_mv.py` is started with Windows' own Python.
 
 ## [1.0.0-beta.12] - 2026-12-19
