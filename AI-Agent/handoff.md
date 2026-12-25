@@ -21,4 +21,4 @@ The map of where things live, read on demand. The rules that hold in every sessi
 - **Architecture index:** `03-Resources/Core-Vault-Architecture.md`; open it when this list does not answer. Diagrams: `03-Resources/Interactive-Vault-Architecture.md`. Decisions, newest first: `03-Resources/Architecture-Decision-Records.md`.
 - **Schema, skills, traps, scripts:** `AI-Agent/schema/frontmatter.yaml` · `AI-Agent/skills/` · `AI-Agent/traps/` (index `06-MOCs/MOC - Traps.md`) · `AI-Agent/scripts/` (each answers `--help`)
 - **Capabilities and task spec:** `03-Resources/Agent-Capabilities.md` · `Templates/Task-Spec.md`
-- **Jev gate (optional) and setup:** README, "Optional: the Jev decision gate"; `./setup.sh` creates `.venv` and enables the pre-commit hook.
+- **The user says «Report this problem to Stratum»:** do what `docs/report-a-problem.md` says. **Jev gate (optional) and setup:** `docs/jev.md`; `./setup.sh` creates `.venv` and enables the pre-commit hook.

@@ -270,7 +270,8 @@ def t3_member() -> None:
     ok("T3-1-team-mode-refuses-main", r.returncode != 0 and "refs/heads/main" not in remote_refs(bare), r.stderr[-300:])
     ok(
         "T3-2-the-refusal-names-the-member-branch",
-        "member/bob" in r.stderr and r.stderr.count("\n") <= 3,
+        # the hook's own lines alone: git adds one, and on Windows its shell can warn about /tmp
+        "member/bob" in r.stderr and sum(x.startswith("stratum:") for x in r.stderr.splitlines()) <= 2,
         r.stderr[-300:],
     )
     r = push(v, "refs/heads/master")
@@ -1175,6 +1176,9 @@ def setup_run(config_env: dict) -> tuple:
 
 
 def t7_normal() -> None:
+    if os.name == "nt":
+        CASE.skipped.append("SKIP T7-1: on Windows setup.cmd sets the vault up, and setup.sh stops (SHW-T24)")
+        return
     r, d = setup_run({})
     rb = git(d, "config", "core.hooksPath").stdout.strip()
     ok(
@@ -1185,6 +1189,9 @@ def t7_normal() -> None:
 
 
 def t7_other_path() -> None:
+    if os.name == "nt":
+        CASE.skipped.append("SKIP T7-2: on Windows setup.cmd sets the vault up, and setup.sh stops (SHW-T24)")
+        return
     r, d = setup_run(
         {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/elsewhere"}
     )

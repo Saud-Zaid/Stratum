@@ -304,6 +304,39 @@ try:
         U.recent({"checked_at": NOW}, _n + dt.timedelta(hours=23))
         and not U.recent({"checked_at": NOW}, _n + dt.timedelta(hours=25)),
     )
+
+    # SHW-T24: no news of an update while one of the two questions of the first session is open
+    _asked: list = []
+    _get = U.get
+
+    def _counted(*a: object, **k: object) -> tuple[int, bytes]:
+        _asked.append(a)
+        return 0, b""
+
+    def _looks(owner: str, local: str = "") -> tuple[int, str]:
+        """(requests, everything printed) of a run without a feed file, so that it has to ask the network."""
+        root = vault(owner=owner)
+        if local:
+            (root / "AI-Agent/owner.local.md").write_text(local, encoding="utf-8")
+        _asked.clear()
+        _, out, err = run(root)
+        return len(_asked), out + err
+
+    _own = "- name (what should I call you?): {}\n- reply language (for example: English): {}\n"
+    _own += "- update check (once a day): yes\n"
+    _team = _own.format("Lead", "English") + "- team mode (yes or no): yes\n"
+    U.get = _counted
+    try:
+        ok("U11-an-open-name-holds-the-check", _looks(_own.format("(ask)", "English")) == (0, ""))
+        ok("U12-an-open-language-holds-the-check", _looks(_own.format("Sam", "(ask)")) == (0, ""))
+        ok("U13-with-both-answered-the-check-runs", _looks(_own.format("none", "English"))[0] == 1)
+        _other = _own.format("Sam", "English") + "- humanizer (yes or no): (ask)\n"
+        ok("U14-another-open-question-does-not-hold-it", _looks(_other)[0] == 1)
+        ok("U15-a-team-member-without-answers-holds-it", _looks(_team) == (0, ""))
+        _mine = "- name (x): Sam\n- reply language (x): English\n"
+        ok("U16-a-team-member-with-answers-lets-it-run", _looks(_team, _mine)[0] == 1)
+    finally:
+        U.get = _get
 finally:
     for t in TMPS:
         shutil.rmtree(t, ignore_errors=True)

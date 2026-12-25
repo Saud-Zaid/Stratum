@@ -57,6 +57,15 @@ say() {
 
 os=$(uname -s 2>/dev/null || echo Linux)
 
+# Git Bash on Windows: the runtime there is .venv\Scripts, which this script does not make. Its twin does.
+case "$os" in
+  MINGW* | MSYS* | CYGWIN*)
+    say "STOP [windows-shell] setup: on Windows, setup.cmd sets Stratum up. Nothing was changed."
+    say "     fix: ./setup.cmd --install-tools"
+    exit 1
+    ;;
+esac
+
 # The vault is a git repository: without git, setup would finish and every later command would fail (S18 O2).
 # Setup never installs git: it prints the line for this system.
 # A new Mac has a `git` that only stands in for it and fails, so git has to answer, not only be there.
@@ -64,7 +73,10 @@ if ! git --version >/dev/null 2>&1; then
   say "STOP [git-missing] setup: git is required (https://git-scm.com/downloads)"
   case "$os" in
     Darwin) say "     fix: xcode-select --install || brew install git" ;;
-    *) say "     fix: apt-get install git, as administrator (Debian, Ubuntu); dnf install git (Fedora)" ;;
+    *)
+      say "     fix (Debian, Ubuntu): sudo apt-get install git"
+      say "     fix (Fedora): sudo dnf install git"
+      ;;
   esac
   exit 1
 fi
@@ -219,6 +231,7 @@ fi
 if [ "$found" = 3 ] || [ "$status" != 0 ]; then
   echo "setup: done, with the steps above still open."
 else
+  echo "Now tell your agent: Read AGENTS.md and get started."
   echo "setup: done. Run: AI-Agent/vault-python AI-Agent/scripts/state.py"
 fi
 echo "To look for faults at any time: sh setup.sh --check"

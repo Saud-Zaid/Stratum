@@ -14,7 +14,8 @@ stratum_git_in() {
 
 # stratum_has_local <commit|push>: with git alone, true when this vault may hold a local file (privacy: local): the list
 # in info/exclude has an entry, or a tracked or staged note has a line that sets the value. At a push, a path that a
-# local file had before counts too. When git cannot answer, the answer is yes.
+# local file had before counts too. git grep reads no UTF-16, so a note that is no plain text to git counts as well, and
+# a line names it (SHW-T83). When git cannot answer, the answer is yes.
 stratum_has_local() {
   _stratum_common=$(git rev-parse --git-common-dir) || return 0
   if [ -f "$_stratum_common/info/exclude" ]; then
@@ -28,7 +29,11 @@ stratum_has_local() {
   [ $? -eq 1 ] || return 0
   git grep --cached -q -i -E --all-match -e "^[\"']?privacy[\"']?[[:space:]]*:[[:space:]]*\$" \
     -e "^[[:space:]]*-[[:space:]]+[\"']?local[\"']?[[:space:]]*\$" -- ':(icase)*.md' ':(icase)*.markdown'
-  [ $? -ne 1 ]
+  [ $? -eq 1 ] || return 0
+  _stratum_notes=$(git -c core.quotePath=false ls-files --eol -- ':(icase)*.md' ':(icase)*.markdown') || return 0
+  _stratum_odd=$(printf '%s\n' "$_stratum_notes" | grep '^i/-text' | head -n 1 | cut -f 2-)
+  [ -n "$_stratum_odd" ] || return 1
+  printf '%s\n' "$_stratum_odd: git does not read this file as plain text, so its properties could not be checked." >&2
 }
 
 # stratum_privacy <commit|push> <command...> (SHW-T05): run a step of privacy_local.py and show its lines. Exit 3 is its
@@ -44,7 +49,7 @@ stratum_privacy() {
   [ "$_stratum_rc" -ne 3 ] || return 1
   _stratum_why="$2 $3 failed (exit $_stratum_rc: $(printf '%s\n' "$_stratum_out" | tail -n 1))"
   if stratum_has_local "$_stratum_when"; then
-    echo "error: $_stratum_why. This vault has files that stay on this machine (privacy: local), so the" \
+    echo "error: $_stratum_why. This vault has, or may have, files that stay on this machine (privacy: local), so the" \
       "$_stratum_when is stopped. Give this line to your agent." >&2
     return 1
   fi

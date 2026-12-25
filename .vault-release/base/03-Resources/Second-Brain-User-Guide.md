@@ -187,7 +187,7 @@ Five choices create a note from its template in `00-Inbox`: **New Fleeting**, **
 
 **Turning a temporary tag into a permanent link:** a tag is a temporary search tool at capture, not a permanent analytic classification. When enough (3 or more) notes gather under one tag, a real MOC is created that links them with explicit `[[ ]]` links, and it becomes the single note that carries that tag — applied specifically to [[Idea-Garden]].
 
-**The canonical-name rule:** for any person in the people area, the person's file name is the single canonical name. Every reference anywhere in the system uses the same `[[ ]]` link, so their contributions show up in Linked Mentions with no separate relation field.
+**The canonical-name rule:** for any person in the people area, the person's file name is the single canonical name; the name in another language goes into `aliases` of that note, and a link shows it after a bar (`[[Jane-Doe|J. Doe]]`). Every reference anywhere in the system uses the same `[[ ]]` link, so their contributions show up in Linked Mentions with no separate relation field.
 
 ---
 

@@ -27,11 +27,11 @@ jobs:
     strategy: {matrix: {os: [ubuntu-latest, windows-latest]}}
   test-no-utf8: {runs-on: windows-latest}
   new-user:
-    strategy: {matrix: {os: [ubuntu-latest], source: [clone, zip]}}
+    strategy: {matrix: {os: [ubuntu-latest], source: [clone, github-zip, zip]}}
   package: {name: "Look at ${{ matrix.os }}", strategy: {matrix: {os: [macos-latest]}}}
 """
 NAMES = ["test (ubuntu-latest)", "test (windows-latest)", "test-no-utf8", "new-user (ubuntu-latest, clone)"]
-NAMES += ["new-user (ubuntu-latest, zip)", "Look at macos-latest"]
+NAMES += ["new-user (ubuntu-latest, zip)", "Look at macos-latest", "new-user (ubuntu-latest, github-zip)"]
 # state.json: {"ci": text, "runs": [answer to each look, the last one repeats], "jobs": {"<run>/<attempt>": [...]}}
 STUB = """
 import json, pathlib, sys
@@ -54,9 +54,10 @@ MAIN = {  # the main steps of each job in NAMES
     NAMES[0]: [f"Run the tests {LINUX}", "Run the pre-commit hook"],
     NAMES[1]: [f"Run the tests {WINDOWS}", "Run the pre-commit hook"],
     NAMES[2]: ["Run the tests without UTF-8 mode"],
-    NAMES[3]: [f"A new user from a clone {LINUX}"],
+    NAMES[3]: [f"A new user from a clone or from GitHub's ZIP {LINUX}"],
     NAMES[4]: [f"A new user from the ZIP {LINUX}"],
     NAMES[5]: ["Pack this checkout"],
+    NAMES[6]: [f"A new user from a clone or from GitHub's ZIP {LINUX}"],
 }
 R: list[tuple[str, bool, object]] = []
 
@@ -155,6 +156,13 @@ def main() -> int:
     case("C17-a-main-step-that-is-not-there", 1, [f"FAIL test (windows-latest): step «{tests}»: not there"], r)
     r = ask(done, {"7/1": with_step(4, MAIN[NAMES[4]][0], "skipped")})
     case("C18-a-skipped-trial-of-one-leg", 1, ["FAIL new-user (ubuntu-latest, zip): step", "skipped"], r)
+    zip_leg = "FAIL new-user (ubuntu-latest, github-zip): "
+    r = ask(done, {"7/1": jobs()[:6]})
+    case("C21-the-leg-of-githubs-zip-is-not-there", 1, [zip_leg + "not in run 7"], r)
+    r = ask(done, {"7/1": jobs(j6="failure")})
+    case("C22-the-leg-of-githubs-zip-is-red", 1, [zip_leg + "failure"], r)
+    r = ask(done, {"7/1": with_step(6, MAIN[NAMES[6]][0], "skipped")})
+    case("C23-the-leg-of-githubs-zip-skipped-its-trial", 1, [zip_leg + "step", "skipped"], r)
     r = ask(done, {"7/1": with_step(0, tests, "skipped")})
     case("C19-the-other-systems-step-may-be-skipped", 0, [], r)
     r = ask(done, {"7/1": jobs()}, ci=CI + "  extra: {runs-on: ubuntu-latest}\n")

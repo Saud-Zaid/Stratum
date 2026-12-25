@@ -12,7 +12,7 @@ body:
     attributes:
       label: Stratum version
       description: The content of the VERSION file.
-      placeholder: 1.0.0-beta.13
+      placeholder: 1.0.0-beta.14
     validations:
       required: true
   - type: dropdown
@@ -40,5 +40,8 @@ body:
   - type: textarea
     id: state
     attributes:
-      label: Output of .venv/bin/stratum-state (and of the failing command)
+      label: The report of report_issue.py
+      description: >-
+        In your folder, run `AI-Agent/vault-python AI-Agent/scripts/report_issue.py --what "what happened"`, read what it
+        prints, and paste it here. It leaves private things out and sends nothing by itself.
       render: text

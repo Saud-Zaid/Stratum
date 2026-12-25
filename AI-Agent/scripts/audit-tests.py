@@ -851,6 +851,16 @@ try:
     _l2 = _laudit()
     ok("local notes: a warning and exit 0 with the new pre-commit", _l2[0] == 0 and "warn\tLOCAL-in-git" in _l2[1]
        and "GATE CLEAR" in _l2[1] and "Nothing was saved" not in _l2[1], _l2)
+    # the same note in UTF-16, which git grep does not read (SHW-T83)
+    (_lv / "00-Inbox/wide.md").write_bytes(b"\xff\xfe" + (_LN % "local").encode("utf-16-le"))
+    _lgit("add", "00-Inbox/wide.md")
+    _lhook("pre-commit", "#!/bin/sh\nAI-Agent/vault-python AI-Agent/scripts/audit.py --ratchet || exit 1\n")
+    _l2 = _laudit()
+    ok("local notes: a held note in UTF-16 is an error with an old pre-commit",
+       _l2[0] == 1 and "error\tLOCAL-in-git\t00-Inbox/wide.md" in _l2[1], _l2)
+    _lgit("rm", "-q", "--cached", "00-Inbox/wide.md")
+    (_lv / "00-Inbox/wide.md").unlink()
+    _lhook("pre-commit", _SURE % "--staged")
     _lgit("rm", "-q", "--cached", "00-Inbox/my health.md")
     _lgit("commit", "-q", "-m", "no local note")
     ok("local notes: nothing to say when the index holds none", "LOCAL-" not in _laudit()[1])
@@ -1104,6 +1114,13 @@ try:
     _n3, _nl, _nrc, _no = _naudit(_nv)
     ok("notes: a slip stops a save alone", _nrc == 1
        and [k for k, v in _n3.items() if v == "error"] == [("my-notes/one.md", "LOCAL-slip")], _no[:900])
+    _nv = _nvault()   # the slip in UTF-16, in the first save of the note (SHW-T83)
+    _nput(_nv, {"my-notes/wide.md": ""})
+    (_nv / "my-notes/wide.md").write_bytes(b"\xff\xfe" + _nbad["my-notes/lokal.md"].encode("utf-16-le"))
+    _ngit(_nv, "add", "my-notes/wide.md")
+    _n3, _nl, _nrc, _no = _naudit(_nv)
+    ok("notes: a slip in a UTF-16 note stops a save", _nrc == 1
+       and _nsev(_n3, "my-notes/wide.md", "LOCAL-slip") == "error", _no[:900])
     _nv = _nvault()
     _nput(_nv, _nbad, add=True)
     _nput(_nv, dict.fromkeys(_nbad, "---\nprivacy: local\n---\n# A\n"))

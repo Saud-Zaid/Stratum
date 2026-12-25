@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -564,6 +565,41 @@ def c05() -> None:
     ):
         f = D.check_place(path, system, home, ["/tmp"])
         ok(f"C05-a-plain-folder-gives-none-{system}-{path}", f is None, f)
+    c05_another_name()
+
+
+def c05_another_name() -> None:
+    """TEMP by its second name, a link here and the short form on Windows: a vault in it is in a temporary folder."""
+    folder = temp().resolve() / "a folder with a long name"
+    folder.mkdir()
+    if WINDOWS:
+        import ctypes
+
+        room = ctypes.create_unicode_buffer(1024)
+        name = room.value if ctypes.windll.kernel32.GetShortPathNameW(str(folder), room, 1024) else str(folder)
+    else:
+        (folder.parent / "link").symlink_to(folder)
+        name = str(folder.parent / "link")
+    code = "import json, sys; sys.path.insert(0, sys.argv[1]); import vault_doctor as D; "
+    code += "print(json.dumps(D.temporary_folders()))"
+    env = {**os.environ, "TEMP": name, "TMP": name, "TMPDIR": name}
+    r = subprocess.run(
+        [sys.executable, "-B", "-c", code, str(ROOT / "AI-Agent/scripts")],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    ok(
+        "C05-a-second-name-of-the-temporary-folder-is-known",
+        str(folder) in json.loads(r.stdout or "[]"),
+        (name, said(r)),
+    )
+    if WINDOWS:  # /tmp there is a plain folder of the drive
+        known = [str(Path(f)).lower() for f in json.loads(r.stdout or "[]")]
+        ok("C05-tmp-on-the-drive-is-no-temporary-folder", os.path.realpath("/tmp").lower() not in known, known)
 
 
 # ---- C06: the Windows rules -----------------------------------------------------------------------------------------
@@ -740,7 +776,9 @@ def stub_installer(box: Box) -> Path:
 
 
 def c08() -> None:
-    line = "xcode-select --install || brew install git" if sys.platform == "darwin" else "apt-get install git"
+    lines = [": sudo apt-get install git\n", ": sudo dnf install git\n"]
+    if sys.platform == "darwin":
+        lines = [": xcode-select --install || brew install git\n"]
     for extra in ((), ("--install-tools",)):
         box = Box()
         vault = box.unpack()
@@ -751,7 +789,7 @@ def c08() -> None:
             f"C08-no-git{''.join(extra)}-prints-the-install-line-and-runs-no-installer-for-git",
             r.returncode == 1
             and "[git-missing]" in r.stderr
-            and line in r.stderr
+            and all(line in r.stderr for line in lines)
             and not log.exists()
             and not (vault / ".venv").exists(),
             said(r),
@@ -783,7 +821,8 @@ def c08() -> None:
 
 
 def c08_no_sudo() -> None:
-    ok("C08-setup-never-calls-sudo", "sudo" not in (ROOT / "setup.sh").read_text(encoding="utf-8"))
+    named = [ln.strip() for ln in (ROOT / "setup.sh").read_text(encoding="utf-8").splitlines() if "sudo" in ln]
+    ok("C08-setup-never-calls-sudo", all(re.fullmatch(r'say "     fix [^"$`]*"', ln) for ln in named), named)
 
 
 # ---- C09 to C11: a repository and its first commit -------------------------------------------------------------------
@@ -855,7 +894,7 @@ def c11() -> None:
     )
 
 
-# ---- C12 and C13: another repository around, and no identity ---------------------------------------------------------
+# ---- C12 and C13: another repository around, and the git name --------------------------------------------------------
 
 
 def state_of(box: Box, repo: Path) -> tuple:
@@ -890,29 +929,101 @@ def c12() -> None:
     )
 
 
+NAME, MAIL = "Stratum user", "stratum-user@vault.invalid"
+
+
+def own(box: Box, vault: Path) -> tuple:
+    """The name and the address in the vault's own git settings."""
+    return tuple(
+        box.run(["git", "config", "--local", "--get", key], vault).stdout.strip() for key in ("user.name", "user.email")
+    )
+
+
+def home(box: Box, **values: str) -> None:
+    put(box.config, "[user]\n" + "".join(f"\t{k} = {v}\n" for k, v in values.items()) if values else "")
+
+
+def author(box: Box, vault: Path) -> str:
+    return box.git(vault, "log", "-1", "--format=%an|%ae")
+
+
 def c13() -> None:
     box = Box()
     vault = box.unpack()
     r = setup(box, vault)
     ok(
-        "C13-without-an-identity-no-commit-two-commands-and-exit-1",
-        r.returncode == 1
-        and (vault / ".venv").is_dir()
-        and box.run(["git", "rev-parse", "--verify", "-q", "HEAD"], vault).returncode != 0
-        and "config user.name" in r.stdout
-        and "config user.email" in r.stdout,
+        "I1-no-identity-anywhere-setup-finishes-with-the-neutral-one",
+        r.returncode == 0
+        and own(box, vault) == (NAME, MAIL)
+        and box.git(vault, "rev-list", "--count", "HEAD") == "1"
+        and "identity-missing" not in r.stdout,
         said(r),
     )
-    r = setup(box, vault, *ME)
-    ok("C13-the-second-run-with-the-two-arguments-finishes", r.returncode == 0, said(r))
-    clone = box.dir / "clone"
-    box.git(box.dir, "clone", "-q", str(vault), str(clone))
-    r = setup(box, clone)
+    ok("I2-the-home-is-untouched", box.config.read_text(encoding="utf-8") == "")
+    before = snapshot(vault, box)
+    setup(box, vault)
+    ok("I3-a-second-run-changes-nothing", snapshot(vault, box) == before)
+    setup(box, vault, "--git-name", "Sam")
+    ok("I4-a-name-passed-later-replaces-the-name-alone", own(box, vault) == ("Sam", MAIL), own(box, vault))
+    for case, given, wanted in (
+        ("a-name-and-no-email", {"name": "Sam"}, ("", MAIL)),
+        ("an-email-and-no-name", {"email": "sam@example.org"}, (NAME, "")),
+        ("both", {"name": "Sam", "email": "sam@example.org"}, ("", "")),
+    ):
+        box = Box()
+        home(box, **given)
+        vault = box.unpack()
+        r = setup(box, vault)
+        first = own(box, vault)
+        setup(box, vault)
+        who = f"{given.get('name', NAME)}|{given.get('email', MAIL)}"
+        ok(
+            f"I5-{case}-only-the-missing-one-is-filled-in",
+            r.returncode == 0 and first == wanted == own(box, vault) and author(box, vault) == who,
+            (first, own(box, vault), said(r)),
+        )
+    box = Box()
+    vault = box.unpack()
+    setup(box, vault)
+    home(box, name="Sam")
+    setup(box, vault)
     ok(
-        "C13-a-clone-with-commits-and-no-identity-exits-0-with-the-finding",
-        r.returncode == 0 and "[identity-missing]" in r.stdout,
-        said(r),
+        "I6-a-name-from-elsewhere-takes-the-neutral-name-out-and-leaves-the-address",
+        own(box, vault) == ("", MAIL),
+        own(box, vault),
     )
+    home(box, name="Sam", email="sam@example.org")
+    setup(box, vault)
+    ok("I7-and-the-address-goes-once-there-is-an-email", own(box, vault) == ("", ""), own(box, vault))
+    box = Box()
+    vault = box.unpack()
+    code, text = at_a_terminal(box, vault)
+    ok("I8-at-a-terminal-setup-asks-nothing", code == 0 and "empty to skip" not in text, (code, text[-300:]))
+
+
+def at_a_terminal(box: Box, vault: Path) -> tuple[int, str]:
+    """Setup with a terminal as its standard input, and nobody who types: a question would hold it."""
+    if not hasattr(os, "openpty"):
+        raise NotApplicable("I8, a setup that asks at a terminal, needs a pseudo-terminal")
+    leader, follower = os.openpty()
+    p = subprocess.Popen(["sh", "setup.sh"], cwd=vault, env=box.env, stdin=follower, stdout=follower, stderr=follower)
+    os.close(follower)
+    text = b""
+    while True:
+        ready, _, _ = select.select([leader], [], [], 120)
+        if not ready:
+            p.kill()
+            p.wait()
+            os.close(leader)
+            return -1, text.decode("utf-8", "replace")
+        try:
+            part = os.read(leader, 4096)
+        except OSError:
+            part = b""
+        if not part:
+            os.close(leader)
+            return p.wait(), text.decode("utf-8", "replace")
+        text += part
 
 
 # ---- C14: the backup remote, from sixteen starting states ------------------------------------------------------------
@@ -1278,7 +1389,8 @@ def c19() -> None:
         flags[0] ^ flags[1],
     )
     ids = [set(re.findall(r"\[([a-z]+(?:-[a-z]+)+)\]", text)) for text in (sh, ps)]
-    ok("C19-and-print-the-same-finding-ids", ids[0] == ids[1] and ids[0], ids)
+    alone = {"windows-shell"}  # setup.sh in a Windows shell, which has no twin
+    ok("C19-and-print-the-same-finding-ids", ids[0] - alone == ids[1] and alone < ids[0], ids)
     version = (re.search(r"^UV_VERSION=(\S+)", sh, re.M), re.search(r'^\$UvVersion = "(\S+)"', ps, re.M))
     ok("C19-and-name-the-same-uv-version", all(version) and version[0][1] == version[1][1], version)
     ok("C19-setup-ps1-declares-no-param-block", not re.search(r"^\s*param\s*\(", ps, re.M))
@@ -1419,7 +1531,7 @@ SECRET = "https://me:s3cr3t@127.0.0.1:1/notes.git"
 def c23_token() -> None:
     world = World()
     vault, _ = start(world, lambda w: w.clone(), ())
-    world.box.git(vault, "remote", "set-url", "origin", str(world.mine))
+    world.box.git(vault, "remote", "add", "origin", str(world.mine))
     r = world.backup(vault, SECRET)
     line = again_line(r.stdout)
     ok("C23-a-refusal-prints-no-token", r.returncode != 0 and line and "s3cr3t" not in r.stdout + r.stderr, said(r))
@@ -1456,7 +1568,7 @@ def c23_the_origin_has_the_token() -> None:
         + f'[url "{world.box.dir.as_uri()}/"]\n\tinsteadOf = https://me:s3cr3t@host.test/\n',
     )
     vault, _ = start(world, lambda w: w.clone(), ())
-    world.box.git(vault, "remote", "set-url", "origin", "https://me:s3cr3t@host.test/mine.git")
+    world.box.git(vault, "remote", "add", "origin", "https://me:s3cr3t@host.test/mine.git")
     r = world.backup(vault, "https://host.test/mine.git")
     push = world.note_and_push(vault)
     ok(
@@ -1530,6 +1642,245 @@ def c25_the_tool() -> None:
     ok("C25-the-tool-names-the-same-line-for-no-git-on-a-mac", f.fix == "xcode-select --install || brew install git", f)
 
 
+# ---- C27 to C29: a folder that is not set up, setup.sh in Git Bash, and where a plain push goes (SHW-T24) ------------
+
+THREE = "Stratum is not set up in this folder yet.\nSet it up with: {}\nThen run the first command again.\n"
+
+
+def shipped(rel: str) -> Path:
+    """A file as members get it: the overlay's in the vault, the file itself in a release."""
+    overlay = ROOT / "AI-Agent/release-overlay" / rel
+    return overlay if overlay.exists() else ROOT / rel
+
+
+def wrapper_vault(box: Box) -> Path:
+    vault = box.dir / "v"
+    put(vault / "AI-Agent/vault-python", shipped("AI-Agent/vault-python").read_text(encoding="utf-8"), 0o755)
+    put(vault / "AI-Agent/scripts/state.py", "print('started')\n")
+    for tool in ("bash", "env", "readlink", "python3"):
+        if not (box.bin / tool).exists():
+            (box.bin / tool).symlink_to(shutil.which(tool))
+    return vault
+
+
+def started(box: Box, vault: Path, *args: str, **env: str) -> tuple:
+    r = box.run([vault / "AI-Agent/vault-python", *(args or ["AI-Agent/scripts/state.py"])], vault, **env)
+    return r.returncode, r.stdout, r.stderr
+
+
+def c27_wrapper() -> None:
+    if WINDOWS:
+        raise NotApplicable(NO_CLOSED_PATH)
+    box = Box()
+    vault = wrapper_vault(box)
+    got = started(box, vault)
+    ok(
+        "W1-no-runtime-three-lines-exit-3-nothing-started",
+        got == (3, "", THREE.format("sh setup.sh --install-tools")),
+        got,
+    )
+    got = started(box, vault, "--env")
+    ok("W2-env-answers-without-a-runtime", got[0] == 0 and "python=" in got[1], got)
+    got = started(box, vault, VAULT_PYTHON=sys.executable)
+    ok("W3-a-named-python-is-let-through", got[:2] == (0, "started\n"), got)
+    got = started(box, vault, PYTHONPATH=str(box.dir))
+    ok("W4-a-library-folder-is-let-through", got[:2] == (0, "started\n"), got)
+    put(box.bin / "cygpath", '#!/bin/sh\nfor last; do :; done\nprintf "%s\\n" "$last"\n', 0o755)
+    got = started(box, vault)
+    ok("W5-git-bash-names-setup-cmd-with-a-slash", got == (3, "", THREE.format("./setup.cmd --install-tools")), got)
+    (box.bin / "cygpath").unlink()
+    put(vault / ".venv/bin/python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', 0o755)
+    got = started(box, vault)
+    ok("W6-with-a-runtime-as-before", got == (0, "started\n", ""), got)
+    ps1 = (ROOT / "AI-Agent/vault-python.ps1").read_text(encoding="utf-8")
+    lines = THREE.format(r".\setup.cmd --install-tools").splitlines()
+    ok("W7-the-powershell-twin-holds-the-same-lines", all(f'"{ln}"' in ps1 for ln in lines) and "exit 3" in ps1)
+
+
+def c27_hooks() -> None:
+    """No runtime: a save and a push are refused with the same lines, and nothing goes through unchecked."""
+    if WINDOWS:
+        raise NotApplicable(NO_CLOSED_PATH)
+    box = Box()
+    vault = wrapper_vault(box)
+    for tool in ("sed", "grep", "awk", "tail", "head", "tr"):
+        if not (box.bin / tool).exists():
+            (box.bin / tool).symlink_to(shutil.which(tool))
+    shutil.copytree(shipped(".githooks"), vault / ".githooks")
+    for hook in HOOKS:
+        (vault / hook).chmod(0o755)
+
+    def git(*a: str) -> subprocess.CompletedProcess:
+        return box.run(["git", *a], vault)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "A")
+    git("config", "user.email", "a@x.org")
+    put(vault / "n.md", "n\n")
+    git("add", "n.md")
+    git("commit", "-q", "-m", "before the hooks are on")
+    git("config", "core.hooksPath", ".githooks")
+    put(vault / "secret.md", "---\nprivacy: local\n---\nmy secret\n")
+    git("add", "secret.md")
+    head = git("rev-parse", "HEAD").stdout
+    r = git("commit", "-m", "x")
+    ok(
+        "W8-a-save-without-a-runtime-is-refused-and-says-why",
+        r.returncode != 0
+        and git("rev-parse", "HEAD").stdout == head
+        and "not set up in this folder" in r.stderr
+        and "Traceback" not in r.stderr,
+        said(r),
+    )
+    ok("W8b-the-lines-come-once", r.stderr.count("not set up in this folder") == 1, r.stderr)
+    bare = box.dir / "bare.git"
+    box.git(box.dir, "init", "-q", "--bare", str(bare))
+    r = git("push", str(bare), "main")
+    ok(
+        "W9-a-push-without-a-runtime-is-refused",
+        r.returncode != 0 and not box.git(bare, "for-each-ref") and "not set up in this folder" in r.stderr,
+        said(r),
+    )
+
+
+def c28_git_bash() -> None:
+    if WINDOWS:  # the real uname of Git Bash; the look-only mode first, so that a lost stop sets nothing up
+        box = Box()
+        vault = box.unpack()
+        before, path = tree_of(vault), os.environ["PATH"]
+        r = setup_arguments(box, vault, "--check", PATH=path)
+        known = "[windows-shell]" in r.stdout
+        ok("S5-the-real-git-bash-is-known", known, said(r))
+        if known:
+            r = setup_arguments(box, vault, "--install-tools", PATH=path)
+            good = r.returncode == 1 and "fix: ./setup.cmd --install-tools\n" in r.stderr
+            ok("S6-setup-sh-stops-there-and-changes-nothing", good and tree_of(vault) == before, said(r))
+        return
+    for system in ("MINGW64_NT-10.0-26100", "MSYS_NT-10.0", "CYGWIN_NT-10.0"):
+        box = Box()
+        vault = box.unpack()
+        (box.bin / "uname").unlink()
+        put(box.bin / "uname", f"#!/bin/sh\necho {system}\n", 0o755)
+        before = tree_of(vault)
+        r = setup(box, vault, "--install-tools")
+        ok(
+            f"S1-{system[:5]}-setup-sh-stops-and-names-setup-cmd",
+            r.returncode == 1 and "[windows-shell]" in r.stderr and "fix: ./setup.cmd --install-tools\n" in r.stderr,
+            said(r),
+        )
+        ok(f"S2-{system[:5]}-and-changes-nothing", tree_of(vault) == before and not (vault / ".git").exists())
+        r = setup(box, vault, "--check")
+        ok(f"S3-{system[:5]}-the-look-only-mode-says-it-on-standard-output", "[windows-shell]" in r.stdout, said(r))
+        ok(f"S4-{system[:5]}-help-still-answers", setup(box, vault, "--help").returncode == 0)
+
+
+def c29_push() -> None:
+    world = World()
+    vault, first = start(world, lambda w: w.clone(), ())
+    box, public = world.box, world.refs(world.public)
+    remotes = box.git(vault, "remote")
+    ok(
+        "P1-a-clone-calls-the-public-repository-upstream",
+        first.returncode == 0 and remotes == "upstream",
+        (remotes, said(first)),
+    )
+    r = world.note_and_push(vault)
+    ok(
+        "P2-a-plain-push-has-nowhere-to-go-and-says-so",
+        r.returncode != 0 and "fatal" in r.stderr and world.refs(world.public) == public,
+        said(r),
+    )
+    r = box.run(["git", "push", "--set-upstream", "upstream", "main"], vault)
+    ok("P3-the-line-that-git-suggests-leads-nowhere", r.returncode != 0 and world.refs(world.public) == public, said(r))
+    ok("P4-no-finding-on-origin", "origin-public" not in first.stdout, first.stdout[-400:])
+    before = config(box, vault)
+    setup(box, vault)
+    ok("P5-a-second-run-changes-no-setting", config(box, vault) == before)
+    r = world.backup(vault)
+    sent = world.note_and_push(vault)
+    ok(
+        "P6-a-backup-named-later-takes-the-push",
+        r.returncode == 0
+        and sent.returncode == 0
+        and world.reached(vault, world.mine)
+        and world.refs(world.public) == public,
+        said(r),
+    )
+    world = World()
+    vault = world.clone()
+    world.box.git(vault, "remote", "set-url", "origin", str(world.mine))
+    setup(world.box, vault, *ME)
+    ok(
+        "P7-an-origin-that-is-not-public-is-left-alone",
+        world.box.git(vault, "remote") == "origin"
+        and world.box.git(vault, "config", "--get", "branch.main.remote") == "origin",
+        config(world.box, vault),
+    )
+
+
+def c30_cut_off_push_guard() -> None:
+    """Cut off between its two commands, the guard leaves an origin that takes no push, and the next setup ends it."""
+    world = World()
+    box, vault = world.box, world.clone()
+    real = os.readlink(box.bin / "git")
+    (box.bin / "git").unlink()
+    fails = 'case "$*" in *"remote rename"*) echo "cut off" >&2; exit 1 ;; esac\n'
+    put(box.bin / "git", f'#!/bin/sh\n{fails}exec {shlex.quote(real)} "$@"\n', 0o755)
+    public = world.refs(world.public)
+    r = setup(box, vault)
+    ok("P8-setup-says-that-the-public-repository-is-still-origin", "still origin: cut off" in r.stdout, said(r))
+    sent = world.note_and_push(vault)
+    ok("P9-and-that-origin-takes-no-push", sent.returncode != 0 and world.refs(world.public) == public, said(sent))
+    (box.bin / "git").unlink()
+    (box.bin / "git").symlink_to(real)
+    setup(box, vault)
+    ok("P10-the-next-setup-ends-it", box.git(vault, "remote") == "upstream", config(box, vault))
+
+
+OWN_PUSHES = (  # (name, how a member who cloned pointed the plain push at a place of their own)
+    ("push-address-of-origin", ("remote set-url --push origin {mine}",)),
+    ("second-address-of-origin", ("remote set-url --add origin {mine}",)),
+    ("push-remote-of-the-branch", ("remote add backup {mine}", "config branch.main.pushRemote backup")),
+    ("push-default", ("remote add backup {mine}", "config remote.pushDefault backup")),
+    ("branch-follows-it", ("remote add backup {mine}", "config branch.main.remote backup")),
+    ("address-for-a-name", ("config branch.main.pushRemote {mine}",)),
+)
+
+
+def c31_own_push(name: str, commands: tuple[str, ...]) -> None:
+    """Setup run again, as after every update, leaves the push that the member pointed at a place of their own."""
+    world = World()
+    vault = world.clone()
+    git_in(world, vault, *commands)
+
+    def pushes() -> list[str]:
+        return [line for line in config(world.box, vault).splitlines() if line.startswith(("remote.", "branch."))]
+
+    before = pushes()
+    r = setup(world.box, vault, *ME)
+    ok(f"P11-{name}-stays", r.returncode == 0 and pushes() == before, (pushes(), said(r)))
+    if name != "second-address-of-origin":  # there git stops at the public address, which is not the member's
+        sent = world.note_and_push(vault)
+        ok(f"P12-{name}-still-takes-the-push", sent.returncode == 0 and world.reached(vault, world.mine), said(sent))
+
+
+NO_PLACE = (  # (name, a setting of the push that names no place of the member's own)
+    ("a-branch-of-the-same-vault", "config branch.main.remote ."),
+    ("a-remote-that-is-gone", "config remote.pushDefault gone"),
+)
+
+
+def c32_no_place(name: str, command: str) -> None:
+    """A push setting that leads nowhere does not count as the member's own place: the public address takes no push."""
+    world = World()
+    vault = world.clone()
+    git_in(world, vault, command)
+    r = setup(world.box, vault, *ME)
+    lines = config(world.box, vault).splitlines()
+    good = r.returncode == 0 and f"remote.upstream.pushurl={D.NO_PUSH}" in lines
+    ok(f"P13-{name}-is-no-place-of-their-own", good, (lines, said(r)))
+
+
 def each(fn: Callable, rows: Iterable) -> list:
     """One case for each starting state, under the name of the state."""
     return [(f"{fn.__name__}-{row[0]}", fn, tuple(row)) for row in rows]
@@ -1557,6 +1908,9 @@ CASES = (
     *each(c23_no_answer, (("a-token", SECRET), ("an-ssh-user", "git@127.0.0.1:notes.git"))),
     *one(c23_the_origin_has_the_token, c23_unknown_argument, c24_missing_script),
     *one(c25_stand_in_git, c25_the_tool, c26_windows_form, c26_old_hooks),
+    *one(c27_wrapper, c27_hooks, c28_git_bash, c29_push, c30_cut_off_push_guard),
+    *each(c31_own_push, OWN_PUSHES),
+    *each(c32_no_place, NO_PLACE),
 )
 ALONE = {"c06"}  # it replaces privacy_local.hook_runs
 

@@ -247,15 +247,15 @@ def test_workflows() -> None:
     ok("M21-a-workflow-that-does-is-seen", seen == [1, 1, 1, 0, 0, 0], seen)
 
 
-def started(folder: Path, wrapper: str) -> list[str]:
-    """The failures of the agent's start in a vault whose vault-python is this script."""
+def started(folder: Path, wrapper: str, stage: str = "agent_start") -> list[str]:
+    """The failures of one stage in a vault whose vault-python is this script."""
     vault = folder / "Omar's vault"
     path = vault / "AI-Agent/vault-python"
     M.write(path, "#!/bin/sh\n" + wrapper)
     path.chmod(0o755)
     trial = M.NewUser(M.Trial(folder), argparse.Namespace(source="clone"))
     trial.vault = vault
-    logged(trial.agent_start)
+    logged(getattr(trial, stage))
     return trial.t.failures
 
 
@@ -276,6 +276,63 @@ def test_agent_start(folder: Path) -> None:
     ok("M24-another-python-a-warning-and-a-lost-state-are-seen", len(seen) == 4, seen)
 
 
+def test_first_hour(folder: Path) -> None:
+    """The parts of the first hour that no real install is needed for: a red one has to be seen."""
+    with zipfile.ZipFile(folder / "a.zip", "w") as z:
+        info = zipfile.ZipInfo("Stratum-main/run")
+        info.create_system, info.external_attr = 3, 0o100755 << 16
+        z.writestr(info, "x")
+    M.unpack(folder / "a.zip", folder / "with", modes=True)
+    M.unpack(folder / "a.zip", folder / "without")
+    if M.WINDOWS:
+        return  # no file modes there, and the stand-ins below are shell scripts
+    got = [os.access(folder / name / "run", os.X_OK) for name in ("with", "without")]
+    ok("M26-a-zip-is-unpacked-with-and-without-its-file-modes", got == [True, False], got)
+    say = f"echo '{M.NOT_SET_UP}' >&2\necho 'Set it up with: sh setup.sh --install-tools' >&2\nexit 3\n"
+    ok("M27-a-start-that-says-it-is-not-set-up-has-no-failure", started(folder / "says", say, "before_setup") == [])
+    seen = started(folder / "traces", "echo 'Traceback (most recent call last):' >&2\nexit 1\n", "before_setup")
+    ok("M28-a-start-that-ends-in-an-error-trace-is-seen", len(seen) == 3, seen)
+    trial = M.NewUser(M.Trial(folder), argparse.Namespace(source="zip"))
+    trial.vault = folder / "vault"
+    done, place = "setup: done. Run: x\n", "WARN [place-temporary] This folder is temporary.\n     fix: x\n"
+    still, other = "setup: done, with the steps above still open.\n", "WARN [origin-public] origin is public.\n"
+    for name, own_folder, text, wanted in (
+        ("M31-done-is-done", folder, done, 0),
+        ("M32-a-warning-in-a-folder-that-stays-is-seen", folder, other + still, 2),
+        ("M33-a-temporary-folder-has-its-one-warning", None, place + still, 0),
+        ("M34-another-warning-beside-it-is-seen", None, place + other + still, 1),
+        ("M35-a-line-of-the-shell-part-is-seen", None, "setup: warning: x\n" + place + still, 1),
+    ):
+        ending = M.NewUser(M.Trial(folder), argparse.Namespace(source="clone", folder=own_folder))
+        logged(lambda ending=ending, text=text: ending.setup_ending(text))
+        ok(name, len(ending.t.failures) == wanted, ending.t.failures)
+    zipped, tree = (
+        ["a.md", ".vault-release/base/a.md"],
+        ["a.md", ".vault-release/base/a.md", M.NOT_IN_THE_ZIP, "own.yml"],
+    )
+    for name, saved, from_zip, wanted in (
+        ("M37-a-clone-with-every-file-is-as-the-release", [*tree, "note.md"], False, []),
+        ("M38-the-release-zip-may-lack-its-one-file", [*zipped, "note.md"], True, []),
+        ("M39-a-clone-may-not-lack-it", zipped, False, [M.NOT_IN_THE_ZIP]),
+        ("M40-a-second-file-that-differs-is-seen", zipped[:1], True, zipped[1:]),
+    ):
+        got = M.saved_otherwise(tree, saved, ["a.md"], from_zip)
+        ok(name, got == wanted, got)
+    trial.without_gh()
+    trial.t.run(["gh", "api"], folder, want=None)
+    ok("M36-a-call-of-githubs-program-leaves-a-trace", (trial.tools / "gh.log").is_file())
+    trial.t.git(folder, "init", "-q", "--bare", "there.git")
+    trial.t.git(folder, "init", "-q", "-b", "main", "vault")
+    who = ("-c", "user.name=A", "-c", "user.email=a@example.invalid")
+    trial.t.git(trial.vault, *who, "commit", "-q", "--allow-empty", "-m", "one")
+    logged(trial.push_nowhere)
+    ok("M29-a-push-that-goes-nowhere-has-no-failure", trial.t.failures == [], trial.t.failures)
+    trial.t.git(trial.vault, "remote", "add", "origin", str(folder / "there.git"))
+    trial.t.git(trial.vault, "config", "push.autoSetupRemote", "true")
+    logged(trial.push_nowhere)
+    ok("M30-a-push-that-arrives-somewhere-is-seen", len(trial.t.failures) == 2, trial.t.failures)
+
+
 def main() -> int:
     for test in (
         test_two_faults,
@@ -284,6 +341,7 @@ def main() -> int:
         test_download,
         test_setup_cmd,
         test_agent_start,
+        test_first_hour,
     ):
         with tempfile.TemporaryDirectory(prefix="mtt") as name:
             test(Path(name).resolve())

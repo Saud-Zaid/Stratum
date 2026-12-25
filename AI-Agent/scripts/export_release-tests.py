@@ -489,6 +489,15 @@ try:
     ok("E-C4-a-renamed-owner-key-is-CORE-KEYS-and-values-alone-are-not",
        core_gates(_c4) == [("CORE-KEYS", "AI-Agent/owner.md")] and core_gates(_c4b) == [],
        (core_gates(_c4), core_gates(_c4b)))
+    _c4c = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/owner.md": _own},
+                        overlay={"AI-Agent/owner.md": _own.replace("call you?", "call you, or your team?")}, core=_vo)
+    _c4d = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/owner.md": _own},
+                        overlay={"AI-Agent/owner.md": _own.replace("- reply language: English\n", "")}, core=_vo)
+    _c4e = core_fixture({"AGENTS.md": "# Door\n", "AI-Agent/owner.md": _own},
+                        overlay={"AI-Agent/owner.md": _own + "- file language: English\n"}, core=_vo)
+    ok("E-C4b-another-hint-is-no-CORE-KEYS", core_gates(_c4c) == [], core_gates(_c4c))
+    ok("E-C4c-a-dropped-key-is-CORE-KEYS", core_gates(_c4d) == [("CORE-KEYS", "AI-Agent/owner.md")], core_gates(_c4d))
+    ok("E-C4d-an-added-key-is-CORE-KEYS", core_gates(_c4e) == [("CORE-KEYS", "AI-Agent/owner.md")], core_gates(_c4e))
     _c5 = core_fixture({"AGENTS.md": door, **state})
     _c5rc = cli(_c5, "--check").returncode
     _c5t = core_fixture({"AGENTS.md": door + "Then `AI-Agent/scripts/fetcher.py <url>`.\n", **state})
@@ -844,7 +853,7 @@ try:
     ok("R08-the-dropped-skills-are-dropped", all(real["files"][p][0] == "drop" for p in real["files"] if p.startswith(("AI-Agent/skills/arch-", "AI-Agent/skills/card-forge", "AI-Agent/skills/club-radar", "AI-Agent/skills/contest-sprint")) and not p.startswith(E.OVERLAY)))
     _ov_skills = [p for p, (a, _, _) in real["files"].items()
                   if a == "overlay" and p.startswith("AI-Agent/skills/") and p.endswith("SKILL.md")]
-    ok("R09-the-eighteen-skills-ship-from-the-overlay", len(_ov_skills) == 18, len(_ov_skills))
+    ok("R09-the-nineteen-skills-ship-from-the-overlay", len(_ov_skills) == 19, len(_ov_skills))
     ok("R10-secrets-and-local-state-never-ship", not [p for p, (a, _, _) in real["files"].items() if a != "drop" and any(x in p for x in ("workspace", "diagnostic.log", "mcp-tools-istefox/data.json", "vault-index.sqlite3", "askpass", ".trash"))
                                                       and a not in ("derive",)])
     # ---- the whole build, end to end (mother vault only)

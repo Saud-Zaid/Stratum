@@ -73,6 +73,11 @@ def switched_off(root: Path) -> bool:
     return owner_word(root, "update check") == "no"
 
 
+def first_questions_open(root: Path) -> bool:
+    """True while the owner has not answered the two questions of the first session: no news of an update then."""
+    return any(owner_word(root, key) == "(ask)" for key in ("name", "reply language"))
+
+
 def load_state(root: Path) -> dict:
     """The check's state (the last check, the refused versions); {} when it is missing or broken."""
     try:
@@ -154,7 +159,7 @@ def offer_lines(v: str, have: str, windows: bool) -> list[str]:
 def check(a: argparse.Namespace, root: Path, now: dt.datetime) -> int:
     """The daily check: silent unless a newer release waits for the owner's answer."""
     have = installed(root)
-    if not have or switched_off(root):
+    if not have or switched_off(root) or first_questions_open(root):
         return 0
     st = load_state(root)
     if not a.force and recent(st, now):

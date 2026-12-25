@@ -33,5 +33,13 @@ if ($args.Count -gt 0 -and $args[0] -eq "--env") {
     exit 0
 }
 
+# No runtime: a script would end in an error trace, so it is not started (the same three lines as vault-python).
+if (($py -ne $venvPy) -and (-not $env:VAULT_PYTHON) -and (-not $env:PYTHONPATH)) {
+    [Console]::Error.WriteLine("Stratum is not set up in this folder yet.")
+    [Console]::Error.WriteLine("Set it up with: .\setup.cmd --install-tools")
+    [Console]::Error.WriteLine("Then run the first command again.")
+    exit 3
+}
+
 & $py @pyArgs @args
 exit $LASTEXITCODE

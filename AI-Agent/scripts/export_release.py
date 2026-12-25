@@ -144,7 +144,7 @@ def rule_matches(rule: dict, path: str, manifest: dict, tests: dict) -> bool:
 
 
 # ---- S9 R4: the core files ship as the owner's bytes (manifest `core:`) ---------------------------------------------
-CORE_KEY = re.compile(r"^- (.+?): ", re.M)  # an owner.md setting: the text before «: » on a `- ` line
+CORE_KEY = re.compile(r"^- (.+?)(?= \(|: )", re.M)  # an owner.md setting's key: the text before its hint or «: »
 CORE_SPAN = re.compile(r"`([^`]+)`")
 CORE_REPO_PATH = re.compile(r"AI-Agent/[^\s`]*")
 LOCAL_FILES = {"AI-Agent/owner.local.md"}  # made on each machine, never shipped (S19b T-2)

@@ -15,24 +15,24 @@ args:
 
 ## Core Writing Invariants
 
-### 1. Optimistic Concurrency Control (Fuzzy OCC)
+### 1. Optimistic Concurrency Control
 - RL-0021: a replace or overwrite carries `expectedContent`; on a mismatch, never force it. Re-read the live text, reconcile, re-apply.
 
-### 2. Heading Uniqueness (Rule R1-dup)
+### 2. Heading Uniqueness
 - RL-0013 (audit `R1-dup`); check a new heading against `AI-Agent/scripts/outline.py` first.
 
-### 3. KaTeX Dollar Escaping (Trap TR-0022)
+### 3. KaTeX Dollar Escaping
 - RL-0012; the escapes are in [[TR-0022]].
 
-### 4. Frontmatter Invariants (Schema v2)
+### 4. Frontmatter Invariants
 - Every key you add exists in `AI-Agent/schema/frontmatter.yaml`. A key the owner wrote goes only after they say yes to losing it; else leave the note where it is. `created` is a raw ISO date (`YYYY-MM-DD`), never quoted (ADR-010). Lists use block style, never a one-line array.
 - `tags`: reuse the spelling of an existing tag (`list_tags`); never add a variant (case, `_` vs `-`, plural).
 
-### 5. Table Pipe Escaping (Rule R14)
+### 5. Table Pipe Escaping
 - Inside a Markdown table cell, write the pipe of an aliased wikilink as `\|`: `[[audit\|Audit Script]]`.
 
 ### 7. People
-- The owner is plain text, with no note under `02-Areas/People/`. Every other person in `team:` or a project is a quoted wikilink (`- "[[Jane-Doe]]"`) to a note there; create it from `Templates/Person.md` first.
+- The owner is plain text, with no note under `02-Areas/People/`. Every other person in `team:` or a project is a quoted wikilink (`- "[[Jane-Doe|J. Doe]]"`) to their one note there, named as the commit check accepts. Other names go in its `aliases`, not only the body; search names and `aliases` there before you create it from `Templates/Person.md`.
 
 ### 8. Guarded Multi-Edit Writes and Paths
 - Commit a folder of notes before you sort it into the vault's folders. A project is a folder (`new_project.py --help`): research goes to `research/`, a decision to `decisions/`, any other note, unchanged, to `notes/`.

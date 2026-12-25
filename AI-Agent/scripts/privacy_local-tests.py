@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import select
 import shutil
 import socket
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -211,17 +213,14 @@ class Vault:
         return run(["git", "rev-parse", "-q", "--verify", f"refs/heads/{branch}"], self.bare).stdout.strip()
 
     def in_remote(self, rel: str = "", text: str = SECRET) -> list:
-        """Where the remote holds the text or the name of a note; [] is «not in the remote»."""
+        """Where the remote holds the text, in UTF-8 or UTF-16, or the name of a note; [] is «not in the remote»."""
         found = []
         oids = run(["git", "rev-list", "--objects", "--all"], self.bare).stdout.split("\n")
         data = "".join(f"{o.split(' ')[0]}\n" for o in oids if o).encode()
-        if (
-            text
-            and text.encode()
-            in subprocess.run(
-                ["git", "cat-file", "--batch"], cwd=self.bare, input=data, capture_output=True, env=ENV, check=True
-            ).stdout
-        ):
+        held = subprocess.run(
+            ["git", "cat-file", "--batch"], cwd=self.bare, input=data, capture_output=True, env=ENV, check=True
+        ).stdout
+        if text and any(text.encode(code) in held for code in ("utf-8", "utf-16-le", "utf-16-be")):
             found.append("text")
         if rel and rel in run(["git", "log", "--all", "--format=%B"], self.bare).stdout:
             found.append("message")
@@ -2772,19 +2771,23 @@ def c70_19_the_file_that_a_command_concerns() -> None:
     ok("70-19-the-mark-follows-the-entry", store.state["taken"] == ["c.pdf"], store.state["taken"])
 
 
+SIGNS = {"le": b"\xff\xfe", "be": b"\xfe\xff"}
+
+
+def in_utf16(text: str) -> dict:
+    """{name: bytes} of the text in both byte orders, with the mark at its start and without it."""
+    found = {order: sign + text.encode(f"utf-16-{order}") for order, sign in SIGNS.items()}
+    return found | {f"{order}-no-mark": text.encode(f"utf-16-{order}") for order in SIGNS}
+
+
 def unread_notes() -> dict:
-    """{name: bytes} of files that `set` cannot write into: UTF-16 and UTF-32 text, a text with zero bytes and no
-    properties, and a picture with a note's name."""
-    texts = {"props": note(None).replace("\n", "\r\n"), "plain": f"# Trip\r\n{SECRET}\r\n"}
-    found = {}
-    for order, mark in (("le", b"\xff\xfe"), ("be", b"\xfe\xff")):
-        for kind, text in texts.items():
-            wide = text.encode(f"utf-16-{order}")
-            found |= {f"{kind}-{order}": mark + wide, f"{kind}-{order}-no-mark": wide}
-        found[f"utf32-{order}"] = ("\ufeff" + texts["props"]).encode(f"utf-32-{order}")
-    # Arabic letters alone: the mark is the only sign, as no byte of the text is zero
-    found["arabic-one-line"] = b"\xff\xfe" + _U(r"\u0633\u0641\u0631").encode("utf-16-le")
-    found["zero-bytes"] = texts["plain"].encode() + b"\x00" * 4
+    """{name: bytes} of files that `set` cannot write into: UTF-16 with neither a mark nor properties, UTF-32, a text
+    with zero bytes and no properties, and a picture with a note's name."""
+    plain = f"# Trip\r\n{SECRET}\r\n"
+    found = {f"plain-{order}-no-mark": plain.encode(f"utf-16-{order}") for order in SIGNS}
+    for order in SIGNS:
+        found[f"utf32-{order}"] = ("\ufeff" + note(None).replace("\n", "\r\n")).encode(f"utf-32-{order}")
+    found["zero-bytes"] = plain.encode() + b"\x00" * 4
     return {**found, "picture": b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00"}
 
 
@@ -2807,10 +2810,10 @@ def c90_set_holds_a_note_it_cannot_read_by_the_list() -> None:
     r = v.push()
     up = [p for p in v.files() if p.startswith("my notes/")]
     ok("90-02-and-the-rest-goes-up", r.returncode == 0 and "other.md" in v.files() and not up, (up, r))
-    rel = "my notes/props-le.md"
-    v.write(rel, notes[rel].decode("utf-16"))
+    rel = "my notes/plain-le-no-mark.md"
+    v.write(rel, notes[rel].decode("utf-16-le"))
     r = v.tool("set", rel)
-    want = notes[rel].decode("utf-16").replace("type: note\r\n", "type: note\r\nprivacy: local\r\n").encode()
+    want = b"---\r\nprivacy: local\r\n---\r\n" + notes[rel].decode("utf-16-le").encode()
     good = r.returncode == 0 and v.read(rel) == want and rel in v.entries() and "by the list" not in r.stdout
     ok("90-06-saved-as-utf-8-it-gets-the-mark", good, (r, v.read(rel)))
 
@@ -2825,8 +2828,8 @@ def c90_saved_as_utf8_it_stays_until_a_command() -> None:
     """The person follows our line, and the backup saves twice before they run `set` again."""
     for tag, last in (("set", "set"), ("unset", "unset")):
         v = vault(f"c90f-{tag}")
-        rel, text = "n.md", note(None)
-        v.write(rel, text.encode("utf-16"))
+        rel, text = "n.md", f"# Trip\n{SECRET}\n"
+        v.write(rel, text.encode("utf-16-le"))
         v.tool("set", rel)
         ok(f"90-06-held-by-a-command-{tag}", marked(v, rel), v.entries())
         v.write(rel, text)
@@ -2864,25 +2867,17 @@ def c90_unset_frees_a_note_it_cannot_read() -> None:
 
 
 @case
-def c90_unset_refuses_a_note_that_says_local_in_utf16() -> None:
+def c90_unset_frees_a_note_that_says_local_in_utf16() -> None:
     v = vault("c90c")
-    good = v.write("good.md", note("local"))
-    v.write("n.md", note("local"))
-    v.save()
-    for order, mark in (("le", b"\xff\xfe"), ("be", b"\xfe\xff")):
-        for start in (mark, b""):
-            wide = v.write("n.md", start + note("local").encode(f"utf-16-{order}"))
-            for given in (("n.md",), ("good.md", "n.md")):
-                r, tag = v.tool("unset", *given), f"{order}-{len(start)}-{len(given)}"
-                same = v.read("n.md") == wide and v.read("good.md") == good and v.entries() == ["good.md", "n.md"]
-                ok(f"90-04-refused-and-unchanged-{tag}", r.returncode == 1 and same, (r, v.entries()))
-                told = all(
-                    w in r.stderr for w in ("n.md", "privacy: local", "Nothing was changed", "Take that line out")
-                )
-                ok(f"90-04-the-line-says-why-{tag}", told and not r.stdout, r)
-    free = v.write("n.md", b"\xff\xfe" + note(None).encode("utf-16-le"))
-    r = v.tool("unset", "good.md", "n.md")
-    ok("90-04-without-the-line-it-is-freed", r.returncode == 0 and v.read("n.md") == free and v.entries() == [], r)
+    for name, wide in in_utf16(note("local")).items():
+        for given in (("n.md",), ("good.md", "n.md")):
+            for rel, data in {"good.md": note("local"), "n.md": wide}.items():
+                v.write(rel, data)
+                v.tool("set", rel)
+            r, tag = v.tool("unset", *given), f"{name}-{len(given)}"
+            freed = v.read("n.md") == in_utf16(note("private"))[name] and "n.md" not in v.entries()
+            ok(f"90-04-freed-{tag}", r.returncode == 0 and freed, (r, v.entries(), v.read("n.md")))
+            ok(f"90-04-the-other-too-{tag}", ("good.md" in v.entries()) == (len(given) == 1), v.entries())
 
 
 @case
@@ -2906,6 +2901,279 @@ def c90_an_odd_byte_is_no_reason_to_refuse() -> None:
     r = v.tool("unset", "n.md")
     want = b"---\nprivacy: private\n---\n" + data
     ok("90-05-unset-keeps-the-odd-byte", r.returncode == 0 and v.read("n.md") == want, (r, v.read("n.md")))
+
+
+# ---- SHW-T83: a local note in UTF-16 -------------------------------------------------------------------------------
+ARABIC = _U(r"\u0632\u064a\u0627\u0631\u0629 \u0627\u0644\u0637\u0628\u064a\u0628")
+
+
+def told_wide(said: str, rel: str) -> int:
+    """How often `said` tells the person to save this note as UTF-8."""
+    words = (f"{rel} is saved as UTF-16", "cannot read its properties", "Save it as UTF-8", "Notepad or VS Code")
+    return sum(all(w in line for w in words) for line in said.splitlines())
+
+
+def save_as_before(v: Vault) -> None:
+    """A commit from a vault whose privacy step does not know UTF-16: the step passes without a look."""
+    v.write(TOOL, STUB)
+    v.save("before the update")
+    v.write(TOOL, WAY["text"])
+
+
+@case
+def c83_01_a_utf16_note_stays_out_of_the_commit() -> None:
+    v = vault("c83-01")
+    v.write(TOOL, START)
+    folders = ("my-notes", "00-Inbox")
+    notes = {f"{f}/u-{n}.md": b for f in folders for n, b in in_utf16(note("local", f"{SECRET}\n{ARABIC}")).items()}
+    for rel, data in notes.items():
+        v.write(rel, data)
+    v.write("00-Inbox/plan.md", note("private", "an ordinary plan"))
+    first = v.save()
+    r = v.push()
+    for rel, data in notes.items():
+        ok(f"83-01-kept-{rel}", v.kept(rel, data) and rel in v.entries() and not v.in_remote(rel), (first, r))
+        ok(f"83-07-the-line-comes-with-the-first-save-{rel}", told_wide(first, rel) == 1, first)
+    up = "text" in v.in_remote("", "an ordinary plan")
+    ok("83-01-the-rest-goes-up", "rc=0" in first and r.returncode == 0 and up, (first, r))
+    v.write("00-Inbox/plan.md", note("private", "another plan"))
+    v.write("own.md", note("local", "in UTF-8"))
+    said = v.save()
+    ok("83-07-the-next-save-says-nothing-of-it", "rc=0" in said and "UTF-16" not in said, said)
+    ok("83-07-nor-of-a-note-in-utf-8", "own.md stays" in said, said)
+
+
+@case
+def c83_02_the_value_is_read_as_in_utf8() -> None:
+    v = vault("c83-02")
+    local = {
+        "case": note("Local"),
+        "list": "---\nprivacy:\n  - local\n---\nx\n",
+        "flow-list": note("[private, local]"),
+        "bad-yaml": "---\ntitle: a: b: [\nprivacy: my local one\n---\nx\n",
+        "not-closed": "---\nprivacy: local\n\ntext\n",
+        "old-mac": note("local").replace("\n", "\r"),
+    }
+    names = {f"{word}-{n}.md": b for word, text in local.items() for n, b in in_utf16(text).items()}
+    for rel, data in names.items():
+        v.write(rel, data)
+    said = v.save()
+    for rel, data in names.items():
+        ok(f"83-02-{rel}", v.kept(rel, data) and rel in v.entries(), said)
+
+
+@case
+def c83_03_an_unpushed_commit_from_before() -> None:
+    for name, data in in_utf16(note("local")).items():
+        v, rel = vault(f"c83-03-{name}"), f"u-{name}.md"
+        v.write(rel, data)
+        save_as_before(v)
+        ok(f"83-03-the-old-commit-holds-it-{name}", rel in v.files(), v.files())
+        refused_then_clean(f"83-03-{name}", v, rel)
+        every = subprocess.run(
+            ["git", "cat-file", "--batch", "--batch-all-objects"], cwd=v.bare, capture_output=True, env=ENV, check=True
+        ).stdout
+        held = [code for code in ("utf-8", "utf-16-le", "utf-16-be") if SECRET.encode(code) in every]
+        ok(f"83-03-no-object-of-the-remote-holds-it-{name}", not held and v.read(rel) == data, held)
+
+
+@case
+def c83_04_a_note_that_a_pull_brought() -> None:
+    v = vault("c83-04")
+    mate, notes = clone(v, "mate"), {f"u-{n}.md": b for n, b in in_utf16(note("local")).items()}
+    for rel, data in notes.items():
+        mate.write(rel, data)
+    mate.save()
+    mate.push()
+    pulled = v.git("pull", "-q")
+    ok("83-04-the-pull-brought-them", set(notes) <= set(v.files()), pulled)
+    ok("83-04-the-search-sees-them-in-the-remote", v.in_remote("u-le.md") == ["text", "path"], v.in_remote("u-le.md"))
+    v.write("plan.md", "a plan\n")
+    said = v.save()
+    for rel, data in notes.items():
+        ok(f"83-04-out-of-git-and-on-the-disk-{rel}", v.kept(rel, data) and told_wide(said, rel) == 1, said)
+    ok("83-04-the-rest-is-saved", "rc=0" in said and "plan.md" in v.files(), said)
+
+
+@case
+def c83_05_set_and_unset_in_the_notes_own_encoding() -> None:
+    v = vault("c83-05")
+    body = f"# {ARABIC}\r\n{SECRET} \U0001f600\r\n"
+    props, bare = f"---\r\ntype: note\r\n{{}}---\r\n{body}", f"---\r\n{{}}---\r\n{body}"
+    ways = {f"props-{n}": (n, props.format(""), props) for n in in_utf16("")}
+    ways |= {f"plain-{n}": (n, body, bare) for n in SIGNS}
+    ways["arabic-one-line"] = ("le", ARABIC, f"---{os.linesep}{{}}---{os.linesep}{ARABIC}")
+    for name, (code, before, after) in ways.items():
+        rel, end = f"{name}.md", "\r\n" if "\r\n" in before else os.linesep
+        v.write(rel, in_utf16(before)[code])
+        for command, value in (("set", "local"), ("unset", "private")):
+            r = v.tool(command, rel)
+            want = in_utf16(after.format(f"privacy: {value}{end}"))[code]
+            good = r.returncode == 0 and v.read(rel) == want and (rel in v.entries()) == (command == "set")
+            ok(f"83-05-{command}-{name}", good, (r, v.read(rel)))
+            ok(f"83-07-the-line-after-{command}-{name}", told_wide(r.stdout, rel) == (command == "set"), r.stdout)
+
+
+@case
+def c83_06_what_stands_at_the_end_stops_nothing() -> None:
+    v = vault("c83-06")
+    v.write("good.md", note("local"))
+    v.tool("set", "good.md")
+    ends = {"odd-byte": b"x", "arabic-in-utf-8": f"{ARABIC} 1\n".encode()}
+    names = {f"{word}-{order}.md": (order, end) for word, end in ends.items() for order in SIGNS}
+    for rel, (order, end) in names.items():
+        v.write(rel, in_utf16(note(None))[order] + end)
+        r = v.tool("set", rel)
+        want = in_utf16(note("x").replace("privacy: x", "privacy: local"))[order] + end
+        ok(f"83-06-set-{rel}", r.returncode == 0 and v.read(rel) == want and rel in v.entries(), (r, v.read(rel)))
+    r = v.tool("unset", "good.md", *names)
+    same = [rel for rel, (order, end) in names.items() if v.read(rel) != in_utf16(note("private"))[order] + end]
+    ok("83-06-unset-with-a-second-note", r.returncode == 0 and not same and v.entries() == [], (r, same))
+    chance = random.Random(83)
+    wrong = []
+    for _ in range(3000):
+        order, end = chance.choice(list(SIGNS)), chance.randbytes(chance.randrange(40))
+        there = P.with_value(in_utf16(note(None))[order] + end, "local")
+        if there != in_utf16(note("local"))[order] + end or P.read_header(there).state != "local":
+            wrong.append((order, end))
+    ok("83-06-any-bytes-at-the-end-come-back", not wrong, wrong[:3])
+
+
+@case
+def c83_08_moved_and_edited_by_hand() -> None:
+    text = note(None, f"{SECRET}\n{EDIT}").replace("# A note\n", "")
+    for name, first, then in (
+        ("utf-8", note("local").encode(), text.encode()),
+        ("le", in_utf16(note("local"))["le"], in_utf16(text)["le"]),
+        ("be-no-mark", in_utf16(note("local"))["be-no-mark"], in_utf16(text)["be-no-mark"]),
+        ("saved-as-utf-8", in_utf16(note("local"))["le"], text.encode()),
+    ):
+        v = vault(f"c83-08-{name}")
+        v.write("plan.md", note("private", PLAN))  # known before the move, so the save does not ask about it
+        v.write("n.md", first)
+        v.save()
+        v.push()
+        v.write("docs/m.md", then)
+        (v.root / "n.md").unlink()
+        said = stays(f"83-08-{name}", v, "n.md", "docs/m.md")
+        ok(f"83-08-{name}-is-asked", asked(v, said, "docs/m.md", "n.md"), said)
+
+
+@case
+def c83_11_other_files_go_up_without_a_word() -> None:
+    v = vault("c83-11")
+    files = {f"wide-{n}.md": b for n, b in in_utf16(note(None, "an ordinary text")).items()}
+    files |= {f"plain-{n}.md": b for n, b in in_utf16("# Trip\n\nprivacy: local\n").items()}
+    files |= {"x.md": unread_notes()["picture"], "empty.md": b"", "utf32.md": unread_notes()["utf32-le"]}
+    for rel, data in files.items():
+        v.write(rel, data)
+    for turn in ("first", "second"):
+        v.write("plan.md", f"{turn}\n")
+        said = v.save()
+        r = v.push()
+        words = [w for w in ("GitHub", "UTF-", "privacy", "warning", "error") if w in said + r.stdout + r.stderr]
+        ok(f"83-11-nothing-is-said-{turn}", "rc=0" in said and r.returncode == 0 and not words, (words, said, r))
+    ok("83-11-all-are-saved", set(files) <= set(v.files()) and v.entries() == [], v.files())
+    ok("83-11-the-search-sees-utf-16-in-the-remote", "text" in v.in_remote("", "an ordinary text"))
+
+
+@case
+def c83_12_a_note_is_read_once() -> None:
+    v = vault("c83-12")
+    v.write("a.md", in_utf16(note(None))["le"])
+    v.write("same.md", note(None))
+    v.save()
+    store, file = P.open_store(v.root), v.root / ".git/stratum-local/searched.json"
+    read: list = []
+
+    def counted(root: Path, oids: set) -> list:
+        read.append(len(oids))
+        return list(P.blobs(root, oids))
+
+    look = types.FunctionType(P.notes_in_utf16.__code__, {**vars(P), "blobs": counted})  # other cases run beside it
+    held = len([p for p in v.files() if p.endswith(".md")])
+    file.unlink()  # the answer that the save left
+    first, again = look(store, ["*.md"]), look(store, ["*.md"])
+    ok("83-12-then-only-the-one-in-utf-16", first == again == ["a.md"] and read == [held, 1], (first, again, read))
+    v.write("b.md", in_utf16(note("local"))["be-no-mark"])
+    v.write("same.md", in_utf16(note("local"))["be"])
+    v.git("add", "-f", "b.md", "same.md")
+    found = look(store, ["*.md"])
+    ok("83-12-another-content-is-read", found == ["a.md", "b.md", "same.md"] and read[-1] == 3, (found, read))
+    whole = json.loads(file.read_bytes())
+    every = {row.split()[1] for row in v.git("ls-files", "-s").stdout.splitlines()}
+    older = json.dumps({"script": "another version", "not in utf-16": sorted(every)}).encode()
+    for name, bad in (
+        ("no-json", b"{not json"),
+        ("a-list", b"[]"),
+        ("another-key", b'{"index": 1}'),
+        ("no-text", b"\xff"),
+        ("too-deep", b"[" * 200_000),
+        ("another-version", older),
+    ):
+        file.write_bytes(bad)
+        ok(f"83-12-no-answer-{name}", look(store, ["*.md"]) == found, name)
+    file.write_bytes(json.dumps({**whole, "not in utf-16": sorted(every)}).encode())
+    ok("83-12-control-the-answer-is-used", look(store, ["*.md"]) == [], file.read_bytes()[:200])
+    file.unlink()
+    local = v.out("rev-parse", ":b.md").strip()
+
+    def without_one(root: Path, oids: set) -> list:
+        return [pair for pair in P.blobs(root, oids) if pair[0] != local]
+
+    lent = {**vars(P), "blobs": without_one}  # git does not hold the object of b.md yet
+    ok(
+        "83-12-what-git-does-not-return-may-be-one",
+        types.FunctionType(look.__code__, lent)(store, ["*.md"]) == found,
+        found,
+    )
+    ok("83-12-and-is-asked-again", look(store, ["*.md"]) == found, found)
+    file.unlink()
+    file.mkdir()  # nothing can be written there
+    ok("83-12-an-answer-that-cannot-be-kept", look(store, ["*.md"]) == found, found)
+
+
+@case
+def c83_15_the_step_is_broken_and_git_alone_answers() -> None:
+    broken = "import sys\nprint('ImportError: no module named yaml', file=sys.stderr)\nsys.exit(1)\n"
+    folder = f"my notes/{ARABIC}"
+    files = {f"{folder} {n}.md": b for n, b in in_utf16(note("local")).items()}
+    files |= {
+        "U.MARKDOWN": in_utf16(note("local"))["le"],
+        "one-return.md": b"# A\rb\n",
+        "x.md": unread_notes()["picture"],
+    }
+    for i, (rel, data) in enumerate(files.items()):
+        new, held = vault(f"c83-15-new-{i}"), vault(f"c83-15-held-{i}")
+        new.write(TOOL, broken)
+        new.write(rel, data)
+        said = new.save()
+        line = f"{rel}: git does not read this file as plain text"
+        fits = line in said and "has, or may have, files" in said and "is marked" not in said
+        ok(f"83-15-the-commit-stops-{i}", "rc=1" in said and not new.ever(rel) and fits, said)
+        held.write(rel, data)
+        save_as_before(held)
+        held.write(TOOL, broken)
+        r = held.push()
+        stopped = r.returncode != 0 and not held.in_remote(rel, "") and line in r.stderr
+        ok(f"83-15-the-push-stops-{i}", stopped and rel in held.files(), r)
+    v = vault("c83-15-plain")
+    v.write(TOOL, broken)
+    for rel, text in {f"{folder}.md": note(None), "crlf.md": note(None).replace("\n", "\r\n"), "e.md": ""}.items():
+        v.write(rel, text)
+    v.write("scan.pdf", b"%PDF\x00")
+    said, r = v.save(), v.push()
+    ok(
+        "83-15-with-plain-notes-both-go-on",
+        "rc=0" in said and r.returncode == 0 and "plain text" not in said,
+        (said, r),
+    )
+    library = (HOOKS / "stratum-hooklib.sh").as_posix()
+    fails = 'git() { case " $* " in *" ls-files "*) return 128 ;; esac; command git "$@"; }; '
+    for word, first, want in (("fails", fails, 0), ("answers", "", 1)):
+        for when in ("commit", "push"):
+            r = run(["sh", "-c", f'. "{library}"; {first}stratum_has_local {when}'], v.root)
+            ok(f"83-15-git-{word}-at-a-{when}", r.returncode == want, r)
 
 
 def attempt(fn: Callable, results: list) -> None:

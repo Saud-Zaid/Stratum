@@ -11,8 +11,10 @@ FOLLOWED_BY_HAND with its reason.
 
 It also reports a path glued to `file://`: on Windows its backslashes break the address, and as_uri() writes it right.
 
-It sees no more than that. Text encodings, mode bits, a file held open, quoting, a script that Windows does not start,
-short paths and line ends are other kinds of Windows fault, and it is blind to them.
+The command guard is run too: it reads and prints UTF-8, whatever encoding the system gives the pipe.
+
+It sees no more than that. Other text encodings, mode bits, a file held open, quoting, a script that Windows does not
+start, short paths and line ends are other kinds of Windows fault, and it is blind to them.
 Usage: AI-Agent/vault-python AI-Agent/scripts/windows_calls-tests.py"""
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import ast
 import json
 import os
 import signal
+import subprocess
 import sys
 from collections.abc import Iterator
 from itertools import pairwise
@@ -324,12 +327,74 @@ def test_the_release(files: dict[str, Path]) -> None:
     ok("T11-on-windows-every-name-of-os-and-signal-that-is-not-listed-is-there", not absent, absent)
 
 
+def pipe_env(encoding: str, **more: str) -> dict[str, str]:
+    """A whole environment for a run whose pipes have this encoding. Windows starts no Python without SYSTEMROOT."""
+    kept = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
+    pipes = {"PYTHONUTF8": "1"} if encoding == "utf-8" else {"PYTHONUTF8": "0", "PYTHONIOENCODING": encoding}
+    return kept | pipes | {"PYTHONDONTWRITEBYTECODE": "1"} | more
+
+
+def test_the_guard(tmp: Path) -> None:
+    """Only exit 2 refuses a command: a guard that stops on a name, when it reads it or prints it, refuses nothing."""
+    arabic = "".join(chr(c) for c in (0x645, 0x644, 0x641))  # no Arabic text stands in a shipped source
+    home, other, named = tmp / "home", tmp / "other", tmp / arabic
+    for repo in (home, other, named):
+        (repo / ".git").mkdir(parents=True)
+
+    def guard(encoding: str, mode: str, *args: str, given: bytes = b"") -> tuple[int, str]:
+        r = subprocess.run(
+            [sys.executable, str(HERE / "repo_guard.py"), *args],
+            input=given,
+            env=pipe_env(encoding, STRATUM_REPO_GUARD=mode, STRATUM_HOME_REPO=str(home)),
+            cwd=home,
+            capture_output=True,
+            check=False,
+        )
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    def event(folder: Path, name: str) -> bytes:
+        command = f'git -C "{folder.as_posix()}" add "{name}.md"'
+        text = json.dumps(
+            {"tool_name": "Bash", "cwd": str(home), "tool_input": {"command": command}}, ensure_ascii=False
+        )
+        return text.encode("utf-8", "surrogateescape")
+
+    def refused(name: str, got: tuple[int, str], code: int = 2, word: str = "other-repo") -> None:
+        ok(
+            f"T15-the-guard-{name}",
+            got[0] == code and "other-repo" in got[1] and word in got[1],
+            (got[0], got[1][-300:]),
+        )
+
+    for encoding in ("cp1252", "utf-8"):
+        for word, name in (("english", "mend"), ("arabic", arabic)):
+            given = event(other, name)
+            refused(f"refuses-with-an-{word}-name-and-{encoding}-pipes", guard(encoding, "block", "hook", given=given))
+        given = b"\xef\xbb\xbf" + event(other, "mend")
+        refused(f"refuses-with-a-utf8-mark-first-and-{encoding}-pipes", guard(encoding, "block", "hook", given=given))
+    for way, call in (
+        ("argv", ("-C", named.as_posix(), "add", "a.md")),
+        ("check", (f'git -C "{named.as_posix()}" add a.md',)),
+    ):
+        for mode, code in (("block", 2), ("warn", 0)):
+            got = guard("cp1252", mode, way, "--", *call)
+            refused(f"{way}-in-{mode}-mode-ends-with-{code}-and-prints-an-arabic-folder", got, code, arabic)
+    if not sys.platform.startswith("linux"):
+        print("LINUX-ONLY a folder whose name has a byte that is no UTF-8: macOS and Windows make no such folder")
+        return
+    odd = tmp / os.fsdecode(b"caf\xe9")
+    (odd / ".git").mkdir(parents=True)
+    got = guard("utf-8", "block", "hook", given=event(odd, "mend"))
+    refused("refuses-with-a-byte-that-is-no-utf8-in-the-folders-name", got)
+
+
 def main() -> int:
     import tempfile
 
     test_the_scan()
     with tempfile.TemporaryDirectory() as folder:
         test_the_list(Path(folder))
+        test_the_guard(Path(folder))
     files = shipped()
     test_the_release(files)
     test_the_addresses(files)

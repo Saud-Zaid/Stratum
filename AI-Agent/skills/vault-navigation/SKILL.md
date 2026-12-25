@@ -33,9 +33,9 @@ Escalate retrieval tier by tier (RL-0014: partial reading); a whole file is the 
 
 ## Search Rules
 
-1. **Non-ASCII normalization (vaults with Arabic notes):** search with `_vaultlib.normalize_ar` (diacritics stripped; Eastern Arabic-Indic digits mapped to ASCII). Obsidian's own search can ignore diacritics, but agent search (`search_vault` Dataview/JsonLogic, `search_vault_simple` substring) does not: on a miss retry the alef (with and without hamza) and the teh-marbuta/heh variants.
+1. **Arabic letter forms:** Obsidian's own search and the connector's do not match Arabic letter forms: on a miss there, use the search tool.
 2. **Scope:** primary knowledge in `01-Projects/`, `02-Areas/`, `03-Resources/`; downrank `00-Inbox/` for established architecture; experiments in `05-Zettelkasten/`.
-3. **Search tool first:** `AI-Agent/vault-python AI-Agent/scripts/g04_search.py "<terms>"` gives the best sections of the vault's own folders, with their lines. It finds words in the text of a section, not in its heading, and it does not read folders of your own such as `my-notes/`. On 0 hits, search the whole vault with grep before you say that a note is not there. For an exact string, use grep at once.
+3. **Search tool first:** `AI-Agent/vault-python AI-Agent/scripts/g04_search.py "<terms>"` gives the best sections of the whole vault, your own folders included, with their lines. It matches text, headings, file names and `aliases`, and Arabic letters in any form. It does not enter project folders with a git of their own, and names them under the hits. When Stratum's own pages fill the hits, add a second word that stands in the note. Never copy the text or the name of a note marked `[stays on this machine]` into another note, a commit message or anything that goes online. For an exact string, use grep at once.
 
 ## Traps
 

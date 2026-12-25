@@ -4,15 +4,20 @@
 """member_trial.py: do what a new user and a beta member do, on this system, and say everything that went wrong.
 
 Usage: python .github/scripts/member_trial.py new-user --source clone [--install-tools]
+       python .github/scripts/member_trial.py new-user --source github-zip [--install-tools]
        python .github/scripts/member_trial.py new-user --source zip --archive full.zip [--expect DIR] [--install-tools]
        python .github/scripts/member_trial.py update --from-release v1.0.0-beta.12 [--archive full.zip]
 
-new-user  installs the release from nothing (a clone of the public address, which the trial maps to a stand-in, or the
-          ZIP), saves a first note through the hook, connects a backup repository, pushes, and clones it afresh.
+new-user  installs the release from nothing, with no name for git and no question asked: from a clone of the public
+          address, which the trial maps to a stand-in; from GitHub's own ZIP of the repository; or from the release
+          ZIP, unpacked without file modes. It saves a first note through the hook, connects a backup repository,
+          pushes, clones it afresh, and makes a first update. --end-state writes what the first hour left as a file:
+          the three sources must leave the same.
 update    installs a published release as its member did, saves notes, updates to this tree, saves and pushes again, and
           undoes the update.
 
-Everything happens in a temporary folder with a git config file of its own; every remote is a bare repository in it.
+Everything happens in a new temporary folder, or in a new folder inside --folder, which setup then does not call
+temporary, with a git config file of its own; every remote is a bare repository in it.
 Standard library only, so that the system's Python can start it before uv exists. A failed check is recorded and the
 trial goes on wherever the next stage does not need it; the last lines hold every failure.
 Exit code: 0 when nothing failed, 1 when something did, 2 for bad usage or when the trial cannot start.
@@ -38,7 +43,7 @@ import urllib.request
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Callable, Iterable, NamedTuple
 
 PUBLIC = "https://github.com/Saud-Zaid/Stratum.git"
 RELEASES = "https://github.com/Saud-Zaid/Stratum/releases/download"
@@ -46,11 +51,23 @@ WINDOWS = os.name == "nt"
 NOT_A_MEMBERS = ("PYTHONUTF8", "UV_NO_EDITABLE")  # a member has neither; with them a fault of a plain console hides
 DROPPED = ("VAULT", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 IDENTITY = ("CI Member", "ci@example.invalid")
+NEUTRAL = ("Stratum user", "stratum-user@vault.invalid")  # what setup fills in where git has no name and no address
 SETUP = ["cmd", "/d", "/c", "setup.cmd"] if WINDOWS else ["sh", "setup.sh"]
 # two Arabic words and a space, decoded at run time: a shipped file holds no Arabic text
 ARABIC = r"\u062e\u0632\u0646\u0629 \u062a\u062c\u0631\u0628\u0629".encode("ascii").decode("unicode_escape")
 SECRET = f"stays on this machine {uuid.uuid4().hex}"  # new in every run: this file is in the vault too, and would match
 CLEAR = "GATE CLEAR blocking=0"
+NOT_SET_UP = "Stratum is not set up in this folder yet."
+# the packing leaves this file out of the release ZIP, so a vault from there saves none; its first update works without
+NOT_IN_THE_ZIP = ".vault-release/installed.json"
+START = "AI-Agent/vault-python AI-Agent/scripts/state.py"  # the state command as AGENTS.md writes it
+WINDOWS_COMMANDS = ("./setup.cmd --install-tools", r".\setup.cmd --install-tools")  # in Git Bash, in PowerShell
+# a GitHub program that no stage may need: it writes down that it was called, and fails
+NO_GH = {
+    "gh": '#!/bin/sh\necho called >> "$0.log"\nexit 1\n',
+    "gh.cmd": '@echo called>>"%~dp0gh.log"\r\n@exit /b 1\r\n',
+}
+PAGE = "GETTING-STARTED.md"  # a page that an update merges with the member's own lines
 UNTOUCHED = (".git", ".venv", "__pycache__")  # git's own data, the runtime, and Python's cache are not the user's files
 TIMEOUT = 1800
 SHOWN_LINES = 150
@@ -59,6 +76,7 @@ PACK = """
 import re, sys
 from pathlib import Path
 tree, dist, published = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+page = tree / sys.argv[4] if len(sys.argv) > 4 else None
 sys.path.insert(0, str(tree / "AI-Agent/scripts"))
 import export_release as E
 version = (tree / "VERSION").read_text(encoding="utf-8").strip()
@@ -66,6 +84,9 @@ if version == published:
     head, n = re.match(r"^(.*?)(\\d+)$", version).groups()
     version = f"{head}{int(n) + 1}"
     (tree / "VERSION").write_text(version + "\\n", encoding="utf-8", newline="")
+    if page:
+        text = page.read_text(encoding="utf-8") + "\\nA line the next release adds.\\n"
+        page.write_text(text, encoding="utf-8", newline="")
     E.write_manifest(tree)
 E.build_archives(tree, dist)
 print("packed", version)
@@ -217,11 +238,17 @@ def shell_beside(git_programs: Path) -> str:
     raise TrialError(f"no bin/bash.exe beside git, whose programs are in {git_programs}")
 
 
-def unpack(archive: Path, target: Path) -> None:
-    """Unpack a release archive as a ZIP tool without file modes does; its one root folder becomes `target`."""
+def unpack(archive: Path, target: Path, modes: bool = False) -> None:
+    """Unpack a release archive as a ZIP tool without file modes does; its one root folder becomes `target`.
+
+    With `modes` as the tools of macOS and Linux do: the file modes of the archive are kept.
+    """
     with tempfile.TemporaryDirectory(dir=target.parent) as name:
         with zipfile.ZipFile(archive) as z:
             z.extractall(name)
+            for info in z.infolist() if modes else ():
+                if not info.is_dir() and info.external_attr >> 16:
+                    Path(name, info.filename).chmod(stat.S_IMODE(info.external_attr >> 16))
         roots = list(Path(name).iterdir())
         if len(roots) != 1 or not roots[0].is_dir():
             raise TrialError(f"{archive.name} does not unpack into one folder: {[r.name for r in roots][:5]}")
@@ -266,6 +293,33 @@ def same_release(t: Trial, vault: Path, source: Path, when: str) -> None:
     t.check(f"{when}: release_manifest.json equals the one of the release under test", same)
 
 
+def next_version(t: Trial, tree: Path, folder: Path, python: str, published: str, *page: str) -> Path:
+    """The archive of a tree; with the published version still in it, of a copy with the next version."""
+    copy, packed = folder / "tree", folder / "tree.tar"
+    t.git(tree, "archive", "-o", str(packed), "HEAD")
+    with tarfile.open(packed) as tar:
+        tar.extractall(copy, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    script = folder / "pack.py"
+    write(script, PACK)
+    t.run([python, "-B", script, copy, folder, published, *page], copy, VAULT=str(copy))
+    return folder / "full.zip"
+
+
+def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], from_zip: bool) -> list[str]:
+    """The release's files that a first save lacks or has too many, but for the one that the release ZIP leaves out.
+
+    `wanted` are the files of the checkout under test, `files` those of its manifest. What the checkout holds beside
+    the release, a workflow of a trial for example, comes with a clone alone and does not count.
+    """
+    own = {*files, "release_manifest.json"}
+
+    def release(names: list[str]) -> set[str]:
+        return {rel for rel in names if rel in own or rel.startswith(".vault-release/")}
+
+    left_out = {NOT_IN_THE_ZIP} if from_zip else set()
+    return sorted((release(wanted) - left_out) ^ release(saved))
+
+
 def save(t: Trial, vault: Path, message: str) -> str:
     """Commit everything through the vault's hook, and check that the hook ran and let it pass."""
     t.git(vault, "add", "-A")
@@ -293,19 +347,33 @@ def stayed_here(t: Trial, vault: Path, fresh: Path, local: str) -> None:
 
 
 class NewUser:
-    """The first hour of a new user, from a clone or from the ZIP."""
+    """The first hour of a new user, from a clone, from GitHub's ZIP or from the release ZIP."""
 
     def __init__(self, t: Trial, args: argparse.Namespace) -> None:
         self.t, self.args = t, args
-        self.zip = args.source == "zip"
-        self.vault = t.folder / (ARABIC if self.zip else "Omar's vault")
+        self.zip, self.clone = args.source == "zip", args.source == "clone"
+        names = {"zip": ARABIC, "github-zip": "Stratum-main"}
+        self.vault = t.folder / names.get(args.source, "Omar's vault")
         self.public, self.backup = t.folder / "public.git", t.folder / "backup.git"
         self.public_head = ""
+        self.tools = t.folder / "bin"
+
+    def without_gh(self) -> None:
+        """Put a `gh` that only fails in front of the real one, and take every login away."""
+        for name, text in NO_GH.items():
+            write(self.tools / name, text)
+            (self.tools / name).chmod(0o755)
+        gone = dict.fromkeys(("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"))
+        path = f"{self.tools}{os.pathsep}{os.environ['PATH']}"
+        self.t.env = with_changes(self.t.env, {**gone, "PATH": path, "GH_CONFIG_DIR": str(self.tools / "none")})
 
     def run(self) -> None:
         """Every stage in order."""
         t, got = self.t, "get the release"
-        t.stage(got, self.from_zip if self.zip else self.from_clone)
+        sources = {"zip": self.from_zip, "github-zip": self.from_github_zip, "clone": self.from_clone}
+        self.without_gh()
+        t.stage(got, sources[self.args.source])
+        t.stage("the state command before setup", self.before_setup, (got,))
         t.stage("an unknown argument", self.unknown_argument, (got,))
         t.stage("setup", self.first_setup, (got,))
         t.stage("the repository after setup", self.repository, ("setup",))
@@ -314,8 +382,11 @@ class NewUser:
         t.stage("the first save", self.first_save, ("setup",))
         t.stage("an agent's start", self.agent_start, ("the first save",))
         t.stage("a note with a fault", self.faulty_note, ("setup",))
+        t.stage("a push before a backup is named", self.push_nowhere, ("the first save",))
+        t.stage("the state after the first hour", self.end_state, ("the first save",))
         t.stage("the backup repository", self.connect, ("the first save",))
         t.stage("a fresh clone of the backup", self.fresh_clone, ("the backup repository",))
+        t.stage("the first update", self.first_update, ("the first save",))
         if self.zip:
             t.stage("the folder moves", self.move, ("setup",))
 
@@ -323,6 +394,12 @@ class NewUser:
         """The release from its archive."""
         self.t.say(f"unpacked without file modes into {self.vault}")
         unpack(Path(self.args.archive).resolve(), self.vault)
+
+    def from_github_zip(self) -> None:
+        """What GitHub's button «Download ZIP» gives: git's archive of the branch, in a folder named Stratum-main."""
+        archive = self.t.folder / "Stratum-main.zip"
+        self.t.git(self.args.tree, "archive", "--format=zip", "--prefix=Stratum-main/", "-o", str(archive), "HEAD")
+        unpack(archive, self.vault, modes=True)
 
     def from_clone(self) -> None:
         """The release from the public address, which stands for a bare repository made of this checkout."""
@@ -335,6 +412,33 @@ class NewUser:
         t.git(t.folder, "clone", PUBLIC, str(self.vault))
         t.check("the clone is on main", t.git(self.vault, "branch", "--show-current") == "main")
 
+    def before_setup(self) -> None:
+        """The state command says that the folder is not set up, or does not start where the ZIP lost the file modes."""
+        t, vault = self.t, self.vault
+        shell = shell_beside(Path(t.git(t.folder, "--exec-path"))) if WINDOWS else "bash"
+        unset = dict.fromkeys(("VAULT", "VAULT_PYTHON", "PYTHONPATH"))
+        r = t.run([shell, "-c", START], vault, want=None, **unset)
+        if self.zip and not WINDOWS:
+            t.check("without its file mode the state command does not start", r.code == 126, r.code)
+            r = t.run([shell, "-c", f"bash {START}"], vault, want=None, **unset)
+        self.says_not_set_up(r, WINDOWS_COMMANDS[0] if WINDOWS else "sh setup.sh --install-tools")
+        if WINDOWS:
+            twin = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", r"AI-Agent\vault-python.ps1"]
+            modules = {k: None for k in t.env if k.upper() == "PSMODULEPATH"}
+            r = t.run([*twin, r"AI-Agent\scripts\state.py"], vault, want=None, **unset, **modules)
+            self.says_not_set_up(r, WINDOWS_COMMANDS[1])
+
+    def says_not_set_up(self, r: Result, command: str) -> None:
+        """The plain lines with this shell's command, exit 3, and no script started."""
+        t = self.t
+        t.check("the state command ends with exit 3", r.code == 3, r.code)
+        t.check(
+            "it says that the folder is not set up, and with which command",
+            {NOT_SET_UP, f"Set it up with: {command}"} <= set(r.text.splitlines()),
+            r.text,
+        )
+        t.check("no error trace follows", "Traceback" not in r.text)
+
     def unknown_argument(self) -> None:
         """Usage, exit 2, and nothing changed."""
         before = snapshot(self.t, self.vault)
@@ -345,27 +449,45 @@ class NewUser:
         self.t.check("an unknown argument changes nothing", not difference, difference)
 
     def first_setup(self) -> None:
-        """Setup with the identity, and with uv's installer on a runner."""
+        """Setup without a name, which it does not ask for, and with uv's installer on a runner."""
         t, extra = self.t, ["--install-tools"] if self.args.install_tools else []
         if not extra:
             t.say("left out here: setup --install-tools, which installs uv into the home folder; it is for the runners")
-        t.say(f"setup command: {' '.join([*SETUP, *extra])} --git-name <name> --git-email <email>")
-        r = setup(t, self.vault, *extra, "--git-name", IDENTITY[0], "--git-email", IDENTITY[1])
-        t.check("setup says that it is done", "setup: done" in r.text)
+        if WINDOWS and self.zip and extra:  # the words that the state command printed in Git Bash, in that shell
+            shell = shell_beside(Path(t.git(t.folder, "--exec-path")))
+            r = t.run([shell, "-c", WINDOWS_COMMANDS[0]], self.vault)
+        else:
+            t.say(f"setup command: {' '.join([*SETUP, *extra])}")
+            r = setup(t, self.vault, *extra)
+        self.setup_ending(r.text)
         same_release(t, self.vault, self.args.expect, "after setup")
+
+    def setup_ending(self, text: str) -> None:
+        """`setup: done.` with no warning; in a temporary folder the other ending, with the warning on that alone."""
+        t, lines = self.t, text.splitlines()
+        found = re.findall(r"(?m)^(?:WARN|STOP) +\[([\w-]+)\]", text)
+        found += [line for line in lines if line.startswith("setup: warning:")]
+        if self.args.folder:
+            t.check("setup ends with «setup: done.»", any(line.startswith("setup: done. ") for line in lines))
+            t.check("setup has no warning", not found, found)
+        else:
+            t.check("setup ends with the open step", "setup: done, with the steps above still open." in lines)
+            t.check("its one warning is on the temporary folder", found == ["place-temporary"], found)
 
     def repository(self) -> None:
         """A repository on main with the right commit, a clean status and the identity."""
         t, vault = self.t, self.vault
         t.check("the vault is on main", t.git(vault, "branch", "--show-current") == "main")
-        if self.zip:
-            t.check("the vault has one commit", t.git(vault, "rev-list", "--count", "HEAD") == "1")
-        else:
+        if self.clone:
             t.check("setup made no commit in a clone", t.git(vault, "rev-parse", "HEAD") == self.public_head)
+        else:
+            t.check("the vault has one commit", t.git(vault, "rev-list", "--count", "HEAD") == "1")
         status = t.git(vault, "status", "--short")
         t.check("git status is empty after setup", not status, status)
         who = (t.git(vault, "config", "--local", "user.name"), t.git(vault, "config", "--local", "user.email"))
-        t.check("the identity is in this repository", who == IDENTITY, who)
+        t.check("the neutral name and address are in this repository", who == NEUTRAL, who)
+        home = (t.folder / "gitconfig").read_text(encoding="utf-8")
+        t.check("setup wrote no name into the settings of the whole computer", "[user]" not in home, home)
 
     def look_only(self) -> None:
         """setup --check on a finished install."""
@@ -426,18 +548,86 @@ class NewUser:
         t.check("the hook's finding names the faulty note", named)
         t.git(vault, "rm", "-q", "-f", "--", rel)
 
+    def push_nowhere(self) -> None:
+        """Until the member names a backup repository, a plain push has nowhere to go."""
+        t, vault = self.t, self.vault
+        t.check("the public repository is no origin", "origin" not in t.git(vault, "remote").split())
+        r = t.run(["git", "push"], vault, want=None)
+        t.check("a plain git push has nowhere to go", r.code != 0, r.code)
+        if self.clone:
+            r = t.run(["git", "push", "--set-upstream", "upstream", "main"], vault, want=None)
+            t.check("the line that git suggests leads nowhere", r.code != 0, r.code)
+            now = t.git(self.public, "rev-parse", "refs/heads/main")
+            t.check("the public repository has the same commit as before the pushes", now == self.public_head)
+
+    def end_state(self) -> None:
+        """One file that has to be the same from every source. It holds no number of commits: a clone brings history."""
+        t, vault = self.t, self.vault
+        listed = [line.split(None, 3) for line in t.git_list(vault, "ls-files", "-s")]
+        files = json.loads((vault / "release_manifest.json").read_text(encoding="utf-8"))["files"]
+        marked = {rel for rel, entry in files.items() if entry.get("mode") == "755"}
+        saved = t.git_list(vault, "ls-tree", "-r", "--name-only", "HEAD")
+        state = {
+            "version": version_of(vault),
+            "manifest is the release's": manifest_of(vault) == manifest_of(self.args.expect),
+            "commit check": t.git(vault, "config", "--get", "core.hooksPath"),
+            "executable files": sorted(marked & {row[3] for row in listed if row[0] == "100755"}),
+            "the first note is saved": bool(t.git(vault, "ls-tree", "HEAD", "00-Inbox/first-note.md")),
+            "origin": "origin" in t.git(vault, "remote").split(),
+            "copies for the first update": t.git_list(
+                vault, "ls-tree", "-r", "--name-only", "HEAD", ".vault-release/base/"
+            ),
+            "git's name": [t.git(vault, "config", "--get", key) for key in ("user.name", "user.email")],
+            "unsaved": t.git(vault, "status", "--short"),
+            "files of the last version": [rel for rel in saved if rel != NOT_IN_THE_ZIP],
+        }
+        t.check("the copies for the first update are saved", state["copies for the first update"])
+        # the same on every system and from every source, so a difference shows without the three files side by side
+        t.check("the commit check is on", state["commit check"] == ".githooks", state["commit check"])
+        t.check("there is no origin", not state["origin"])
+        t.check("git's name is still the neutral one", tuple(state["git's name"]) == NEUTRAL, state["git's name"])
+        wanted = t.git_list(self.args.tree, "ls-tree", "-r", "--name-only", "HEAD")
+        other = saved_otherwise(wanted, saved, files, self.zip)
+        t.check("the last version holds the files of the release, and no other of them", not other, other[:20])
+        lost = marked - set(state["executable files"])
+        t.check("every file that the release marks may run", marked and not lost, lost)
+        called = [log.name for log in self.tools.glob("*.log")]
+        t.check("nothing called GitHub's program", not called, called)
+        t.check("nothing is left unsaved", not state["unsaved"], state["unsaved"])
+        if self.args.end_state:
+            write(self.args.end_state, json.dumps(state, indent=1, ensure_ascii=False) + "\n")
+
+    def first_update(self) -> None:
+        """The first update keeps the member's line in a page and brings the release's line in the same page."""
+        t, vault, new = self.t, self.vault, self.t.folder / "next"
+        new.mkdir()
+        before, python = version_of(vault), vault_python(vault)
+        page = (vault / PAGE).read_bytes().decode("utf-8")
+        first = page.splitlines(keepends=True)[0]
+        write(vault / PAGE, page.replace(first, first + "\nA line the member adds.\n", 1))
+        save(t, vault, "a line of the member")
+        archive = next_version(t, self.args.tree, new, python, before, PAGE)
+        engine = [python, "-B", "AI-Agent/scripts/upgrade_core.py", "--from", archive, "--yes"]
+        r = t.run(engine, vault, VAULT=str(vault))
+        t.check("the first update changed the version", version_of(vault) != before, r.text[-300:])
+        lines = (vault / PAGE).read_text(encoding="utf-8").splitlines()
+        both = {"A line the member adds.", "A line the next release adds."}
+        t.check("the page has the member's line and the release's", both <= set(lines), both - set(lines))
+        t.check("the first update raised no conflict", "CONFLICT" not in r.text)
+        save(t, vault, "the first update")
+
     def connect(self) -> None:
         """setup --backup-remote, then a plain push."""
         t, vault = self.t, self.vault
         t.git(t.folder, "init", "-q", "--bare", "-b", "main", str(self.backup))
-        if not self.zip:  # `git remote get-url` would print the stand-in's path under the mapping
-            before = t.git(vault, "config", "--get", "remote.origin.url")
-            t.check(f"`git config --get remote.origin.url` was the public address: {before}", before == PUBLIC)
+        if self.clone:  # `git remote get-url` would print the stand-in's path under the mapping
+            before = t.git(vault, "config", "--get", "remote.upstream.url")
+            t.check(f"`git config --get remote.upstream.url` is the public address: {before}", before == PUBLIC)
         setup(t, vault, "--backup-remote", self.backup.as_uri())
         t.run(["git", "push"], vault)
         pushed = t.git(self.backup, "rev-parse", "refs/heads/main")
         t.check("the plain git push reached the backup repository", pushed == t.git(vault, "rev-parse", "HEAD"))
-        if not self.zip:
+        if self.clone:
             now = t.git(self.public, "rev-parse", "refs/heads/main")
             t.check("the public repository has the same commit as before", now == self.public_head)
 
@@ -561,14 +751,7 @@ class Update:
         self.new.mkdir()
         archive = Path(self.args.archive).resolve() if self.args.archive else None
         if archive is None:
-            copy, packed = self.new / "tree", self.new / "tree.tar"
-            t.git(self.args.tree, "archive", "-o", str(packed), "HEAD")
-            with tarfile.open(packed) as tar:
-                tar.extractall(copy, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
-            script = self.new / "pack.py"
-            write(script, PACK)
-            t.run([vault_python(self.vault), "-B", script, copy, self.new, self.before], copy, VAULT=str(copy))
-            archive = self.new / "full.zip"
+            archive = next_version(t, self.args.tree, self.new, vault_python(self.vault), self.before)
         self.args.archive = str(archive)
         unpack(archive, self.new / "release")
         t.say(f"the archive to update to is {version_of(self.new / 'release')}")
@@ -682,10 +865,14 @@ def parser() -> argparse.ArgumentParser:
     for each in (new, update):
         each.add_argument("--tree", type=Path, default=Path(__file__).resolve().parents[2], help="the checkout to try")
         each.add_argument("--archive", default="", help="a full.zip of this tree")
+        each.add_argument(
+            "--folder", type=Path, help="work in a new folder in this one (default: the temporary folder)"
+        )
         each.add_argument("--keep", action="store_true", help="leave the trial's folder for a look")
-    new.add_argument("--source", choices=["clone", "zip"], required=True)
+    new.add_argument("--source", choices=["clone", "github-zip", "zip"], required=True)
     new.add_argument("--expect", type=Path, help="a folder with the release's VERSION and manifest (default: the tree)")
     new.add_argument("--install-tools", action="store_true", help="let setup install uv; for a runner without uv only")
+    new.add_argument("--end-state", type=Path, help="write what the first hour left into this file")
     update.add_argument("--from-release", required=True, metavar="TAG", help="the published release to update from")
     update.add_argument("--release-url", default=RELEASES, help="where the releases are published")
     return ap
@@ -704,7 +891,8 @@ def main(argv: list[str] | None = None) -> int:
     args.tree = args.tree.resolve()
     if args.command == "new-user":
         args.expect = (args.expect or args.tree).resolve()
-    folder = Path(tempfile.mkdtemp(prefix="mt")).resolve()
+        args.end_state = args.end_state and args.end_state.resolve()
+    folder = Path(tempfile.mkdtemp(prefix="mt", dir=args.folder)).resolve()
     t = Trial(folder)
     try:
         (NewUser if args.command == "new-user" else Update)(t, args).run()

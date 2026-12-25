@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import blueprint as B
@@ -917,6 +918,408 @@ try:
         and (rz / record).read_bytes() == kept
         and f"REMOVED  {record}" not in out,
         (rc0, rc1, rc, said, out),
+    )
+
+    # ---- only an update's backup touches the release (SHW-T43)
+    types_json = ".obsidian/types.json"
+    keep_line = f"KEPT {record} (the record of the release stays)"
+    row = "  - {{path: {}, owner: me, review_by: 2030-01-01}}\n"
+    reg_old = "files:\n" + row.format("AGENTS.md")
+    reg_new = reg_old + row.format("AI-Agent/skills/zeta/SKILL.md")
+
+    def types_text(**keys: str) -> str:
+        return json.dumps({"types": keys}, indent=2) + "\n"
+
+    def pack(name: str, keys: dict, version: str = "1.0.0", body: str = "a skill") -> str:
+        """The folder of a sealed pack with one note, one skill and the given keys."""
+        d, title = tmp() / name, B.title(name)
+        texts = {
+            f"Templates/{title}/Note.md": f"# {name} {body}\n",
+            B.skill_rel(name): f"---\nname: bp-{name}\ndescription: {body}\n---\n\n# {name}\n",
+        }
+        for rel, text in texts.items():
+            (d / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / "files" / rel).write_text(text, encoding="utf-8", newline="")
+        doc = {
+            **man,
+            "name": name,
+            "version": version,
+            "files": {rel: {"policy": "merge"} for rel in texts},
+            "obsidian_types": keys,
+        }
+        (d / "blueprint.json").write_text(json.dumps(doc), encoding="utf-8")
+        B.seal(d)
+        return str(d)
+
+    def pack_run(root: Path, call: Callable[..., int], *args: str) -> tuple:
+        """(exit code, the backup that the run of the pack tool made)."""
+        had = set(RP.backups(root))
+        rc = call(root, *args, out=lambda *_: None)
+        return rc, next(iter(set(RP.backups(root)) - had), None)
+
+    def shared(root: Path) -> tuple:
+        """(the paths of the register's rows, the keys of types.json)."""
+        rows = [m.group(2) for ln in read(root, B.REGISTER).splitlines() if (m := B.ROW.match(ln))]
+        return rows, json.loads(read(root, types_json))["types"]
+
+    def pack_status(root: Path) -> str:
+        lines = []
+        B.status(root, out=lines.append)
+        return "\n".join(lines)
+
+    def with_shared(version: str, text: str, register: str, **keys: str) -> tuple:
+        return release(
+            version,
+            {
+                core: (text, "replace"),
+                "VERSION": (version + "\n", "replace"),
+                B.REGISTER: (register, "lines"),
+                types_json: (types_text(**keys), "json-merge"),
+            },
+        )
+
+    q1, _ = with_shared("1.0.0", "core v1\n", reg_old, had="text")
+    q2, _ = with_shared("1.1.0", "core v2\n", reg_new, had="text", fresh="date")
+
+    # a cloned vault that was updated once has a record; a pack without a skill and a key, then an update, then the undo
+    rq = tmp()
+    up(rq, z1)
+    rc0, bk = pack_run(rq, B.install, str(pk))
+    rc1, _ = up(rq, z2)
+    kept = (rq / record).read_bytes()
+    rc, said = undo(rq, bk)
+    last = said.splitlines()[-1]
+    ok(
+        "X22-the-undo-of-a-pack-keeps-the-record-of-the-update",
+        (rc0, rc1, rc) == (0, 0, 0)
+        and (rq / record).read_bytes() == kept
+        and keep_line in said
+        and f"RESTORED {record}" not in said
+        and not (rq / "Templates/Demo/Note.md").exists()
+        and read(rq, core) == "core v2\n",
+        (rc0, rc1, rc, said),
+    )
+    ok(
+        "X23-its-last-line-names-the-pack-and-the-release-that-stays",
+        last == f"RESTORE done: the last run of pack demo is undone from {bk.name}; the release stays at 1.1.0",
+        last,
+    )
+    ok(
+        "X24-the-pack-tool-no-longer-names-the-undone-pack",
+        "demo" not in pack_status(rq) and not (rq / B.STATE / "demo").exists(),
+        pack_status(rq),
+    )
+    rc, said = up(rq, z3)
+    ok("X25-the-next-update-installs-without-a-conflict", rc == 0 and "CONFLICT" not in said, (rc, said))
+
+    # the ledger folder that an update brought stays when a pack's older backup says there was none
+    rq = tmp()
+    up(rq, s_l100)
+    run_git(rq, "init", "-q", "-b", "main")
+    run_git(rq, "config", "user.name", "t")
+    run_git(rq, "config", "user.email", "t@t")
+    rc0, bk = pack_run(rq, B.install, str(pk))
+    with zipfile.ZipFile(bk) as zf:
+        no_folder = json.loads(zf.read("backup.json"))["ledger_folder"] is False
+    rc1, _ = up(rq, s_l110)
+    run_git(rq, "add", "-A")
+    run_git(rq, "commit", "-qm", "updated")
+    before, folder = head(rq), sorted(p.name for p in (rq / RP.LEDGER_DIR).glob("*"))
+    rc, said = undo(rq, bk)
+    ok(
+        "X26-the-undo-of-a-pack-leaves-the-ledger-where-it-is",
+        (rc0, rc1, rc) == (0, 0, 0)
+        and no_folder
+        and folder
+        and sorted(p.name for p in (rq / RP.LEDGER_DIR).glob("*")) == folder
+        and "  MOVED " not in said
+        and "REBUILT" not in said
+        and head(rq) == before,
+        (rc0, rc1, rc, no_folder, folder, said),
+    )
+
+    # an update's backup without release_manifest.json is still an update's
+    rq = tmp()
+    up(rq, q1)
+    (rq / U.MANIFEST_NAME).unlink()
+    up(rq, q2)
+    bk = RP.backups(rq)[-1]
+    with zipfile.ZipFile(bk) as zf:
+        no_manifest = U.MANIFEST_NAME not in json.loads(zf.read("backup.json"))["files"]
+    rc, said = undo(rq, bk)
+    old_again = read(rq, "VERSION") == "1.0.0\n" and json.loads(read(rq, record))["version"] == "1.0.0"
+    rc2, out2 = up(rq, q2)
+    ok(
+        "X27-an-update-in-a-vault-without-the-manifest-is-undone-whole-and-installs-again",
+        no_manifest
+        and rc == 0
+        and old_again
+        and f"RESTORE done: back to 1.0.0 from {bk.name}" in said.splitlines()
+        and rc2 == 0
+        and read(rq, core) == "core v2\n",
+        (no_manifest, rc, old_again, said, rc2, out2),
+    )
+
+    # a note migration's backup is no update's either, in a vault with and without an older migration list
+    def migrated(root: Path, mig: str, code: str) -> Path:
+        """Apply one note migration with the tool itself and return its backup."""
+        had = set(RP.backups(root))
+        opts = {"yes": True, "ask": input, "disk_usage": shutil.disk_usage}
+        U.NM.run(root, [U.NM.load_code(mig, code)], None, opts, lambda *_: None)
+        made = next(iter(set(RP.backups(root)) - had))
+        return made.rename(made.with_name(mig[:4] + "-" + made.name))  # two runs in one second share a name
+
+    mig_two = MIG_ADD.replace("0001-add-reviewed-key", "0002-add-seen-key").replace("reviewed", "seen")
+    rq = tmp()
+    up(rq, z1)
+    (rq / "00-Inbox").mkdir()
+    (rq / "00-Inbox/a.md").write_text(NOTE, encoding="utf-8", newline="")
+    first = migrated(rq, "0001-add-reviewed-key.py", MIG_ADD)
+    once = read(rq, "00-Inbox/a.md")
+    second = migrated(rq, "0002-add-seen-key.py", mig_two)
+    rc1, _ = up(rq, z2)
+    kept = (rq / record).read_bytes()
+    for name, bk, text in (("second", second, once), ("first", first, NOTE)):
+        rc, said = undo(rq, bk)
+        ok(
+            f"X28-the-undo-of-the-{name}-note-migration-keeps-the-record",
+            (rc1, rc) == (0, 0)
+            and read(rq, "00-Inbox/a.md") == text
+            and (rq / record).read_bytes() == kept
+            and keep_line in said
+            and said.splitlines()[-1]
+            == f"RESTORE done: the note migration is undone from {bk.name}; the release stays at 1.1.0"
+            and "pack" not in said,
+            (rc1, rc, said),
+        )
+
+    # the two files that a pack shares with the release, the member and the other packs
+    alpha, beta = {"alpha-key": "text", "had": "text", "both": "text"}, {"beta-key": "number", "both": "text"}
+    a1, b1 = pack("alpha", alpha), pack("beta", beta)
+    a2 = pack("alpha", {**alpha, "alpha-two": "date"}, "1.1.0", "a newer skill")
+    a_skill, b_skill = B.skill_rel("alpha"), B.skill_rel("beta")
+
+    def two_packs(first_run: tuple) -> tuple:
+        """A vault with pack alpha, the member's own key, an update that brings a row and a key, then pack beta:
+        (root, the backup of the last run on alpha, the exit codes)."""
+        root, codes, backup = tmp(), [], None
+        up(root, q1)
+        for call, *args in first_run:
+            rc, backup = pack_run(root, call, *args)
+            codes.append(rc)
+        doc = json.loads(read(root, types_json))
+        doc["types"]["mine"] = "checkbox"
+        (root / types_json).write_text(json.dumps(doc), encoding="utf-8")
+        codes.append(up(root, q2)[0])
+        codes.append(pack_run(root, B.install, b1)[0])
+        return root, backup, codes
+
+    rq, bk, codes = two_packs(((B.install, a1),))
+    had_before = shared(rq)
+    rc, said = undo(rq, bk)
+    rows, keys = shared(rq)
+    ok(
+        "X29-the-undo-of-an-install-takes-out-only-the-row-and-the-keys-of-that-pack",
+        codes == [0, 0, 0]
+        and rc == 0
+        and a_skill in had_before[0]
+        and "alpha-key" in had_before[1]
+        and rows == ["AGENTS.md", b_skill, "AI-Agent/skills/zeta/SKILL.md"]
+        and keys == {"beta-key": "number", "both": "text", "fresh": "date", "had": "text", "mine": "checkbox"}
+        and not (rq / a_skill).exists()
+        and (rq / b_skill).is_file(),
+        (codes, rc, had_before, rows, keys, said),
+    )
+
+    rq, bk, codes = two_packs(((B.install, a1), (B.install, a2)))
+    rc, said = undo(rq, bk)
+    rows, keys = shared(rq)
+    ok(
+        "X30-the-undo-of-a-pack-update-takes-out-only-the-key-that-the-update-brought",
+        codes == [0, 0, 0, 0]
+        and rc == 0
+        and a_skill in rows
+        and b_skill in rows
+        and "AI-Agent/skills/zeta/SKILL.md" in rows
+        and "alpha-two" not in keys
+        and {"alpha-key", "beta-key", "both", "fresh", "had", "mine"} <= set(keys)
+        and "a skill" in read(rq, a_skill)
+        and "alpha 1.0.0" in pack_status(rq),
+        (codes, rc, rows, keys, said, pack_status(rq)),
+    )
+
+    rq, bk, codes = two_packs(((B.install, a1), (B.remove, "alpha")))
+    gone = a_skill not in shared(rq)[0] and "alpha-key" not in shared(rq)[1]
+    rc, said = undo(rq, bk)
+    rows, keys = shared(rq)
+    ok(
+        "X31-the-undo-of-a-removal-adds-the-row-and-the-keys-and-drops-nothing",
+        codes == [0, 0, 0, 0]
+        and gone
+        and rc == 0
+        and {a_skill, b_skill, "AI-Agent/skills/zeta/SKILL.md"} <= set(rows)
+        and {"alpha-key", "beta-key", "both", "fresh", "had", "mine"} <= set(keys)
+        and "alpha 1.0.0" in pack_status(rq),
+        (codes, gone, rc, rows, keys, said),
+    )
+
+    # a key the member changed stays, a file that both lacked is not removed whole, and a stopped undo can run again
+    rq = tmp()
+    up(rq, z1)
+    rc0, bk = pack_run(rq, B.install, a1)
+    doc = json.loads(read(rq, types_json))
+    doc["types"]["alpha-key"] = "multitext"
+    doc["types"]["mine"] = "checkbox"
+    (rq / types_json).write_text(json.dumps(doc), encoding="utf-8")
+    write = RP.write_atomic
+
+    def stops_at_the_keys(path: Path, data: bytes, **kw: bool) -> None:
+        if path.name == "types.json":
+            raise OSError("a file is held open")
+        write(path, data, **kw)
+
+    RP.write_atomic = stops_at_the_keys
+    try:
+        rc1, halfway = undo(rq, bk)
+    finally:
+        RP.write_atomic = write
+    rc, said = undo(rq, bk)
+    left = read(rq, types_json) if (rq / types_json).is_file() else '{"types": "the file is gone"}'
+    ok(
+        "X32-a-stopped-undo-of-a-pack-says-so-and-runs-again-and-a-key-the-member-changed-stays",
+        (rc0, rc1, rc) == (0, 1, 0)
+        and "RESTORE stopped" in halfway
+        and json.loads(left)["types"] == {"alpha-key": "multitext", "mine": "checkbox"}
+        and "alpha" not in pack_status(rq),
+        (rc0, rc1, halfway, rc, said, left),
+    )
+
+    # a backup whose pack name is no name refuses before anything changes
+    rq = tmp()
+    up(rq, z1)
+    odd = U.make_backup(rq, [core], [], "bp-none")
+    was = snapshot(rq)
+    rc, said = undo(rq, odd)
+    refused = rc == 1 and "RESTORE refused" in said
+    ok("X33-a-pack-backup-that-names-no-pack-refuses", refused and snapshot(rq) == was, said)
+
+    # the pack tool fails halfway through its own part: what is undone and what is not is said, and it can run again
+    rq = tmp()
+    up(rq, q1)
+    rc0, bk = pack_run(rq, B.install, a1)
+    whole = read(rq, types_json)
+    (rq / types_json).write_text("{ not json", encoding="utf-8")
+    rc1, halfway = undo(rq, bk)
+    untouched = (rq / types_json).is_file() and read(rq, types_json) == "{ not json"
+    (rq / types_json).write_text(whole, encoding="utf-8")
+    rc, said = undo(rq, bk)
+    ok(
+        "X34-a-pack-tool-that-fails-halfway-gives-an-error-that-names-both-parts",
+        (rc0, rc1, rc) == (0, 1, 0)
+        and untouched
+        and f"  Undone: its files, its row in {B.REGISTER}" in halfway.splitlines()
+        and f"  Not undone, or not whole: its keys in {types_json}, its record" in halfway.splitlines()
+        and "RESTORE done" not in halfway
+        and shared(rq) == (["AGENTS.md"], {"had": "text"})
+        and not (rq / B.STATE / "alpha").exists(),
+        (rc0, rc1, halfway, rc, said),
+    )
+
+    # without the installed libraries a pack's backup changes nothing, and an update's restores as before
+    rq = tmp()
+    up(rq, q1)
+    rc0, bk = pack_run(rq, B.install, a1)
+    up(rq, q2)
+    of_update = next(b for b in RP.backups(rq) if b.name.startswith("1.0.0-"))
+    bare = tmp()
+    (bare / "yaml.py").write_text("raise ModuleNotFoundError(\"No module named 'yaml'\")\n", encoding="utf-8")
+    had_path = os.environ.get("PYTHONPATH")
+    os.environ["PYTHONPATH"] = os.pathsep.join([str(bare), *filter(None, [had_path])])
+    was = snapshot(rq)
+    try:
+        rc1, refused = undo(rq, bk)
+        same = snapshot(rq) == was
+        rc, said = undo(rq, of_update)
+    finally:
+        if had_path is None:
+            del os.environ["PYTHONPATH"]
+        else:
+            os.environ["PYTHONPATH"] = had_path
+    command = "AI-Agent/vault-python AI-Agent/scripts/restore_pre_upgrade.py --from .vault-release/backups/" + bk.name
+    ok(
+        "X35-without-the-libraries-the-undo-of-a-pack-changes-nothing-and-names-the-command",
+        (rc0, rc1) == (0, 1) and same and "No module named 'yaml'" in refused and command in refused,
+        (rc0, rc1, same, refused),
+    )
+    ok(
+        "X36-without-the-libraries-the-undo-of-an-update-restores-as-before",
+        rc == 0 and read(rq, "VERSION") == "1.0.0\n" and read(rq, core) == "core v1\n",
+        (rc, said),
+    )
+
+    # a vault without Obsidian's folder: both ways of undoing a pack end clean and do not make the folder
+    rq = tmp()
+    up(rq, z1)
+    rc0, first = pack_run(rq, B.install, a1)
+    rc1, second = pack_run(rq, B.remove, "alpha")
+    shutil.rmtree(rq / ".obsidian")
+    rc, said = undo(rq, second)
+    back = (rq / a_skill).is_file() and "alpha 1.0.0" in pack_status(rq) and not (rq / ".obsidian").exists()
+    rc2, out2 = undo(rq, first)
+    ok(
+        "X37-without-the-obsidian-folder-the-undo-of-a-pack-ends-clean-and-makes-none",
+        (rc0, rc1, rc, rc2) == (0, 0, 0, 0)
+        and back
+        and not (rq / a_skill).exists()
+        and "alpha" not in pack_status(rq)
+        and not (rq / ".obsidian").exists(),
+        (rc0, rc1, rc, rc2, back, said, out2),
+    )
+
+    # the folders that an undo empties go too: skill_args takes every folder in AI-Agent/skills for a skill, so an
+    # empty one refused the member's next save (checker-c, F1). A folder that holds anything stays.
+    skills, a_note = "AI-Agent/skills", "Templates/Alpha/Note.md"
+    rq = tmp()
+    up(rq, z1)
+    rc0, bk = pack_run(rq, B.install, a1)
+    there = (rq / a_skill).is_file() and (rq / a_note).is_file()
+    (rq / a_skill).unlink()   # as an undo that was cut between a file and its folder leaves it
+    rc, said = undo(rq, bk)
+    ok(
+        "X38-the-undo-of-a-pack-leaves-no-empty-folder-also-after-a-cut",
+        (rc0, rc) == (0, 0)
+        and there
+        and not (rq / a_skill).parent.exists()
+        and not (rq / a_note).parent.exists()
+        and (rq / skills).is_dir()
+        and (rq / "Templates").is_dir(),
+        (rc0, rc, there, sorted(p.relative_to(rq).as_posix() for p in rq.rglob("*") if p.is_dir()), said),
+    )
+
+    rq = tmp()
+    up(rq, z1)
+    rc0, bk = pack_run(rq, B.install, a1)
+    (rq / a_note).with_name("Mine.md").write_text("mine\n", encoding="utf-8")
+    ((rq / a_skill).parent / "my-empty-folder").mkdir()
+    rc, said = undo(rq, bk)
+    ok(
+        "X39-a-folder-that-holds-anything-of-the-member-stays",
+        (rc0, rc) == (0, 0)
+        and not (rq / a_note).exists()
+        and (rq / a_note).with_name("Mine.md").read_text(encoding="utf-8") == "mine\n"
+        and ((rq / a_skill).parent / "my-empty-folder").is_dir(),
+        (rc0, rc, said),
+    )
+
+    rq, new_skill = tmp(), f"{skills}/fresh/references/more.md"
+    up(rq, release("1.0.0", {core: ("core v1\n", "replace")})[0])
+    rc0, _ = up(rq, release("1.1.0", {core: ("core v2\n", "replace"), new_skill: ("new\n", "replace")})[0])
+    there = (rq / new_skill).is_file()
+    rc, said = undo(rq, RP.backups(rq)[-1])
+    ok(
+        "X40-the-undo-of-an-update-takes-the-folders-of-its-new-skill-with-it",
+        (rc0, rc) == (0, 0) and there and not (rq / skills / "fresh").exists() and (rq / skills).is_dir(),
+        (rc0, rc, there, said),
     )
 
     # ---- the closing verification gate

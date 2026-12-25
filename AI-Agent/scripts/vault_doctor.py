@@ -52,6 +52,8 @@ TIMEOUT = 120
 OLD_RUNTIME = ".vault-release/setup-old-runtime"
 NO_PUSH = "no-push-to-the-public-stratum-repository"  # a push address that names no repository
 EXAMPLE_IDENTITY = {"user.name": '"Your Name"', "user.email": '"you@example.com"'}
+# what a git without an identity gets for this vault alone; .invalid belongs to nobody (RFC 2606)
+NEUTRAL_IDENTITY = {"user.name": "Stratum user", "user.email": "stratum-user@vault.invalid"}
 # what would point git at another repository than the folder it runs in
 REPOSITORY_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
 PUBLIC = re.compile(
@@ -511,8 +513,10 @@ def check_cut_off_repair(root: Path, system: str) -> Finding | None:
 
 def temporary_folders() -> list[str]:
     """The folders this system empties."""
-    found = [tempfile.gettempdir(), "/tmp", "/var/tmp", "/private/var/folders", "/var/folders"]
-    return found + [os.environ.get("TEMP", ""), os.environ.get("TMP", "")]
+    named = [t for t in (tempfile.gettempdir(), os.environ.get("TEMP"), os.environ.get("TMP")) if t]
+    # the vault's own path is resolved: Windows may name TEMP by its short form (RUNNER~1), and others by a link. The
+    # fixed ones stay as they are: on Windows /tmp would become a plain folder of the drive.
+    return [*named, *map(os.path.realpath, named), "/tmp", "/var/tmp", "/private/var/folders", "/var/folders"]
 
 
 def findings(root: Path, system: str) -> list[Finding]:
@@ -571,15 +575,17 @@ def prepare(root: Path, system: str) -> int:
 
 
 def set_identity(root: Path, name: str | None, email: str | None) -> None:
-    """Write the identity to this repository only; ask for what is missing when a person is at the terminal."""
+    """Write the identity to this repository only, and ask nothing. Name and email are judged each by itself: one that
+    was passed is written; one that git has nowhere gets the neutral value; and the neutral value goes again once git
+    has one from elsewhere."""
     for key, value in (("user.name", name), ("user.email", email)):
-        if not value and sys.stdin.isatty() and not out(root, "config", "--get", key):
-            try:
-                value = input(f"setup: git {key.replace('user.', '')} for this vault (empty to skip): ").strip()
-            except EOFError:
-                value = ""
+        known = out(root, "config", "--get-all", key).splitlines()
         if value:
             git(root, "config", "--replace-all", key, value)
+        elif not known:
+            git(root, "config", key, NEUTRAL_IDENTITY[key])
+        elif known[-1] == NEUTRAL_IDENTITY[key] and any(v != known[-1] for v in known):
+            git(root, "config", "--local", "--unset-all", key)
 
 
 def _matches(path: Path, entry: dict) -> bool:
@@ -886,6 +892,40 @@ def backup_remote(root: Path, system: str, address: str) -> int:
     return _open_or_done(root, system, address, heads is not None)
 
 
+def pushes_home(root: Path) -> bool:
+    """True when `origin`, or the remote a plain push goes to, has a push address that is the member's own."""
+    branch = branch_of(root)
+    for name in {"origin", push_remote(root, branch) if branch else "origin"}:
+        # git also takes an address in the place of a remote's name; a name that is no remote (any more) leads nowhere
+        written = push_addresses(root, name) or ([name] if re.search(r"[/:\\]", name) else [])
+        # what git makes of each after its insteadOf settings, in the same order
+        real = out(root, "remote", "get-url", "--push", "--all", name).splitlines() or written
+        for pair in zip(written, real, strict=False):
+            if not any(is_public(address) or address in ("origin", NO_PUSH) for address in pair):
+                return True
+    return False
+
+
+def leave_public(root: Path) -> None:
+    """In a clone of the public repository a plain push gets nowhere to go: `origin` becomes `upstream`, which takes no
+    push, and the branch follows nothing. Any other origin, a vault that has an `upstream` already, and a push that
+    the member has pointed at a place of their own stay: setup runs again after an update, on a vault with a backup."""
+    if not remote_is_public(root, "origin") or "upstream" in remotes(root) or pushes_home(root):
+        return
+    # the push address first, which the rename carries along: cut off between the two, the public address takes no push
+    commands = [("config", "--replace-all", "remote.origin.pushurl", NO_PUSH)]
+    commands.append(("remote", "rename", "origin", "upstream"))
+    failed = _run_all(root, commands)
+    if failed:
+        print(f"setup: the public repository is still origin: {failed}")
+        return
+    branch = branch_of(root)
+    for key in (f"branch.{branch}.remote", f"branch.{branch}.merge", f"branch.{branch}.pushRemote"):
+        if branch and out(root, "config", "--local", "--get", key):
+            git(root, "config", "--local", "--unset-all", key)
+    print("setup: the public Stratum repository is now the remote upstream, which takes no push")
+
+
 def finish(root: Path, system: str, args: argparse.Namespace) -> int:
     """The identity, the first commit when there is none, then the backup remote when one was given."""
     if check_repository(root, system) or check_history(root, system):
@@ -896,6 +936,8 @@ def finish(root: Path, system: str, args: argparse.Namespace) -> int:
         status = first_commit(root)
     if args.backup_remote is not None:
         status = backup_remote(root, system, args.backup_remote) or status
+    else:
+        leave_public(root)
     return status
 
 

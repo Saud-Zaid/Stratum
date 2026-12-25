@@ -220,6 +220,7 @@ if ($found -ne 0 -and $found -ne 3) {
 if ($found -eq 3 -or $status -ne 0) {
     Write-Host "setup: done, with the steps above still open."
 } else {
+    Write-Host "Now tell your agent: Read AGENTS.md and get started."
     Write-Host "setup: done. Run: AI-Agent\vault-python.ps1 AI-Agent\scripts\state.py"
 }
 Write-Host "To look for faults at any time: .\setup.cmd --check"
