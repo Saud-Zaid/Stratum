@@ -41,7 +41,7 @@ Usage:
 
 Exit 2 = usage error (unknown command, wrong arg count, non-numeric --min-bytes/
 --targets, or a flag given without a value). Fingerprint = archprint.fingerprint
-(RL-0001 normalization).
+(of the normalized text).
 
 Revision 3 (2026-10-30 adversarial round, OP-0059): flag-without-value = usage exit 2
 (was an IndexError crash); non-numeric --min-bytes/--targets = usage exit 2 (was a

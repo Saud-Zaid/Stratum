@@ -233,6 +233,26 @@ try:
     ok("M41f-lines-keep-the-member-line-endings-and-drop-what-the-release-took-out",
        U._lines_merge(b"a\nold\n", b"a\r\nold\r\nmine\r\n", b"a\nnew\n") == b"a\r\nmine\r\nnew\r\n")
 
+    # SHW-T75: the line on plugin settings reaches a .gitignore that the member changed, and wins over an older line
+    _line = "**/.obsidian*/plugins/*/data.json"
+    _ships = HERE.parent / "release-overlay/.gitignore"
+    if not _ships.is_file():
+        _ships = HERE.parent.parent / ".gitignore"
+    _new = _ships.read_text(encoding="utf-8")
+    _old = "".join(x for x in _new.splitlines(keepends=True) if x.strip() != _line)
+    _mine = ["my-private/", "!.obsidian/plugins/mine/data.json"]
+    for _case, _from in (("with-a-base", _old.encode()), ("without-a-base", None)):
+        _merged = U._lines_merge(_from, (_old + "\n".join(_mine) + "\n").encode(), _new.encode()).decode().splitlines()
+        _repo = tmp()
+        subprocess.run(["git", "init", "-q", str(_repo)], check=True)
+        (_repo / ".gitignore").write_text("\n".join(_merged) + "\n", encoding="utf-8", newline="")
+        _asked = [f".obsidian/plugins/{x}/data.json" for x in ("mine", "new-one")]
+        _hid = subprocess.run(["git", "-C", str(_repo), "check-ignore", "--no-index", *_asked], capture_output=True,
+                              text=True, encoding="utf-8", check=False).stdout.split()
+        ok(f"T75-the-line-on-plugin-settings-reaches-a-changed-gitignore-{_case}",
+           _hid == _asked and _merged.count(_line) == 1 and [x for x in _merged if x in _mine] == _mine
+           and _merged[:3] == _old.splitlines()[:3], (_hid, _merged[-6:]))
+
     # ---- critical conflict: HIGH conflict-skew writes nothing
     r2 = tmp()
     up(r2, s100)
@@ -1349,6 +1369,90 @@ try:
         rcv3 == 0 and "verify skipped" in outv3 and "FAILED" not in outv3,
         outv3,
     )
+
+    # ---- SHW-T61: the installed release's own file is not an edit, whatever the record says
+    pre, hook_1, hook_2, hook_3 = ".githooks/pre-commit", "hook 1\n", "hook 2\n", "hook 3\n"
+
+    def after_a_kept_edit(own: str = hook_2, with_list: bool = True) -> Path:
+        """A vault at 1.1.0 whose member kept an edited hook, so the record holds the hash of 1.0.0; then `own` is put
+        in its place."""
+        root = tmp()
+        up(root, release("1.0.0", {pre: (hook_1, "replace"), "a.md": ("a\n", "replace")})[0])
+        (root / pre).write_text("my hook\n", encoding="utf-8", newline="")
+        up(root, release("1.1.0", {pre: (hook_2, "replace"), "a.md": ("a\n", "replace")})[0])
+        (root / pre).write_text(own, encoding="utf-8", newline="")
+        if not with_list:
+            (root / U.MANIFEST_NAME).unlink()
+        return root
+
+    next_hook = release("1.2.0", {pre: (hook_3, "replace"), "a.md": ("a\n", "replace")})[0]
+    v61 = after_a_kept_edit()
+    held = json.loads(read(v61, U.INSTALLED))["files"][pre] == U.sha256(hook_1.encode())
+    (v61 / f".vault-release/conflicts/{pre}.upstream").unlink()
+    rc61, out61 = up(v61, next_hook)
+    parked61 = (v61 / f".vault-release/conflicts/{pre}.upstream").exists()
+    ok(
+        "T61-the-installed-releases-own-file-takes-the-next-one",
+        held and rc61 == 0 and read(v61, pre) == hook_3 and "CONFLICT" not in out61 and not parked61,
+        (held, rc61, out61),
+    )
+    ok(
+        "T61-and-its-hash-is-recorded",
+        json.loads(read(v61, U.INSTALLED))["files"][pre] == U.sha256(hook_3.encode()),
+        read(v61, U.INSTALLED),
+    )
+    step61 = {"from": "1.1.0", "to": "1.2.0", "steps": [{"op": "rename", "from": pre, "to": "hooks/new"}]}
+    renamed61 = release(
+        "1.2.0", {"hooks/new": (hook_3, "replace"), "a.md": ("a\n", "replace")}, migrations=[step61]
+    )[0]
+    v61 = after_a_kept_edit()
+    rc61, out61 = up(v61, renamed61)
+    ok(
+        "T61-the-same-for-a-file-that-is-renamed",
+        rc61 == 0 and read(v61, "hooks/new") == hook_3 and not (v61 / pre).exists() and "KEPT-OLD-PATH" not in out61,
+        (rc61, out61),
+    )
+    v61 = after_a_kept_edit()
+    rc61, out61 = up(v61, release("1.2.0", {"a.md": ("a\n", "replace")})[0])
+    ok("T61-the-same-for-a-file-that-is-removed", rc61 == 0 and not (v61 / pre).exists(), (rc61, out61))
+    for case61, vault61 in (
+        ("a-hook-with-a-line-of-the-member", after_a_kept_edit(hook_2 + "my line\n")),
+        ("a-vault-without-a-list", after_a_kept_edit(with_list=False)),
+    ):
+        before61 = read(vault61, pre)
+        rc61, out61 = up(vault61, next_hook)
+        kept61 = read(vault61, pre) == before61 and read(vault61, f".vault-release/conflicts/{pre}.upstream") == hook_3
+        ok(f"T61-{case61}-is-kept-and-parked-as-before", rc61 == 1 and kept61 and "CONFLICT" in out61, (rc61, out61))
+    for bad61 in ("{", "[]", '{"files": 3}', '{"files": {".githooks/pre-commit": 7}}'):
+        vault61 = after_a_kept_edit(with_list=False)
+        (vault61 / U.MANIFEST_NAME).write_text(bad61, encoding="utf-8")
+        rc61, out61 = up(vault61, next_hook)
+        ok(f"T61-a-list-that-cannot-be-read-counts-as-none-{bad61}", rc61 == 1 and "CONFLICT" in out61, (rc61, out61))
+
+    # ---- SHW-T61: the last line after the audit's own finding on local notes
+    in_git, unread, other = (
+        "BLOCK\\terror\\tLOCAL-in-git\\t00-Inbox/my health.md:1\\tmarked privacy: local",
+        "BLOCK\\terror\\tLOCAL-unread\\t.githooks/pre-commit:1\\tthe notes could not be checked: the list is damaged",
+        "BLOCK\\terror\\tFM-missing\\ta.md:1\\tno frontmatter",
+    )
+    for case61, lines61, restore61, words61 in (
+        ("a-local-note-in-git", [in_git], False, ("in place", "00-Inbox/my health.md.", "vault_doctor.py --check")),
+        ("two-local-notes", [in_git, in_git.replace("health", "bank")], False, ("my health.md, 00-Inbox/my bank.md",)),
+        ("the-look-failed", [unread], True, ("the list is damaged",)),
+        ("the-look-failed-and-a-note", [in_git, unread], True, ("the list is damaged",)),
+        ("another-error-too", [in_git, other], True, ()),
+        ("another-error", [other], True, ()),
+    ):
+        vault61 = tmp()
+        up(vault61, s100)
+        venv(vault61)
+        (vault61 / "AI-Agent/scripts").mkdir(parents=True, exist_ok=True)
+        (vault61 / "AI-Agent/scripts/audit.py").write_text(
+            "import sys\n" + "".join(f'print("{line}")\n' for line in lines61) + "sys.exit(1)\n", encoding="utf-8"
+        )
+        rc61, out61 = up(vault61, sv, skip_verify=False)
+        good61 = rc61 == 1 and ("Restore" in out61) == restore61 and all(w in out61 for w in words61)
+        ok(f"T61-the-last-line-after-{case61}", good61, (rc61, out61))
 
     # ---- S3 B4: note migrations ride on the upgrade (D6, D10, D12, D14)
     def noted() -> Path:

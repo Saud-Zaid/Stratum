@@ -60,6 +60,8 @@ CLEAR = "GATE CLEAR blocking=0"
 NOT_SET_UP = "Stratum is not set up in this folder yet."
 # the packing leaves this file out of the release ZIP, so a vault from there saves none; its first update works without
 NOT_IN_THE_ZIP = ".vault-release/installed.json"
+# shipped, and the plugin keeps keys in it: a vault from the release ZIP has it on the disk, ignored, and saves none
+KEPT_OUT_OF_A_ZIP_VAULT = ".obsidian/plugins/obsidian-excalidraw-plugin/data.json"
 START = "AI-Agent/vault-python AI-Agent/scripts/state.py"  # the state command as AGENTS.md writes it
 WINDOWS_COMMANDS = ("./setup.cmd --install-tools", r".\setup.cmd --install-tools")  # in Git Bash, in PowerShell
 # a GitHub program that no stage may need: it writes down that it was called, and fails
@@ -305,8 +307,9 @@ def next_version(t: Trial, tree: Path, folder: Path, python: str, published: str
     return folder / "full.zip"
 
 
-def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], from_zip: bool) -> list[str]:
-    """The release's files that a first save lacks or has too many, but for the one that the release ZIP leaves out.
+def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], source: str) -> list[str]:
+    """The release's files that a first save lacks or has too many, but for those that a vault from a ZIP keeps out:
+    one from GitHub's ZIP the keyed settings, one from the release ZIP those and the file that the packing leaves out.
 
     `wanted` are the files of the checkout under test, `files` those of its manifest. What the checkout holds beside
     the release, a workflow of a trial for example, comes with a clone alone and does not count.
@@ -316,7 +319,7 @@ def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], f
     def release(names: list[str]) -> set[str]:
         return {rel for rel in names if rel in own or rel.startswith(".vault-release/")}
 
-    left_out = {NOT_IN_THE_ZIP} if from_zip else set()
+    left_out = {"clone": set(), "github-zip": {KEPT_OUT_OF_A_ZIP_VAULT}, "zip": {NOT_IN_THE_ZIP, KEPT_OUT_OF_A_ZIP_VAULT}}[source]
     return sorted((release(wanted) - left_out) ^ release(saved))
 
 
@@ -579,7 +582,7 @@ class NewUser:
             ),
             "git's name": [t.git(vault, "config", "--get", key) for key in ("user.name", "user.email")],
             "unsaved": t.git(vault, "status", "--short"),
-            "files of the last version": [rel for rel in saved if rel != NOT_IN_THE_ZIP],
+            "files of the last version": [rel for rel in saved if rel not in (NOT_IN_THE_ZIP, KEPT_OUT_OF_A_ZIP_VAULT)],
         }
         t.check("the copies for the first update are saved", state["copies for the first update"])
         # the same on every system and from every source, so a difference shows without the three files side by side
@@ -587,8 +590,12 @@ class NewUser:
         t.check("there is no origin", not state["origin"])
         t.check("git's name is still the neutral one", tuple(state["git's name"]) == NEUTRAL, state["git's name"])
         wanted = t.git_list(self.args.tree, "ls-tree", "-r", "--name-only", "HEAD")
-        other = saved_otherwise(wanted, saved, files, self.zip)
+        other = saved_otherwise(wanted, saved, files, self.args.source)
         t.check("the last version holds the files of the release, and no other of them", not other, other[:20])
+        if not self.clone:
+            kept = KEPT_OUT_OF_A_ZIP_VAULT
+            ignored = t.git(vault, "ls-files", "--others", "--ignored", "--exclude-standard", "--", kept)
+            t.check(f"{kept} is on the disk and git ignores it", (vault / kept).is_file() and ignored == kept, ignored)
         lost = marked - set(state["executable files"])
         t.check("every file that the release marks may run", marked and not lost, lost)
         called = [log.name for log in self.tools.glob("*.log")]

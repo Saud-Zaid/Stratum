@@ -174,8 +174,27 @@ _err, _out = io.StringIO(), io.StringIO()
 with contextlib.redirect_stderr(_err), contextlib.redirect_stdout(_out):
     rc_bogus = CS.main(["--bogus"])
 ok("T18 unknown option -> exit 2 on stderr", rc_bogus == 2 and "--bogus" in _err.getvalue() and _out.getvalue() == "", (rc_bogus, _err.getvalue()))
+_orig_staged, _orig_run, _orig_popen = CS.staged_paths, CS.run_plan, subprocess.Popen
+_git_calls = []
+
+
+def _counted(cmd: list, **how: object) -> object:
+    _git_calls.append(cmd)
+    return _orig_popen(cmd, **how)
+
+
+# Before T19 on purpose: a tool that reads the index past the stand-in would let T19 start this suite inside itself.
+CS.staged_paths, CS.run_plan, subprocess.Popen = (lambda root=None: []), (lambda *a, **k: (0, ["ran"])), _counted
+CS._deleted[:] = ["left/from an earlier reading"]
 _out = io.StringIO()
-_orig_staged = CS.staged_paths
+try:
+    with contextlib.redirect_stdout(_out):
+        rc_stand_in = CS.main(["--staged", "--run"])
+finally:
+    CS.staged_paths, CS.run_plan, subprocess.Popen = _orig_staged, _orig_run, _orig_popen
+ok("T109-18 a stand-in for staged_paths gets no deleted path and no git process",
+   (rc_stand_in, _out.getvalue(), _git_calls, CS.deleted_paths()) == (0, "", [], []), (rc_stand_in, _git_calls))
+_out = io.StringIO()
 CS.staged_paths = lambda root=None: []
 try:
     with contextlib.redirect_stdout(_out):
@@ -184,7 +203,6 @@ finally:
     CS.staged_paths = _orig_staged
 ok("T19 nothing staged -> rc 0 and silent (no docstring dump)", rc_empty == 0 and _out.getvalue() == "", _out.getvalue()[:60])
 _ran = []
-_orig_run = CS.run_plan
 CS.run_plan = lambda paths, cfg, root=None, python=None: (_ran.append(paths) or (0, []))
 CS.staged_paths = lambda root=None: ["AI-Agent/scripts/state.py"]
 try:
@@ -327,7 +345,10 @@ try:
     ok("T35 the rest as in the release -> no suite", got == (0, [one_of]), got)
     _git(R4, "rm", "-q", TOOLS + "foo.py")
     got = _save(R4)
-    ok("T36 a shipped tool deleted in the same save -> its suite", got == (1, [one_of, MIXED, ALL[1], WAY_OUT]), got)
+    BACK = "If a suite above failed because a file was deleted in this save, bring it back with: git checkout HEAD -- "
+    ok("T36 a shipped tool deleted in the same save -> its suite, and the way back last",
+       got == (1, [one_of, MIXED, ALL[1], WAY_OUT, f"{BACK}{TOOLS}foo.py"]), got)
+    ok("T109-6 the line on the MIXED files names no HEAD", "HEAD" not in WAY_OUT and WAY_OUT.endswith("zip."), WAY_OUT)
     got = _save(_updated(policy="merge", foo="x = 9\n"))
     ok("T37 a file that an update merges may differ -> no suite", got == (0, [one_of]), got)
     names = [f"{TOOLS}m{i}.py" for i in range(5)]
@@ -337,6 +358,323 @@ try:
     _w(R5, TOOLS + "foo-tests.py", "print('fine')\n")
     got = _save(R5)
     ok("T39 a mixed tree whose suites pass -> no way out is named", got == (0, [one_of, MIXED, "PASS foo-tests "]), got)
+
+    # T40-T43 (SHW-T116): what git hands a commit hook does not reach a suite. On 2026-12-25 a suite's `git init`, run
+    # by a commit in a linked worktree, wrote core.bare = true into the config that all checkouts share.
+    R6 = _repo()
+    MADE.append(R6)
+    maker = (
+        "import subprocess, sys, tempfile\nfrom pathlib import Path\nd = tempfile.mkdtemp(dir=sys.argv[0] + '.d')\n"
+        "Path(d, 'planted').write_text('x', encoding='utf-8')\n"
+        "for a in (['init', '-q'], ['add', 'planted']):\n    subprocess.run(['git', *a], cwd=d, check=True)\n"
+    )
+    seer = (
+        "import json, os\nfrom pathlib import Path\n"
+        "Path(__file__ + '.json').write_text(json.dumps(dict(os.environ)), encoding='utf-8')\n"
+    )
+    _w(R6, TOOLS + "maker-tests.py", maker)
+    _w(R6, TOOLS + "seer-tests.py", seer)
+    _git(R6, "add", "-A")
+    _git(R6, "commit", "-q", "-m", "two suites")
+    TREE = os.path.join(R6, "linked")
+    _git(R6, "worktree", "add", "-q", TREE)
+    MADE_IN = Path(TREE, TOOLS, "maker-tests.py.d")
+    MADE_IN.mkdir()
+    HOOK_DIR = Path(R6, ".git", "worktrees", "linked")
+    HOOKS = {"GIT_DIR": str(HOOK_DIR), "GIT_INDEX_FILE": str(HOOK_DIR / "index"), "GIT_PREFIX": "",
+             "GIT_AUTHOR_NAME": "a member", "OF_THE_CALLER": "kept"}
+    os.environ.update(HOOKS)
+    try:
+        cfg = {**CS.load_config(p), "stem_prefix": TOOLS}
+        got = CS.run_plan([TOOLS + "maker.py", TOOLS + "seer.py"], cfg, root=TREE)
+        kept = {k: os.environ.get(k) for k in HOOKS}
+    finally:
+        for k in HOOKS:
+            os.environ.pop(k, None)
+    bare = subprocess.run(["git", "config", "--file", os.path.join(R6, ".git", "config"), "core.bare"],
+                          capture_output=True, text=True, encoding="utf-8", check=False).stdout.strip()
+    ok("T40 a suite's git init in a hook leaves the shared config alone", got[0] == 0 and bare == "false", (got, bare))
+    index = (HOOK_DIR / "index").read_bytes()
+    own = [(d / ".git").is_dir() for d in MADE_IN.iterdir()]
+    ok("T41 its git add goes to its own repository", b"planted" not in index and own == [True], own)
+    seen = json.loads(Path(TREE, TOOLS, "seer-tests.py.json").read_text(encoding="utf-8"))
+    gits = sorted(k for k in seen if k.upper().startswith("GIT_"))
+    ok("T42 a suite sees no git variable, and the rest of the caller's",
+       not gits and seen.get("GATE_LOG") == "off" and seen.get("OF_THE_CALLER") == "kept", gits)
+    ok("T43 the runner keeps the hook's variables", kept == HOOKS, kept)
+
+    # T109: a save that deletes a file of the release runs that file's suites
+    SKILL, OWN, NOTE = "AI-Agent/skills/one/SKILL.md", "AI-Agent/skills/mine/SKILL.md", "01-Projects/note.md"
+    RULES = ('suites:\n  stem_prefix: "AI-Agent/scripts/"\n  prefixes:\n    - "AI-Agent/skills/|look"\n'
+             '  fallback: broad\n')
+    LISTED = [SKILL, "AGENTS.md", TOOLS + "foo.py", *(f"AI-Agent/skills/s{i}/SKILL.md" for i in range(5))]
+
+    def _saved(listed: list | None = LISTED, more: tuple = (), look: str = "raise SystemExit('ran')\n") -> str:
+        """A vault with everything saved, whose manifest lists `listed`; `look`, the suite of the rule for skills, and
+        the broad set fail."""
+        root = tempfile.mkdtemp(prefix="cs-del-")
+        MADE.append(root)
+        _git(root, "init", "-q")
+        _git(root, "config", "core.autocrlf", "false")
+        tool = (HERE / "consumer_suites.py").read_text(encoding="utf-8")
+        texts = {TOOLS + "consumer_suites.py": tool, CS.MAP: RULES,
+                 TOOLS + "look-tests.py": look, TOOLS + "broad-tests.py": "raise SystemExit('ran')\n",
+                 **dict.fromkeys([*LISTED, OWN, NOTE, *more], "as released\n")}
+        if listed is not None:
+            digest = {"sha256": hashlib.sha256(b"as released\n").hexdigest(), "policy": "add-only"}
+            texts[CS.MANIFEST] = json.dumps({"files": dict.fromkeys(listed, digest)})
+        for rel, text in texts.items():
+            _w(root, rel, text)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "all")
+        return root
+
+    def _drop(root: str, *rels: str) -> tuple[int, list[str]]:
+        _git(root, "rm", "-q", "--", *rels)
+        return _save(root)
+
+    def _sh(root: str, lines: list[str]) -> int:
+        """Run the command at the end of the last line, as it stands."""
+        command = "".join(lines[-1:]).partition("git checkout")
+        line = "".join(command[1:]) or "exit 9"
+        return subprocess.run(["sh", "-c", line], cwd=root, capture_output=True, check=False).returncode
+
+    LOOK, BROAD = "FAIL look ran", "FAIL broad ran"
+    D1 = _saved()
+    got = _drop(D1, SKILL)
+    ok("T109-1 a file of the release, deleted alone -> its suite, and the way back",
+       got == (1, [LOOK, BACK + SKILL]), got)
+    ok("T109-1 --staged alone names the suite", _save(D1, "--staged") == (0, ["look"]), _save(D1, "--staged"))
+    done = _sh(D1, got[1])
+    ok("T109-1 the command brings it back", done == 0 and Path(D1, SKILL).is_file() and _save(D1) == (0, []), done)
+    got = _drop(_saved(look="print('fine')\n"), SKILL)
+    ok("T109-1 a suite that passes -> no way back is named", got == (0, ["PASS look "]), got)
+
+    D2 = _saved()
+    got = _drop(D2, NOTE)
+    ok("T109-2 a note, deleted alone -> nothing", got == (0, []), got)
+    counted = (
+        "import runpy, subprocess, sys\nn = []\nold = subprocess.Popen\n"
+        "def new(c, **k):\n    n.append(c)\n    return old(c, **k)\n"
+        "subprocess.Popen = new\nsys.argv = sys.argv[1:]\n"
+        "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\nexcept SystemExit:\n    pass\nprint(len(n))\n"
+    )
+    tool = os.path.join(D2, TOOLS, "consumer_suites.py")
+    r = subprocess.run([sys.executable, "-c", counted, tool, "--staged", "--run"], capture_output=True, text=True,
+       encoding="utf-8", errors="replace", check=False)
+    ok("T109-2 it starts two git processes, one more than before", r.stdout == "2\n", (r.stdout, r.stderr))
+
+    got = _drop(_saved(), OWN)
+    ok("T109-3 a member's own skill -> nothing", got == (0, []), got)
+    D3 = _saved()
+    text = Path(D3, CS.MANIFEST).read_text(encoding="utf-8")
+    _w(D3, CS.MANIFEST, text.replace(SKILL, "AI-Agent/skills/other/SKILL.md"))
+    _git(D3, "add", "-A")
+    got = _drop(D3, SKILL)
+    ok("T109-3 a file that the new manifest no longer lists -> only the manifest asks", got == (1, [BROAD]), got)
+
+    got = _drop(_saved(None), OWN)
+    ok("T109-4 no manifest, a rule matches -> its suite", got == (1, [LOOK, BACK + OWN]), got)
+    got = _drop(_saved(None), NOTE, "AGENTS.md")
+    ok("T109-4 no manifest, no rule -> nothing", got == (0, []), got)
+
+    D5 = _saved()
+    _git(D5, "mv", SKILL, "01-Projects/moved.md")
+    got = _save(D5)
+    ok("T109-5 a listed file moved away -> the old path's suite, the new path as an added file",
+       got == (1, [LOOK, BROAD, BACK + SKILL]), got)
+    D5 = _saved()
+    _git(D5, "mv", NOTE, "01-Projects/renamed.md")
+    got = _save(D5)
+    ok("T109-5 a renamed note -> the broad set, as before", got == (1, [BROAD]), got)
+
+    D6 = _saved()
+    _w(D6, "AI-Agent/skills/s0/SKILL.md", "changed\n")
+    _git(D6, "add", "-A")
+    got = _drop(D6, SKILL)
+    ok("T109-6 beside a changed file -> each suite once", got == (1, [LOOK, BACK + SKILL]), got)
+
+    D7 = _saved()
+    got = _drop(D7, CS.MANIFEST, SKILL)
+    ok("T109-7 the manifest goes too -> HEAD's list is read, and the broad set runs",
+       got == (1, [LOOK, BROAD, f"{BACK}{SKILL} {CS.MANIFEST}"]), got)
+    got = _drop(_saved(), CS.MANIFEST, NOTE)
+    ok("T109-7 a note beside the manifest still asks for nothing", got == (1, [BROAD, BACK + CS.MANIFEST]), got)
+
+    five = [f"AI-Agent/skills/s{i}/SKILL.md" for i in range(5)]
+    got = _drop(_saved(), *five)
+    ok("T109-8 five deleted files -> three in one command, and two more counted",
+       got[1][1:] == [BACK.replace(" save, ", " save (2 more deleted, see git status), ") + " ".join(five[:3])], got)
+
+    D12 = _saved()
+    _w(D12, SKILL, "my text\n")
+    _w(D12, "AI-Agent/skills/s0/SKILL.md", "changed\n")
+    _git(D12, "add", "AI-Agent/skills/s0/SKILL.md")
+    _git(D12, "rm", "-q", "-f", "--cached", SKILL)
+    got = _save(D12)
+    ok("T109-12 gone from the index and still on the disk -> no word of it",
+       got == (1, [LOOK]) and Path(D12, SKILL).read_text(encoding="utf-8") == "my text\n", got)
+
+    if os.name == "nt":
+        print("SKIP T109-13: Windows has no such file names")
+    else:
+        for odd in ("AI-Agent/skills/it's; touch bad/SKILL.md", "AI-Agent/skills/a\ntouch bad\n/SKILL.md"):
+            D13 = _saved(None, (odd,))
+            got = _drop(D13, odd)
+            if "\n" in odd:
+                ok("T109-13 a newline in the name -> one line, counted, no command",
+                   len(got[1]) == 2 and "git checkout" not in got[1][-1] and "(1 more deleted" in got[1][-1], got)
+                continue
+            done = _sh(D13, got[1])
+            ok("T109-13 a quote in the name -> the command brings back that file and starts nothing else",
+               len(got[1]) == 2 and done == 0 and Path(D13, odd).is_file() and not Path(D13, "bad").exists(), (got,
+                  done))
+
+    got = _drop(_saved(), "AGENTS.md")
+    ok("T109-14 a listed file without a rule -> the broad set", got == (1, [BROAD, BACK + "AGENTS.md"]), got)
+
+    D15 = _saved(look="print('fine')\n")
+    _w(D15, NOTE, "changed\n")
+    _git(D15, "add", "-A")
+    got = _drop(D15, SKILL)
+    ok("T109-15 only the changed file's suite fails -> no way back is named", got == (1, ["PASS look ", BROAD]), got)
+    got = _drop(D15, "AGENTS.md")
+    ok("T109-15 the line names only the file whose suite failed", got[1][-1:] == [BACK + "AGENTS.md"], got)
+
+    D16 = _saved()
+    got = _drop(D16, CS.MAP)
+    ok("T109-16 the map is deleted -> BLOCK, 2, and the command", got[0] == 2 and len(got[1]) == 2
+       and got[1][0].startswith("BLOCK consumer-suites"), got)
+    done = _sh(D16, got[1])
+    ok("T109-16 the command brings the map back", done == 0 and Path(D16, CS.MAP).is_file(), done)
+
+    D17 = _saved()
+    cmd = ["git", "-C", D17, "hash-object", "-w", "--stdin"]
+    blob = subprocess.run(cmd, input=b"elsewhere", capture_output=True, check=True)
+    _git(D17, "update-index", "--cacheinfo", f"120000,{blob.stdout.decode().strip()},{SKILL}")
+    got = _save(D17)
+    ok("T109-17 a file that becomes a link asks as a changed file", got == (1, [LOOK]), got)
+    ok("T109-9 the help says which deletions count", "A deleted path asks" in "".join(_save(D17, "--help")[1]))
+
+    # SHW-T120: a save of a member's own notes runs no suite, and every other save runs what it ran before
+    PAGE, OPEN, SETS = "03-Resources/Page.md", "Dashboard.md", ".obsidian/"
+    ACCENT, LETTER = f"03-Resources/Caf{chr(0xE9)}.md", f"03-Resources/{chr(0x622)}.md"  # each has a second spelling
+    POLICIES = {OPEN: "add-only", "AI-Agent/owner.md": "add-only", "README.md": "merge", SETS + "app.json": "merge",
+                SETS + "graph.json": "add-only"}  # fmt: skip
+    SHIPPED = ["AGENTS.md", PAGE, ACCENT, LETTER, SKILL, TOOLS + "foo.py", *POLICIES]
+    MINE = [NOTE, OWN, "my-notes/tool.py", "AI-Agent/config/mine.yaml", SETS + "hotkeys.json"]
+    KEYS = ("  note_types: .md, .canvas, .base, .png, .mp3, .pdf\n  system_folders: AI-Agent/, src/\n"
+            "  program_files: .obsidian/types.json, .obsidian/graph.json, .obsidian/app.json\n")  # fmt: skip
+
+    def _staged(steps: list[tuple], keys: str = KEYS, manifest: str | None = "") -> str:
+        """A member's vault after these steps: ("w", path, text), ("rm", path), ("mv", old, new), ("link", path),
+        ("all", path, text), which saves as Obsidian does, or ("index", path): only git gets that name. A disk that
+        takes two spellings for one file gives git the old name, or nothing."""
+        root = _saved(SHIPPED, tuple(SHIPPED + MINE))
+        _w(root, CS.MAP, RULES.replace("  fallback", '    - "03-Resources/Made.md|look"\n  fallback') + keys)
+        digest = hashlib.sha256(b"as released\n").hexdigest()
+        files = {rel: {"sha256": digest, "policy": POLICIES.get(rel, "replace")} for rel in SHIPPED}
+        _w(root, CS.MANIFEST, manifest or json.dumps({"files": files}))
+        if manifest is None:
+            Path(root, CS.MANIFEST).unlink()
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "a member's vault")
+        for what, rel, *more in steps:
+            if what == "w":
+                _w(root, rel, *more)
+                _git(root, "add", "--", rel)
+            elif what == "all":
+                _w(root, rel, *more)
+                _git(root, "add", "-A")
+            elif what in ("link", "index"):
+                made = subprocess.run(["git", "-C", root, "hash-object", "-w", "--stdin"], input=b"elsewhere",
+                                      capture_output=True, check=True).stdout.decode().strip()  # fmt: skip
+                mode = "120000" if what == "link" else "100644"
+                _git(root, "update-index", "--add", "--cacheinfo", f"{mode},{made},{rel}")
+            else:
+                Path(root, *more).parent.mkdir(parents=True, exist_ok=True)
+                _git(root, what, "--", rel, *more)
+        return root
+
+    NEW = ("w", "00-Inbox/tea.md", "x\n")
+    QUIET = {
+        "a note in the inbox": [NEW],
+        "a note in a project": [("w", "01-Projects/Trip/plan.md", "x\n")],
+        "a note in an area": [("w", "02-Areas/health.md", "x\n")],
+        "a note in a folder of their own": [("w", "my-notes/day.md", "x\n")],
+        "a note at the root": [("w", "root-note.md", "x\n")],
+        "a changed note": [("w", NOTE, "changed\n")],
+        "an Arabic name": [("w", f"my-notes/{chr(0x645)} {chr(0x622)}.md", "x\n")],
+        "a picture and a sound": [("w", "my-notes/photo.PNG", "x"), ("w", "my-notes/talk.mp3", "x")],
+        "a note moved": [("mv", NOTE, "02-Areas/note.md")],
+        "a note deleted beside a new one": [NEW, ("rm", NOTE)],
+        "a note beside a changed setting of Obsidian": [NEW, ("w", SETS + "graph.json", "{}\n")],
+        "a new setting that the map names": [("w", SETS + "types.json", "{}\n")],
+        "a page that no update writes again": [("w", OPEN, "mine\n")],
+    }
+    LINE = ("NO SUITES: this save holds {} file(s) of yours (notes, attachments or Obsidian's settings) and no file of "
+            "the system")  # fmt: skip
+    for why, steps in QUIET.items():
+        root = _staged(steps)
+        many = sum(2 if what == "mv" else 1 for what, *_ in steps)
+        got = _save(root)
+        ok(f"T120-1 {why} -> no suite, one line", got == (0, [LINE.format(many)]), got)
+        ok(f"T120-1 {why} -> --staged names no suite", _save(root, "--staged") == (0, []), _save(root, "--staged"))
+
+    LOUD = {
+        "2 a note and a changed script": [NEW, ("w", TOOLS + "foo.py", "x = 1\n")],
+        "2 a note and owner.md": [NEW, ("w", "AI-Agent/owner.md", "mine\n")],
+        "2 a note and a page that an update replaces": [NEW, ("w", PAGE, "mine\n")],
+        "2 a note and a page that an update merges": [NEW, ("w", "README.md", "mine\n")],
+        "2 a note and a file of an unnamed type": [NEW, ("w", "my-notes/a.docx", "x")],
+        "3 a page of the release": [("w", PAGE, "mine\n")],
+        "3 a new file in the config folder": [("w", "AI-Agent/config/new.yaml", "a: 1\n")],
+        "3 a new note in AI-Agent": [("w", "AI-Agent/mine.md", "x\n")],
+        "3 the same folder in small letters": [("index", "ai-agent/x.md")],
+        "3 owner.md": [("w", "AI-Agent/owner.md", "mine\n")],
+        "3 a script among the notes": [("w", "my-notes/new.py", "x = 1\n")],
+        "3 a yaml file among the notes": [("w", "my-notes/a.yaml", "a: 1\n")],
+        "3 a note in a dot folder": [("w", ".claude/commands/x.md", "x\n")],
+        "3 a note whose name begins with a dot": [("w", "my-notes/.x.md", "x\n")],
+        "3 a listed name in small letters": [("index", "agents.md")],
+        "3 a page of the release written under small letters": [("all", "agents.md", "x\n")],
+        "3 a listed name with its accent apart": [("index", f"03-Resources/Cafe{chr(0x301)}.md")],
+        "3 a listed name with its Arabic mark apart":
+            [("index", f"03-Resources/{chr(0x627)}{chr(0x653)}.md")],
+        "3 a note that a rule names": [("w", "03-Resources/Made.md", "x\n")],
+        "3 a note in the code's folder": [("w", "src/stratum_cli/note.md", "x\n")],
+        "4 a file of the release deleted": [NEW, ("rm", PAGE)],
+        "4 a file of the release moved among the notes": [NEW, ("mv", PAGE, "my-notes/page.md")],
+        "4 a file of the release that became a link": [NEW, ("link", PAGE)],
+        "4 a script of their own deleted": [NEW, ("rm", "my-notes/tool.py")],
+        "4 a skill of their own deleted": [NEW, ("rm", OWN)],
+        "4 a settings file of their own deleted": [NEW, ("rm", "AI-Agent/config/mine.yaml")],
+        "4 a script moved to a note's name": [NEW, ("mv", "my-notes/tool.py", "my-notes/tool.md")],
+        "4 a skill moved among the notes": [NEW, ("mv", OWN, "my-notes/skill.md")],
+        "4 another file of Obsidian's folder": [NEW, ("w", SETS + "hotkeys.json", "{}\n")],
+        "4 a plugin's settings": [NEW, ("w", SETS + "plugins/x/data.json", "{}\n")],
+        "4 a setting of Obsidian deleted": [NEW, ("rm", SETS + "app.json")],
+        "4 an open page deleted": [NEW, ("rm", OPEN)],
+    }
+    for why, steps in LOUD.items():
+        now, before = _save(_staged(steps)), _save(_staged(steps, keys=""))
+        ran = now[0] == 1 and any(line.endswith(" ran") for line in now[1])
+        ok(f"T120-{why} -> what it ran before", now == before and ran, (now, before))
+        if "release" in why and ("deleted" in why or "moved" in why):
+            ok(f"T120-{why} -> the way back is named", now[1][-1] == BACK + PAGE, now)
+    for why, given in {"no manifest": {"manifest": None}, "a broken manifest": {"manifest": "{"},
+                       "a map that names no types": {"keys": "  system_folders: AI-Agent/\n"}}.items():  # fmt: skip
+        got = _save(_staged([NEW], **given))
+        ok(f"T120-5 {why} -> the broad set, as before", got == (1, [BROAD]), got)
+    # a list from another hand: elsewhere, too, a missing policy means «replace»
+    bare = json.dumps({"files": {PAGE: {"sha256": "0"}, OPEN: {"sha256": "0", "policy": None}}})
+    for page in (PAGE, OPEN):
+        got = _save(_staged([NEW, ("w", page, "mine\n")], manifest=bare))
+        ok(f"T120-5 a listed {page} without a policy is no note", got == (1, [BROAD]), got)
+    root = _staged([NEW])
+    for how in ("--plan", "--check"):
+        got = _save(root, how, NEW[1])
+        ok(f"T120-5 {how} with a note's path answers as before", got[0] == 0 and got[1][0] == "broad", got)
 finally:
     for d in MADE:
         rmtree_force(d)

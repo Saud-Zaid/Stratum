@@ -58,6 +58,21 @@ stratum_privacy() {
   return 0
 }
 
+# stratum_rules <command...> (SHW-T44): run a step of git_rules.py and show its lines. Exit 3 is its refusal: returns 1 to
+# stop the hook. At any other failure the hook goes on with a warning, because a broken check must not stop a save.
+stratum_rules() {
+  _stratum_out=$("$@" 2>&1)
+  _stratum_rc=$?
+  [ "$_stratum_rc" -ne 0 ] || return 0
+  if [ "$_stratum_rc" -eq 3 ]; then
+    printf '%s\n' "$_stratum_out" >&2
+    return 1
+  fi
+  echo "warning: $2 $3 failed (exit $_stratum_rc: $(printf '%s\n' "$_stratum_out" | tail -n 1)); the commit goes on" \
+    "without this check. Give this line to your agent." >&2
+  return 0
+}
+
 # stratum_owner_value <key> (S19b T-2): the value of a `- key (hint): value` setting, read from AI-Agent/owner.local.md
 # first and then from AI-Agent/owner.md, run at the repository root. The shell twin of owner_settings.py, for the hooks
 # that must not start Python on every push; it reads the keys `team mode` and `github user`, whose hints hold no colon.

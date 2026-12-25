@@ -24,4 +24,11 @@ else
   PY=AI-Agent/vault-python
 fi
 stratum_privacy commit "$PY" AI-Agent/scripts/privacy_local.py message "$1" || exit 1
+# A message that names an AI tool as co-author is refused (SHW-T44). An older library beside this hook has no such step.
+if command -v stratum_rules >/dev/null 2>&1; then
+  stratum_rules "$PY" AI-Agent/scripts/git_rules.py message "$1" || exit 1
+else
+  echo "warning: the check of the message for an AI co-author line did not run: $HOOKDIR/stratum-hooklib.sh is from an" \
+    "older release. The commit goes on. Give this line to your agent." >&2
+fi
 exit 0

@@ -109,10 +109,15 @@ LEFT = r"<left out: \d+ lines?>"  # what stands for a run of lines
 OPAQUE = re.compile("\ue000\\d+\ue001|" + LEFT + "|" + "|".join(map(re.escape, PUT)))
 # a full path: in a home, in some user's folder, or anywhere else but in the folders of the system
 SEP = r"(?:[/\\]|%2f|%5c)+"
-OWN = "(?:home|userprofile|homepath|onedrive|(?:local)?appdata)"
-HOMES = rf"~|<user>|\$home|\$\{{home\}}|\$env:{OWN}|%{OWN}%"
+OWN = (
+    r"(?:home(?:drive|path)?|userprofile|onedrive\w*|(?:local)?appdata|programdata|public|te?mp|tmpdir|(?:old)?pwd|cd"
+    r"|xdg_\w+)"
+)
+NAMED = r"(?<![\w~/\\.])~(?=[^\W\d])[\w.-]+"  # `~sami`: a home that holds the login name
+# at most three variables in a row: a long line of them must not cost seconds
+HOMES = rf"~|<user>|(?:\$(?:env:)?{OWN}|\$\{{(?:env:)?{OWN}\}}|%{OWN}%){{1,3}}"
 FULL_PATH = re.compile(
-    rf"(?i)(?P<home>(?:{HOMES}){SEP})"
+    rf"(?i)(?P<named>{NAMED}{SEP})|(?P<home>(?:{HOMES}){SEP})"
     r"|(?P<user>(?<![\w/\\.~<>-])(?:file:/+|[a-z]:|(?:/mnt)?/[a-z])?[/\\]+(?:home|users)[/\\]+)(?!<user>)"
     r"|(?<!\w)(?:file:/+|[a-z]:[/\\]+)(?=\S)"
     r"|(?<![\w:/\\>])\\{2,}[\w.$-]+[/\\]+"
@@ -423,12 +428,19 @@ def take_keys(text: str, facts: Facts, count: collections.Counter) -> str:
     """Private keys as a block, the value after `password=` and the like, and each line where a key is found, also one
     that is broken over two lines."""
     text = sub(r"(?s)-{2,}BEGIN [^\n]*PRIVATE KEY.*?(?:-{2,}END [^\n]*|\Z)", KEY, K_KEY, text, count)
-    words = "password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key"
+    words = "password|passwd|passphrase|token|secret|api[ _-]?key|access[ _-]?key"
     named = rf"(?im)((?:(?:{words})[\w-]{{0,40}}|\b(?:(?-i:[Pp]ass)|passcode|pwd|pin)\b)[\"']?\s*[=:]\s*)"
     # a password can have more than one word, so the rest of its line goes; a heading of the report is no password
     headings = "|".join(map(re.escape, (L_COMMAND, L_LOG, L_DOCTOR)))
     done = rf"(?!\s*(?:{re.escape(KEY)}[ \t]*$|(?:{headings})$|{re.escape(L_COUNT)}))"
     text = sub(named + done + r"[^\n]+", r"\1" + KEY, K_KEY, text, count)
+    # "Password for the wifi: x". Not after token, secret or key, where a count or a note often follows. No label is: a
+    # sentence that ends right behind the word, and git's own line. The colon of `://` and one in a mark end no label.
+    # `*+` gives nothing back, so a line of joined addresses is read once and not in every possible way.
+    git_line = r"(?!(?<=could not read )password for ['\"]https?://)"
+    label = rf"(?:{OPAQUE.pattern}|://[^\s'\"<>:=]*+|(?!{OPAQUE.pattern})[^\n:=]){{0,40}}"
+    spoken = rf"(?im)({git_line}\b(?:password|passwd|passphrase)s?\b(?![.!?]\s){label}[:=](?!//)[ \t]*)(?=\S)"
+    text = sub(spoken + done + r"[^\n]+", r"\1" + KEY, K_KEY, text, count)
     text = sub(r"(?i)\b(bearer\s+)(?!<)\S{6,}", r"\1" + KEY, K_KEY, text, count)
     lines = text.split("\n")
     bad = {n - 1 for _kind, n, _what in scan_secrets(text)}
@@ -462,14 +474,19 @@ def path_end(text: str, start: int, after: int, tops: tuple[str, ...]) -> int:
 
 
 def take_paths(text: str, tops: tuple[str, ...], count: collections.Counter) -> str:
-    """The text without full paths; of one in a home or in a user's folder its beginning stays."""
+    """The text without full paths; of one in a home or in a user's folder its beginning stays, but never a login
+    name."""
     out, at = [], 0
     while m := FULL_PATH.search(text, at):
         end = path_end(text, m.start(), m.end(), tops)
         out.append(text[at : m.start()])
-        if DONE_PATH.match(text, m.start()) or (
-            m["home"] and (text.startswith(OUT, m.end()) or not text[m.end() : end].strip())
-        ):
+        bare = text.startswith(OUT, m.end()) or not text[m.end() : end].strip()  # nothing behind it has to go
+        if m["named"]:
+            out.append(f"~{USER}/" + ("" if bare else OUT))
+            count[K_USER] += 1
+            at = m.end() if bare else end
+            continue
+        if DONE_PATH.match(text, m.start()) or (m["home"] and bare):
             out.append(m[0])
             at = m.end()
             continue
@@ -487,7 +504,8 @@ def take_places(text: str, facts: Facts, count: collections.Counter) -> str:
     text = take_paths(text, facts.tops, count)
     text = sub(r"(?i)([/\\]+(?:home|users)(?:[/\\]|%2f|%5c)+)[^/\\\s\"'<>:%]+", r"\1" + USER, K_USER, text, count)
     text = take_paths(text, facts.tops, count)
-    return sub(r"(?<![\w~])[\w-]{1,8}~\d(?!\w)", USER, K_USER, text, count)
+    # a short name of Windows, as SAMI~1; HEAD~2 is git's
+    return sub(r"(?<![\w~])(?!HEAD~)[\w-]{1,8}~\d(?!\w)", USER, K_USER, text, count)
 
 
 def take_addresses(text: str, facts: Facts, count: collections.Counter) -> str:
@@ -547,7 +565,8 @@ def release(text: str, kept: list[str]) -> str:
 
 
 Step = Callable[[str, Facts, collections.Counter], str]
-ALL_STEPS: tuple[Step, ...] = (take_keys, take_places, take_addresses, take_names)
+# the keys twice: a label that is too long while it holds a path or an address fits once that is a mark
+ALL_STEPS: tuple[Step, ...] = (take_keys, take_places, take_addresses, take_names, take_keys)
 STEPS = ALL_STEPS  # the cleaning; the last look always takes ALL_STEPS
 
 

@@ -12,6 +12,10 @@ __pycache__/
 .obsidian/plugins/*/data.json.bak
 .obsidian/plugins/obsidian-git/obsidian_askpass.sh
 
+# plugin settings stay on this machine, because a plugin may keep a key in them
+# the settings that the release ships are in git all the same: init_repo adds them by force
+**/.obsidian*/plugins/*/data.json
+
 # window layout and logs differ per machine
 .obsidian/workspace.json
 .obsidian/workspace-mobile.json
@@ -39,6 +43,8 @@ AI-Agent/state/throttle-state.json
 AI-Agent/state/task-key.json
 AI-Agent/state/session-memory.jsonl
 AI-Agent/state/injection-log.*.jsonl
+# empty files that programs lock while they write a log; do not delete one while a program uses the vault
+AI-Agent/state/*.jsonl.lock
 # the agent problem log is private to one machine: the commit-gate run log, the session digests and the weekly problem reports
 AI-Agent/state/gate-runs.jsonl
 AI-Agent/state/session-digests.jsonl

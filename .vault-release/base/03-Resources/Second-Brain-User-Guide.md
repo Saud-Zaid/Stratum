@@ -239,7 +239,7 @@ An Area keeps its own rules in a separate sub-guide named `guide-<area-name>.md`
 
 - Secrets never enter the vault (rule RL-0002); write only the name of where a secret lives.
 - Personal data of other people is stored only after consent, and only what the work needs.
-- `.obsidian/` plugin settings and any `.vault-release/` folder are local state; `.gitignore` decides what leaves the machine.
+- A plugin's settings (`data.json` in `.obsidian/plugins/<plugin>/`) stay on this machine, because a plugin may keep a key in them. Git holds only the settings that the release puts there and those you add by force. Any `.vault-release/` folder is local state. `.gitignore` decides what leaves the machine.
 
 ## Connecting to models (MCP) — how it is used in practice
 

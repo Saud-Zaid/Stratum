@@ -47,7 +47,7 @@ def leftovers(suite: str) -> tuple[int, list[str], str]:
 # read-only folders and files are removed
 d = Path(tempfile.mkdtemp(prefix="tmpclean-ro-"))
 (d / "a" / "b").mkdir(parents=True)
-(d / "a" / "b" / "f.txt").write_text("x")
+(d / "a" / "b" / "f.txt").write_text("x", encoding="utf-8")
 (d / "a" / "b" / "f.txt").chmod(stat.S_IRUSR)
 (d / "a" / "b").chmod(stat.S_IRUSR | stat.S_IXUSR)
 (d / "a").chmod(stat.S_IRUSR | stat.S_IXUSR)

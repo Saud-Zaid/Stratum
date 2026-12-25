@@ -166,7 +166,7 @@ def test_key_guard_rejects_in_vault_key():
     orig_vault = med.VAULT
     med.VAULT = Path(d.name)  # simulation: the vault is temporarily the test directory
     p = Path(d.name) / "key-inside-vault"
-    p.write_text("k" * 64)
+    p.write_text("k" * 64, encoding="utf-8")
     try:
         med.load_key(p)
         raise AssertionError("a key inside the vault was accepted — condition 26 is broken")

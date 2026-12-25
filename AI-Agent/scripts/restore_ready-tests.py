@@ -56,7 +56,7 @@ def _mkrepo(no_hook=False, no_remote=False, no_commit=False):
         g("commit", "-q", "--allow-empty", "-m", "init")
     if not no_hook:
         h = os.path.join(d, ".git", "hooks", "pre-commit")
-        with open(h, "w", newline="\n") as f:
+        with open(h, "w", encoding="utf-8", newline="\n") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(h, 0o755)
     if not no_remote:
@@ -158,7 +158,7 @@ def t8_hooks_path_resolved_through_git():
     try:
         os.makedirs(os.path.join(d, ".githooks"))
         h = os.path.join(d, ".githooks", "pre-commit")
-        with open(h, "w", newline="\n") as f:
+        with open(h, "w", encoding="utf-8", newline="\n") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(h, 0o755)
         subprocess.run(["git", "-C", d, "config", "core.hooksPath", ".githooks"], check=True)
@@ -175,7 +175,7 @@ def t9_tracked_hook_must_be_100755():
     try:
         os.makedirs(os.path.join(d, ".githooks"))
         h = os.path.join(d, ".githooks", "pre-commit")
-        with open(h, "w", newline="\n") as f:
+        with open(h, "w", encoding="utf-8", newline="\n") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(h, 0o755)
         subprocess.run(["git", "-C", d, "config", "core.hooksPath", ".githooks"], check=True)

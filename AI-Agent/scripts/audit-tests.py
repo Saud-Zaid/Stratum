@@ -1224,6 +1224,192 @@ finally:
     for _r in _nroots:
         _shutil.rmtree(_r, ignore_errors=True)
 
+# SHW-T110: in a release the audit names each skill and tool of the release's list that is gone, with the way back
+_ML = "AI-Agent/skills/"
+_MT = "AI-Agent/scripts/"
+_MREL = _PROF.replace("mode: vault", "mode: release") % "[]"
+_MADVICE = "update the map"
+_mroots: list = []
+
+
+def _mgit(root: _P, *a: str) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t.invalid")
+    return _sp.run(["git", "-C", str(root), *who, *a], capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", env=_lgenv, check=True).stdout.strip()
+
+
+def _msave(root: _P) -> None:
+    _mgit(root, "add", "-A")
+    _mgit(root, "commit", "-q", "-m", "save")
+
+
+def _mtree(skills: int = 3, tools: int = 2, repo: bool = True, inside: str = "") -> _P:
+    """A small release with a list: the skills a, b and it's, the tools t and u, a README beside the skills, and a
+    skill and a script of the member's own. With `inside` the vault is that folder of a larger repository."""
+    files = {f"{_ML}{s}/{f}": f"{s} {f}\n" for s in ("a", "b", "it's") for f in ("SKILL.md", "more.txt")}
+    files |= {_ML + "README.md": "# Skills\n", _MT + "t.py": "x = 1\n", _MT + "u.py": "x = 2\n",
+              _MT + "t-tests.py": "x = 3\n"}
+    own = {_ML + "mine/SKILL.md": "mine\n", _MT + "mine.py": "x = 4\n"}
+    counts = f"counters:\n  skills: {skills}\n  tools: {tools}\n"
+    base = _tmp_vault(_MREL, {})
+    _mroots.append(base)
+    root = base / inside
+    if inside:
+        root.mkdir()
+        (base / "AI-Agent").rename(root / "AI-Agent")
+    for name, body in {**files, **own, "AI-Agent/schema/consumer-map.yaml": counts}.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(body, encoding="utf-8")
+    (root / "release_manifest.json").write_text(_json.dumps({"files": dict.fromkeys(files, "x")}), encoding="utf-8")
+    if repo:
+        _mgit(base, "init", "-q", "-b", "main")
+        _msave(base)
+    return root
+
+
+def _maudit(root: _P) -> list:
+    """(rule, place, message) of each row of consumer_drift."""
+    env = dict(_lgenv, VAULT=str(root))
+    r = _sp.run([_sys.executable, str(_P(_A.__file__)), "--no-cache", "--check", "consumer_drift", "--min", "info"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120, check=False)
+    rows = [x.split("\t") for x in r.stdout.splitlines() if x.startswith(("error\t", "warn\t"))]
+    trouble = [("Traceback", "", r.stderr[-400:])] if "Traceback" in r.stdout + r.stderr else []
+    return [(x[1], x[2].rsplit(":", 1)[0], x[-1]) for x in rows] + trouble
+
+
+def _mrow(kind: str, name: str, place: str, version: str = "HEAD") -> tuple:
+    word = place.replace("'", "'\"'\"'")
+    way = f"bring it back: `git checkout {version} -- '{word}'`" if version else (
+        "the next update of Stratum brings it back")
+    return ("CDRIFT-drift", place, f"the release's {kind} `{name}` is missing; {way}")
+
+
+def _mskill(name: str, version: str = "HEAD") -> tuple:
+    return _mrow("skill", name, _ML + name, version)
+
+
+def _mtool(name: str, version: str = "HEAD") -> tuple:
+    return _mrow("tool", name, _MT + name, version)
+
+
+def _mcount(root: _P, key: str, said: int, real: int) -> tuple:
+    return ("CDRIFT-drift", str(root / "AI-Agent/schema/consumer-map.yaml"),
+            f"counter '{key}' map={said} reality={real} -- update the map in the same commit")
+
+
+def _mback(root: _P, rows: list) -> list:
+    """Run the command of each row as it is, by sh in the vault's folder, and give the audit's rows after it."""
+    for row in rows:
+        _sp.run(["sh", "-c", row[2].split("bring it back: `")[1].rstrip("`")], cwd=root, env=_lgenv, check=True,
+                capture_output=True)
+    return _maudit(root)
+
+
+def _mrm(root: _P, *names: str) -> _P:
+    for name in names:
+        (_shutil.rmtree if (root / name).is_dir() else _os.remove)(root / name)
+    return root
+
+
+def _mold(root: _P) -> str:
+    return _mgit(root, "rev-parse", "--short", "HEAD^")
+
+
+def _mcase(name: str, root: _P, want: list, back: bool = True) -> None:
+    """The audit gives exactly these rows; after their commands it gives none and the files are as they were saved."""
+    got = _maudit(root)
+    ok(f"T110: {name}", sorted(got) == sorted(want), got)
+    if back and sorted(got) == sorted(want):
+        ways = [x for x in got if "bring it back" in x[2]]
+        after = _mback(root, ways)
+        whole = all((root / x[1] / f).is_file() for x in ways for f in (("SKILL.md", "more.txt")
+                    if x[1].startswith(_ML) else ("",)))
+        ok(f"T110: {name}: the command brings it back", after == [x for x in want if x not in ways] and whole, after)
+
+
+try:
+    _mcase("a healthy release, with a README beside the skills, gives no row", _mtree(), [], back=False)
+    _mcase("one folder gone, not saved", _mrm(_mtree(), _ML + "a"), [_mskill("a")])
+    _m1 = _mrm(_mtree(), _ML + "a")
+    _msave(_m1)
+    _mcase("one folder gone and the deletion saved", _m1, [_mskill("a", _mold(_m1))])
+    _m2 = _mrm(_mtree(repo=False), _ML + "a")
+    _mcase("no repository, so no command", _m2, [_mskill("a", "")])
+    _mgit(_m2, "init", "-q", "-b", "main")
+    _msave(_m2)
+    _mcase("a history that never held the skill, so no command", _m2, [_mskill("a", "")])
+    _mcase("two folders gone", _mrm(_mtree(), _ML + "a", _ML + "b"), [_mskill("a"), _mskill("b")])
+
+    # the map is wrong as well
+    _m3 = _mrm(_mtree(skills=4), _ML + "a")
+    _mcase("a folder gone and the map one too high", _m3, [_mskill("a"), _mcount(_m3, "skills", 4, 3)])
+    _m4 = _mrm(_mtree(skills=2), _ML + "a")
+    _mcase("a folder gone and the map set as the old advice said", _m4, [_mskill("a"), _mcount(_m4, "skills", 2, 3)])
+    _m5 = _mtree(skills=4)
+    _mcase("no folder gone and a wrong map", _m5, [_mcount(_m5, "skills", 4, 3)], back=False)
+
+    # without a list the disk is counted, and the words are the old ones
+    for _mk, _mprof in (("the owner's vault", _PROF % "[]"), ("a release without a list", _MREL)):
+        _m6 = _mrm(_mtree(skills=4, tools=3), _ML + "a")
+        (_m6 / "release_manifest.json").unlink()
+        (_m6 / "AI-Agent/config/release_profile.yaml").write_text(_mprof, encoding="utf-8")
+        _mwant = ("CDRIFT-drift", str(_m6 / "AI-Agent/schema/consumer-map.yaml"),
+                  "counter 'skills' map=4 reality=3 -- update the map in the same commit")
+        if _mprof == _MREL:
+            _mcase(f"{_mk} keeps the old message", _m6, [_mwant], back=False)
+        else:
+            (_m6 / "progress-note.md").write_text("- 2026-01-01\n", encoding="utf-8")
+            (_m6 / "AI-Agent/config/release_profile.yaml").write_text(
+                _mprof.replace("live_doc: ''", "live_doc: ''\n  progress_note: progress-note.md"), encoding="utf-8")
+            with (_m6 / "AI-Agent/schema/consumer-map.yaml").open("a", encoding="utf-8") as _mf:
+                _mf.write("  progress: 1\n")
+            _mcase(f"{_mk} keeps the old message", _m6, [_mwant], back=False)
+
+    # the version must hold the skill's own file
+    for _msaved in (True, False):
+        _m7 = _mrm(_mtree(), _ML + "a/SKILL.md")
+        _msave(_m7)
+        _mver = _mold(_m7)
+        _mrm(_m7, _ML + "a")
+        if _msaved:
+            _msave(_m7)
+        _mcase(f"SKILL.md saved as deleted first, the rest later, {'saved' if _msaved else 'not saved'}", _m7,
+               [_mskill("a", _mver)])
+    _mreal = _A.git
+    try:
+        _manswer = {"log": "c0ffee\n", "rev-parse": "beef\n", "ls-tree": ""}
+        _A.git = lambda *a: _manswer[a[0]]
+        ok("T110: the parent of the deleting commit lacks the file, so no command",
+           _A.missing_part("skill", "a", _ML + "a/SKILL.md", _ML + "a")[5] == _mskill("a", "")[2])
+        _A.git = lambda *a: "x" if a[0] == "ls-tree" and a[1] == "beef" else _manswer[a[0]]
+        ok("T110: the same answers with a parent that holds the file name it",
+           _A.missing_part("skill", "a", _ML + "a/SKILL.md", _ML + "a")[5] == _mskill("a", "beef")[2])
+    finally:
+        _A.git = _mreal
+
+    _mcase("the whole skills folder gone", _mrm(_mtree(), "AI-Agent/skills"), [_mskill(x) for x in ("a", "b", "it's")])
+
+    # tools
+    _mcase("a tool gone", _mrm(_mtree(), _MT + "t.py"), [_mtool("t.py")])
+    _mcase("two tools gone", _mrm(_mtree(), _MT + "t.py", _MT + "u.py"), [_mtool("t.py"), _mtool("u.py")])
+    _m8 = _mrm(_mtree(), _MT + "t.py")
+    _msave(_m8)
+    _mcase("a tool gone and the deletion saved", _m8, [_mtool("t.py", _mold(_m8))])
+    _mcase("a script and a skill of the member's own gone", _mrm(_mtree(), _MT + "mine.py", _ML + "mine"), [],
+           back=False)
+
+    # odd places and names
+    _mcase("a vault inside a larger repository", _mrm(_mtree(inside="vault"), _ML + "a"), [_mskill("a")])
+    _m9 = _mrm(_mtree(inside="vault"), _ML + "a")
+    _msave(_m9.parent)
+    _mcase("the same with the deletion saved", _m9, [_mskill("a", _mold(_m9))])
+    _mcase("a skill with a quote in its name", _mrm(_mtree(), _ML + "it's"), [_mskill("it's")])
+    ok("T110: the advice of the old message stands in no row of a missing part",
+       _MADVICE not in _A.missing_part("skill", "a", _ML + "a/SKILL.md", _ML + "a")[5])
+finally:
+    for _r in _mroots:
+        _shutil.rmtree(_r, ignore_errors=True)
+
 if GUARD:
     ok("guard: a connection of a started program is counted", GUARD.catches_child())
     ok("guard: nothing connected while the vocabulary is missing", not GUARD.requests, GUARD.requests)

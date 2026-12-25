@@ -10,14 +10,17 @@ say how often the gate stops a commit or which check does it most. `record()` ap
   {"ts": "2026-11-19T12:00:00Z", "gate": "audit" | "suites", "ctx": "hook" | "manual", "result": "pass" | "block",
    "n": <blocking items>, "blocks": [{"id": "<rule or suite>", "where": "<path:line or suite file>", "msg": "<160 characters>"}]}
 
-`ctx` is "hook" when git set GIT_INDEX_FILE (the run is inside a commit) and "manual" otherwise, so an agent that runs the audit by hand
-is not counted as a commit attempt. A failure to write (a read-only tree, a full disk) is swallowed: logging must never change the
-verdict of the gate. GATE_LOG=off turns the log off for a process and its children (consumer_suites sets it for the suites it runs, so the
-suites of the gate's own tools never write lines as if they were commits). The file is cut to its last half when it passes 5 MB."""
+`ctx` is "hook" when git set GIT_INDEX_FILE (the run is inside a commit) and "manual" otherwise, so an agent that runs
+the audit by hand is not counted as a commit attempt. A failure to write (a read-only tree, a full disk) is swallowed,
+and a line is left out when another program holds the log for 2 seconds: logging must never change the verdict of the
+gate. GATE_LOG=off turns the log off for a process and its children (consumer_suites sets it for the suites it runs,
+so the suites of the gate's own tools never write lines as if they were commits). The file is cut to its last half
+when it passes 5 MB."""
 from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -50,24 +53,22 @@ def record(gate: str, blocks, ctx: str | None = None, path: Path | None = None) 
         line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "gate": gate, "ctx": ctx or context(),
                 "result": "block" if blocks else "pass", "n": len(blocks or []), "blocks": items}
         p = Path(path) if path else log_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        _cut(p)
-        with open(p, "a", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps(line, ensure_ascii=False) + "\n")
-        return True
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "schema"))
+        from file_lock import read_open, rewrite_open, write_run_line      # in here, because this function never raises
+
+        def cut_then_line(fd: int) -> str:
+            if os.fstat(fd).st_size > MAX_BYTES:
+                rewrite_open(fd, _newest_half(read_open(fd)))
+            return json.dumps(line, ensure_ascii=False) + "\n"
+
+        return write_run_line(p, cut_then_line)
     except Exception:       # noqa: BLE001 - logging never changes the verdict of the gate
         return False
 
 
-def _cut(p: Path) -> None:
-    try:
-        if p.exists() and p.stat().st_size > MAX_BYTES:
-            data = p.read_bytes()
-            keep = data[len(data) // 2:]
-            keep = keep[keep.find(b"\n") + 1:]          # start on a whole line
-            p.write_bytes(keep)
-    except OSError:
-        pass
+def _newest_half(data: bytes) -> bytes:
+    keep = data[len(data) // 2:]
+    return keep[keep.find(b"\n") + 1:]          # start on a whole line
 
 
 def read(path: Path | None = None) -> list[dict]:

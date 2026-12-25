@@ -31,7 +31,7 @@ summary: How the vault's interactive architecture views are built and read — b
 
 | Invariant | Where it is enforced |
 |---|---|
-| every change reaches the vault through the commit gate | `.githooks/pre-commit` → `audit.py --ratchet` |
+| a commit in a folder where setup has run passes the commit gate; `--no-verify` and GitHub's website skip it | `.githooks/pre-commit` → `audit.py --ratchet` |
 | the schema is read by the audit, never restated | `AI-Agent/schema/frontmatter.yaml` |
 | a counter inside a test is read from the consumer map | `AI-Agent/schema/consumer-map.yaml` |
 | the always-loaded layer stays under its token cap | `AI-Agent/permanent-layer.md` |

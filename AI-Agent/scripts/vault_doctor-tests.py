@@ -16,6 +16,7 @@ reason. There the member trial of CI runs setup.cmd, and through it vault_doctor
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -109,6 +110,12 @@ if "find" in args:
     if os.environ.get("UV_STUB_NO_PYTHON"):
         sys.exit(2)
     print(sys.executable)
+elif "sync" in args and "--check" in args:
+    # the look, as uv's own: it writes nothing and ends with 0 only for a whole runtime
+    scripts = os.path.join(".venv", "Scripts" if os.environ.get("FAKE_WINDOWS") else "bin")
+    suffix = ".exe" if os.environ.get("FAKE_WINDOWS") else ""
+    whole = all(os.path.isfile(os.path.join(scripts, name + suffix)) for name in ("python", "stratum-state"))
+    sys.exit(0 if whole and not os.environ.get("UV_STUB_FAIL") else 1)
 elif "sync" in args:
     if os.environ.get("UV_STUB_FAIL"):
         sys.exit(1)
@@ -135,13 +142,15 @@ def temp() -> Path:
 
 def put(path: Path, text: str, mode: int = 0o644) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")  # as the release and git write every file, also on Windows
     path.chmod(mode)
     return path
 
 
 # a stub hook that calls the privacy step in the sure form; the command itself does nothing
 STEP = '#!/bin/sh\n"$(command -v true)" AI-Agent/scripts/privacy_local.py {} || exit 1\n'
+# the same for the step of git_rules.py that `commit-msg` has beside it
+RULE_STEP = '"$(command -v true)" AI-Agent/scripts/git_rules.py message || exit 1\n'
 
 
 class Box:
@@ -206,12 +215,21 @@ class Box:
             "notes/start.md": "# Start\n",
             ".githooks/pre-commit": STEP.format("--staged") + 'echo ran >> "$(git rev-parse --git-dir)/hook-ran"\n',
             ".githooks/pre-push": STEP.format("push-check"),
-            ".githooks/commit-msg": STEP.format("message"),
+            ".githooks/commit-msg": STEP.format("message") + RULE_STEP,
             ".githooks/stratum-hooklib.sh": "stratum_guard_old_push() { :; }\n",
         }
         for name in ("setup.sh", "setup.ps1"):
             out[name] = (ROOT / name).read_text(encoding="utf-8")
-        for name in ("vault_doctor.py", "install_plugins.py", "owner_settings.py", "privacy_local.py"):
+        listed = "AI-Agent/config/setup-downloads.txt"
+        out[listed] = (ROOT / listed).read_text(encoding="utf-8")
+        for name in (
+            "vault_doctor.py",
+            "vault_backup.py",
+            "vault_remotes.py",
+            "install_plugins.py",
+            "owner_settings.py",
+            "privacy_local.py",
+        ):
             out[f"AI-Agent/scripts/{name}"] = (HERE / name).read_text(encoding="utf-8")
         return out
 
@@ -500,6 +518,31 @@ def c26_old_hooks() -> None:
     ok("C26-a-missing-hook-counts", f.get("level") == "stop" and ".githooks/commit-msg is" in f.get("message", ""), f)
 
 
+def c33_message_rule() -> None:
+    """message-rule-missing: a finding of its own for a `commit-msg` that lacks the step of git_rules.py (SHW-T44).
+    The note `hooks-other` (SHW-T61) stands beside it, because such a file is not this release's."""
+    box = Box()
+    vault = box.healthy()
+    hook = vault / ".githooks/commit-msg"
+    source = ROOT / "AI-Agent/release-overlay/.githooks/commit-msg"  # only the vault that builds the release has it
+    if source.is_file():
+        ok("C33-the-releases-own-hook-has-the-step", bool(D.MESSAGE_STEP.search(source.read_text(encoding="utf-8"))))
+    older = STEP.format("message") + "exit 0\n"
+    put(hook, older, 0o755)
+    found = box.findings(vault)
+    f = found.get("message-rule-missing", {"fix": "", "message": ""})
+    alone = set(found) - BASE == {"message-rule-missing", "hooks-other"}
+    ok("C33-a-finding-of-its-own-at-warn", alone and f.get("level") == "warn", found)
+    ok("C33-it-names-the-file-and-the-line", ".githooks/commit-msg" in f["message"] and D.MESSAGE_LINE in f["fix"], f)
+    ok("C33-it-says-nothing-of-private-notes", "privacy" not in f["message"] and "go up" not in f["message"], f)
+    put(hook, older.replace("exit 0\n", f"# {D.MESSAGE_LINE}\nexit 0\n"), 0o755)
+    ok("C33-a-comment-is-no-step", "message-rule-missing" in box.findings(vault))
+    put(hook, older.replace("exit 0\n", f"{D.MESSAGE_LINE}\nexit 0\n"), 0o755)
+    ok("C33-the-line-it-gives-ends-it", set(box.findings(vault)) - BASE == {"hooks-other"}, box.findings(vault))
+    put(hook, OLD_HOOK, 0o755)
+    ok("C33-hooks-old-speaks-alone", set(box.findings(vault)) - BASE == {"hooks-old"}, box.findings(vault))
+
+
 def c04(case: str, plant: Callable, fid: str) -> None:
     box = Box()
     vault = plant(box, box.healthy("My Vault's notes"))
@@ -520,6 +563,124 @@ def c04_old_git() -> None:
     for system, word in (("linux", "apt-get"), ("macos", "brew"), ("windows", "winget")):
         f = D.check_git(system, (2, 20))
         ok(f"C04-git-update-line-for-{system}", f is not None and word in f.fix, f)
+
+
+# ---- C61: a hook that is not this release's (SHW-T61) ---------------------------------------------------------------
+
+
+def another_release(text: str) -> str:
+    """The same file as another release had it: it still looks for local notes."""
+    return text + "# another release\n"
+
+
+def other_file(box: Box, vault: Path, name: str, parked: str = "") -> str:
+    """Put another release's own file in place, and park a text; the release's own text comes back."""
+    file = vault / ".githooks" / name
+    text = file.read_text(encoding="utf-8")
+    put(file, another_release(text), file.stat().st_mode & 0o777)
+    if parked:
+        put(vault / ".vault-release/conflicts/.githooks" / f"{name}.upstream", text if parked == "release" else parked)
+    return text
+
+
+def lists_61(vault: Path, name: str, in_record: str) -> None:
+    """The record of an update that kept an edited file: another hash than the root's list has."""
+    digest = hashlib.sha256(in_record.encode()).hexdigest()
+    record = {"version": "9.9.9", "files": {f".githooks/{name}": digest}}
+    put(vault / ".vault-release/installed.json", json.dumps(record))
+
+
+def c61_four_roads() -> None:
+    box = Box()
+    copied = ".vault-release/conflicts/.githooks/pre-commit.upstream .githooks/pre-commit"
+    for road, parked, record, word in (
+        ("two-updates", "release", "", copied),
+        ("an-undone-update", STEP.format("--staged") + "# a newer release\n", "newer", "full.zip"),
+        ("nothing-parked", "", "older", "full.zip"),
+        ("an-edit-after-an-update", STEP.format("--staged") + "# an older release\n", "", "full.zip"),
+    ):
+        for kind, text, fid, level in (("own", OLD_HOOK, "hooks-old", "stop"), ("other", "", "hooks-other", "note")):
+            vault = box.healthy(f"{road}-{kind}")
+            other_file(box, vault, "pre-commit", parked)
+            if text:
+                put(vault / ".githooks/pre-commit", text, 0o755)
+            if record:
+                lists_61(vault, "pre-commit", record)
+            found = box.findings(vault)
+            f = found.get(fid, {})
+            good = set(found) - BASE == {fid} and f.get("level") == level and word in f.get("fix", "")
+            named = ".vault-release/conflicts" in f.get("fix", "")
+            ok(f"C61-{road}-{kind}-gives-{fid}", good and named == (word == copied), found)
+
+
+def c61_note() -> None:
+    box = Box()
+    vault = box.healthy("My Vault")
+    code = box.doctor(vault, "--check").returncode
+    text = other_file(box, vault, "pre-commit", "release")
+    r = box.doctor(vault, "--check")
+    ok("C61-the-note-leaves-the-exit-code", r.returncode == code and "not of this release" in r.stdout, r.stdout)
+    fix = box.findings(vault)["hooks-other"]["fix"]
+    box.run(["sh", "-c", fix], box.dir)
+    now, own = (put_text(vault / ".githooks" / n) for n in ("pre-commit", "pre-commit.own"))
+    ok("C61-the-line-puts-it-in-place", (now, own) == (text, another_release(text)), (now, own, fix))
+    ok("C61-and-the-finding-is-gone", set(box.findings(vault)) <= BASE, box.findings(vault))
+
+
+def put_text(file: Path) -> str:
+    return file.read_text(encoding="utf-8") if file.is_file() else ""
+
+
+def c61_library() -> None:
+    box = Box()
+    vault = box.healthy("library")
+    other_file(box, vault, "stratum-hooklib.sh", "release")
+    edited("pre-commit")(box, vault)
+    found = box.findings(vault)
+    fix = found.get("hooks-old", {}).get("fix", "")
+    at = [fix.find(f"{n}.upstream .githooks/{n}") for n in ("stratum-hooklib.sh", "pre-commit")]
+    ok("C61-the-library-of-another-release-goes-first", -1 not in at and at == sorted(at), found)
+    ok("C61-no-file-twice", all(fix.count(f"{n}.upstream") == 1 for n in ("stratum-hooklib.sh", "pre-commit")), fix)
+    vault = box.healthy("library-alone")
+    other_file(box, vault, "stratum-hooklib.sh", "release")
+    found = box.findings(vault)
+    f = found.get("hooks-other", {"fix": ""})
+    ok("C61-the-library-alone", set(found) - BASE == {"hooks-other"} and "chmod" not in f["fix"], found)
+
+
+def c61_one_finding() -> None:
+    box = Box()
+    vault = edited("pre-push")(box, box.healthy("both"))
+    other_file(box, vault, "pre-commit", "release")
+    found = box.findings(vault)
+    f = found.get("hooks-old", {"fix": "", "message": ""})
+    once = all(f["fix"].count(f"{n}.upstream") == 1 for n in ("pre-commit", "pre-push"))
+    ok("C61-hooks-old-alone-and-its-line-has-both", set(found) - BASE == {"hooks-old"} and once, found)
+    ok("C61-its-message-names-the-old-one-only", ".githooks/pre-push is" in f["message"], f)
+
+
+def c61_nothing_to_compare() -> None:
+    box = Box()
+    vault = box.healthy("mother")
+    text = other_file(box, vault, "pre-commit")
+    put(vault / "AI-Agent/release-overlay/.githooks/pre-commit", text)
+    ok("C61-none-in-the-mother-vault", "hooks-other" not in box.findings(vault), box.findings(vault))
+    for case, listed in (("without-a-list", None), ("with-a-damaged-list", "{")):
+        vault = box.healthy(case)
+        other_file(box, vault, "pre-commit", "release")
+        (vault / "release_manifest.json").unlink()
+        if listed:
+            put(vault / "release_manifest.json", listed)
+        ok(f"C61-none-{case}", "hooks-other" not in box.findings(vault), box.findings(vault))
+
+
+def c61_windows() -> None:
+    box = Box()
+    vault = box.healthy("windows")
+    other_file(box, vault, "pre-commit", "release")
+    f = hooks_as_windows(vault)
+    good = f is not None and (f.id, f.level) == ("hooks-other", "note")
+    ok("C61-windows-gets-a-line-for-powershell", good and f.fix.startswith("Set-Location -LiteralPath "), f)
 
 
 def moved_to(vault: Path) -> Path:
@@ -828,6 +989,21 @@ def c08_no_sudo() -> None:
 # ---- C09 to C11: a repository and its first commit -------------------------------------------------------------------
 
 
+def c09_plugin_settings() -> None:
+    """SHW-T75: git gets the settings that the release ships, without those of the plugin that keeps a key in them."""
+    box = Box()
+    keyed, other = ".obsidian/plugins/obsidian-excalidraw-plugin/data.json", ".obsidian/plugins/quickadd/data.json"
+    files = box.files()
+    files[".gitignore"] += "**/.obsidian*/plugins/*/data.json\n"
+    box.files = lambda: {**files, keyed: '{"apiKey": ""}\n', other: "{}\n"}
+    vault = box.unpack()
+    r = setup(box, vault, *ME)
+    held = box.git(vault, "ls-files").splitlines()
+    ok("C09-the-first-commit-has-the-shipped-settings", r.returncode == 0 and other in held, (held, said(r)))
+    good = keyed not in held and (vault / keyed).is_file() and status(box, vault) == "" and "left out" not in said(r)
+    ok("C09-and-not-those-that-can-hold-a-key", good, (held, status(box, vault), said(r)))
+
+
 def c09() -> None:
     box = Box()
     tree, listed = box.reference()
@@ -1129,12 +1305,19 @@ def start(world: World, make: Callable, then: object) -> tuple[Path, subprocess.
     return vault, setup(world.box, vault, *ME)
 
 
+def only_the_line_changed(before: str, after: str, address: object) -> bool:
+    """The tool writes and saves «backup remote» itself (SHW-T27), and no other line of owner.md."""
+    changed = [new for old, new in itertools.zip_longest(before.splitlines(), after.splitlines()) if old != new]
+    return len(changed) == 1 and bool(re.fullmatch(rf"- backup remote.*: {re.escape(str(address))}", changed[0] or ""))
+
+
 def c14_done(case: str, make: Callable, then: object) -> None:
     world = World()
     vault, first = start(world, make, then)
     public = world.refs(world.public)
-    owner = (vault / "AI-Agent/owner.md").read_bytes()
+    owner = (vault / "AI-Agent/owner.md").read_text(encoding="utf-8")
     r = world.backup(vault)
+    unsaved = world.box.git(vault, "status", "--porcelain", "--", "AI-Agent/owner.md")
     push = world.note_and_push(vault)
     branch = world.box.git(vault, "symbolic-ref", "--short", "HEAD")
     ok(
@@ -1144,9 +1327,9 @@ def c14_done(case: str, make: Callable, then: object) -> None:
         and push.returncode == 0
         and world.reached(vault, world.mine)
         and world.refs(world.public) == public
-        and "owner.md" in r.stdout
-        and "git push" in r.stdout
-        and (vault / "AI-Agent/owner.md").read_bytes() == owner,
+        and re.search(rf"^git -C .* push origin {branch}$", r.stdout, re.M)
+        and only_the_line_changed(owner, (vault / "AI-Agent/owner.md").read_text(encoding="utf-8"), world.mine)
+        and not unsaved,
         (said(r), push.stderr[-300:]),
     )
     tracked = world.box.run(["git", "rev-parse", f"origin/{branch}"], vault).returncode
@@ -1174,7 +1357,7 @@ def c14_open() -> None:
     line = re.search(r"First: (git .*fetch --unshallow \S+)", out_)
     ok(
         "C14-open-a-shallow-clone-prints-the-unshallow-line-before-the-push-line",
-        r.returncode != 0 and line and line.start() < out_.index("git push", line.end()),
+        r.returncode != 0 and line and re.search(r"^git -C .* push origin ", out_[line.end() :], re.M),
         said(r),
     )
     if line:
@@ -1896,7 +2079,7 @@ CASES = (
     *each(c03, FAULTS),
     *one(c03_old_git),
     *each(c04, [row[:3] for row in FAULTS]),
-    *one(c04_old_git, c05, c06, c07, c08, c08_no_sudo, c09, c11, c12, c13),
+    *one(c04_old_git, c05, c06, c07, c08, c08_no_sudo, c09_plugin_settings, c09, c11, c12, c13),
     *each(c14_done, DONE),
     *one(c14_open, c14_open_no_repository),
     *each(c14_refused_readme, (("from-a-clone", lambda w: w.clone()), ("from-the-zip", lambda w: w.zip()))),
@@ -1907,12 +2090,13 @@ CASES = (
     *one(c21_not_comparable, c22_locked_index, c23_token),
     *each(c23_no_answer, (("a-token", SECRET), ("an-ssh-user", "git@127.0.0.1:notes.git"))),
     *one(c23_the_origin_has_the_token, c23_unknown_argument, c24_missing_script),
-    *one(c25_stand_in_git, c25_the_tool, c26_windows_form, c26_old_hooks),
+    *one(c25_stand_in_git, c25_the_tool, c26_windows_form, c26_old_hooks, c33_message_rule),
     *one(c27_wrapper, c27_hooks, c28_git_bash, c29_push, c30_cut_off_push_guard),
     *each(c31_own_push, OWN_PUSHES),
     *each(c32_no_place, NO_PLACE),
+    *one(c61_four_roads, c61_note, c61_library, c61_one_finding, c61_nothing_to_compare, c61_windows),
 )
-ALONE = {"c06"}  # it replaces privacy_local.hook_runs
+ALONE = {"c06", "c61_windows"}  # each replaces privacy_local.hook_runs
 
 
 def collect(fn: Callable, args: tuple, results: list) -> None:

@@ -12,7 +12,16 @@ A staged file whose content is the release's own, by its sha256 in the staged re
 the release's CI ran them all on it, and the save after an update is full of such files (SHW-T09). That holds only for
 the release as a whole, so in such a save each shipped code file that is not the release's own, or is gone, asks too:
 a tool that the update kept in conflict, or a deleted one. A changed or unlisted file asks for its suites as ever, and
-so does every file where that manifest is missing or cannot be read.
+so does every file where that manifest is missing or cannot be read. One exception:
+
+A save that holds a member's own notes and nothing else asks for no suite, since none of them opens a note (SHW-T120).
+The map says what counts as one: `note_types`, `system_folders`, and `program_files` for the settings that Obsidian
+itself rewrites. A map without `note_types`, such as the mother vault's, knows no notes.
+
+A deleted path asks for the suites of its rule when the staged release_manifest.json lists it, and for the broad set
+when it is listed and no rule names it (SHW-T109). A deleted note, or any other path that the release does not list,
+asks for nothing. Without a manifest, a deleted path asks when a rule names it. A path that left the index and is still
+on the disk is not a deleted file.
 
 Usage: consumer_suites --check <path> [<path>...]
        consumer_suites --plan <path> [<path>...]
@@ -23,12 +32,17 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 
 MAP_REL = os.path.join("schema", "consumer-map.yaml")
 MANIFEST = "release_manifest.json"
+MAP = "AI-Agent/schema/consumer-map.yaml"
+UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]")  # not every sh reads such a name back from a command
+_deleted: list[str] = []  # what the last staged_paths saw deleted: a stand-in for staged_paths leaves it empty
 
 
 def map_path():
@@ -79,8 +93,8 @@ def load_config(path=None):
             section = None
         elif key == "prefixes":
             section = "prefixes"
-        elif key == "fallback":
-            cfg["fallback"] = [x.strip() for x in val.split(",") if x.strip()]
+        elif key in ("fallback", "note_types", "system_folders", "program_files"):
+            cfg[key] = [x.strip() for x in val.split(",") if x.strip()]
             section = None
         elif key == "time_cap_seconds":
             cfg["time_cap_seconds"] = int(val)
@@ -91,13 +105,19 @@ def load_config(path=None):
 
 
 def asking(paths: list[str], cfg: dict) -> list[str]:
-    """The paths that ask for their suites, by what against_release put into cfg: all but the release's own, and the
-    shipped code files that make the tree a mixed one."""
-    return [p for p in paths if p not in cfg.get("released", ())] + cfg.get("mixed", [])
+    """The paths that ask for their suites, by what against_release and gone put into cfg: all but the release's own,
+    the shipped code files that make the tree a mixed one, and the deleted files that ask. Notes alone ask for none."""
+    if cfg.get("notes"):
+        return []
+    asked = [p for p in paths if p not in cfg.get("released", ())]
+    return asked + cfg.get("mixed", []) + cfg.get("gone", [])
 
 
 def left_out(cfg: dict, total: int) -> list[str]:
     """The lines that say how many files asked for no suite and why, and which others asked; [] when nothing changed."""
+    if cfg.get("notes"):
+        return [f"NO SUITES: this save holds {cfg['notes']} file(s) of yours (notes, attachments or Obsidian's "
+                "settings) and no file of the system"]
     same, mixed = len(cfg.get("released", ())), cfg.get("mixed", [])
     lines = [f"LEFT OUT {same} of {total} files: unchanged from the release, whose CI ran their suites"] if same else []
     said = f"MIXED {len(mixed)} shipped file(s) not as in the release, or gone: {', '.join(mixed)}"
@@ -106,12 +126,34 @@ def left_out(cfg: dict, total: int) -> list[str]:
 
 def way_out(bad: bool, cfg: dict) -> list[str]:
     """The last line of a refused save with a mixed tree: what the member can do. The update parks a copy only of a file
-    that it kept back, and HEAD holds a deleted file as it was before the save, so the line says both."""
+    that it kept back. A file that this save deletes has a line of its own, way_back."""
     said = ("If a suite above failed because of the MIXED files: put the release's copy in place, or mend yours, then "
             "save again. The copy of a file that the update kept back is .vault-release/conflicts/<path>.upstream; any "
-            "other is in the release's zip. A deleted file comes back as it was before this save with "
-            "git checkout HEAD -- <path>")
+            "other is in the release's zip.")
     return [said] if bad and cfg.get("mixed") else []
+
+
+def shown(path: str) -> str:
+    """A path on one printed line."""
+    return UNSAFE.sub("?", path)
+
+
+def bring_back(paths: list[str]) -> str:
+    """The command that puts these files back as they were before this save."""
+    return "git checkout HEAD -- " + " ".join(shlex.quote(p) for p in paths)
+
+
+def way_back(failed: set, cfg: dict, root: str) -> list[str]:
+    """The last line when a suite failed that a deleted path asked for: the command that brings those files back."""
+    alone = {**cfg, "released": (), "mixed": [], "gone": []}
+    lost = [p for p in cfg.get("gone", []) if failed & {suite_file(n, root) or n for n in plan([p], alone)[0]}]
+    if not lost:
+        return []
+    named = [p for p in lost if not UNSAFE.search(p)][:3]
+    more = len(lost) - len(named)
+    also = f" ({more} more deleted, see git status)" if more else ""
+    said = f"If a suite above failed because a file was deleted in this save{also}"
+    return [f"{said}, bring it back with: {bring_back(named)}" if named else f"{said}: its name fits in no command"]
 
 
 def plan(paths, cfg):
@@ -151,18 +193,30 @@ def vault_root():
 
 
 def staged_paths(root=None):
-    """Added/copied/modified/renamed paths in the index, relative to the repo root (git's own spelling, / separators)."""
+    """The changed paths in the index, relative to the repo root (git's own spelling, / separators): added, modified,
+    or of another type, such as a file that became a link. A rename is the new name here and the old one in
+    deleted_paths, which hands out what this same reading saw deleted."""
     root = root or vault_root()
-    r = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    how = ["--cached", "--no-renames", "--name-status", "-z", "--diff-filter=ADMT"]
+    r = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "diff", *how], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", check=False)
     if r.returncode != 0:
         raise OSError("git diff --cached failed: " + (r.stderr.strip().splitlines() or ["?"])[0])
-    return [x for x in r.stdout.splitlines() if x]
+    words = r.stdout.split("\0")
+    seen = list(zip(words[::2], words[1::2]))
+    _deleted[:] = [p for status, p in seen if status == "D"]
+    return [p for status, p in seen if status != "D"]
 
 
-def staged_blobs(paths: list[str], root: str) -> dict[str, bytes]:
-    """The content of each path in the git index, read by one git process; a path that is not there is left out."""
-    asked = "".join(f":0:{p}\n" for p in paths).encode("utf-8")
+def deleted_paths() -> list[str]:
+    """What the last staged_paths saw deleted. It never asks git, so whoever replaces staged_paths gets nothing."""
+    return list(_deleted)
+
+
+def staged_blobs(paths: list[str], root: str, where: str = ":0") -> dict[str, bytes]:
+    """The content of each path in the git index, or in the commit that `where` names, read by one git process; a path
+    that is not there is left out."""
+    asked = "".join(f"{where}:{p}\n" for p in paths).encode("utf-8")
     r = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "cat-file", "--batch"],
                        input=asked, capture_output=True, check=False)
     if r.returncode != 0:
@@ -176,17 +230,53 @@ def staged_blobs(paths: list[str], root: str) -> dict[str, bytes]:
     return out
 
 
+def one_name(path: str) -> str:
+    """A path in the form in which two are compared: the disks of Windows and macOS take another case, or the other of
+    Unicode's two spellings of a letter, for the same file."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", path).casefold())
+
+
+def notes_alone(paths: list[str], files: dict, cfg: dict) -> bool:
+    """True when every changed and every deleted path of the save is a member's own note or attachment: of a type that
+    the map names, no file of the release, matched by no rule, and neither in a folder of the system nor under a name
+    that begins with a dot. A listed file that no update writes again may be changed, and so may the settings files that
+    the map names; neither may be deleted. `files` is the manifest's list."""
+    types, system, settings = (
+        tuple(map(one_name, cfg.get(key, ()))) for key in ("note_types", "system_folders", "program_files")
+    )
+    policies = {one_name(p): e.get("policy") or "replace" for p, e in files.items()}
+
+    def own(name: str, policy: str | None) -> bool:
+        dotted = re.search(r"(^|/)\.", name)
+        return policy is None and name.endswith(types) and not name.startswith(system) and not dotted
+
+    def changed(path: str) -> bool:
+        name = one_name(path)
+        policy = policies.get(name)
+        return name in settings or own(name, None if policy == "add-only" else policy)
+
+    gone_too = [one_name(p) for p in deleted_paths()]
+    return (
+        bool(types)
+        and all(changed(p) and plan([p], cfg)[1] for p in paths)
+        and all(own(name, policies.get(name)) for name in gone_too)
+    )
+
+
 def against_release(paths: list[str], cfg: dict, root: str | None = None) -> dict:
-    """{"released": the staged paths that are the release's own, "mixed": the shipped code files that are not, or are
-    gone}; {} when the manifest is missing or cannot be read. Code is what the map knows and an update replaces; a file
-    that an update merges differs in every healthy vault. Without a path of the release's own nothing is mixed: a save
-    of a note asks for nothing more. All is read from the index, never from the disk, which may hold other line ends on
-    Windows and is not what the commit takes. The manifest does not list itself, so it asks for the broad set."""
+    """{"notes": how many paths the save holds} when they are a member's own notes alone. Otherwise {"released": the
+    staged paths that are the release's own, "mixed": the shipped code files that are not, or are gone}; {} when the
+    manifest is missing or cannot be read. Code is what the map knows and an update replaces; a file that an update
+    merges differs in every healthy vault. Without a path of the release's own nothing is mixed: a save of a note asks
+    for nothing more. All is read from the index, never from the disk, which may hold other line ends on Windows and is
+    not what the commit takes. The manifest does not list itself, so it asks for the broad set."""
     if not paths:
         return {}
     root = root or vault_root()
     try:
         files = json.loads(staged_blobs([MANIFEST], root)[MANIFEST])["files"]
+        if notes_alone(paths, files, cfg):
+            return {"notes": len(paths) + len(deleted_paths())}
         code = [p for p, e in files.items() if e.get("policy") == "replace" and not plan([p], cfg)[1]]
         sums = {p: files[p]["sha256"] for p in (*code, *paths) if p in files}
         blobs = staged_blobs(list(sums), root)
@@ -195,6 +285,22 @@ def against_release(paths: list[str], cfg: dict, root: str | None = None) -> dic
     same = {p for p, data in blobs.items() if hashlib.sha256(data).hexdigest() == sums[p]}
     released = same.intersection(paths)
     return {"released": released, "mixed": [p for p in code if p not in same and p not in paths] if released else []}
+
+
+def gone(deleted: list[str], cfg: dict, root: str | None = None) -> dict:
+    """{"gone": the deleted paths that ask for suites}; {} when none does. Only the manifest tells a file of the release
+    from a person's own note. When this save deletes the manifest too, HEAD's is read: without one, a member's vault
+    would count as the mother vault."""
+    root = root or vault_root()
+    left = [p for p in deleted if not any(there(os.path.join(root, p)) for there in (os.path.isfile, os.path.islink))]
+    if not left:
+        return {}
+    try:
+        manifest = staged_blobs([MANIFEST], root, "HEAD" if MANIFEST in deleted else ":0")[MANIFEST]
+        listed = set(json.loads(manifest)["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"gone": [p for p in left if not plan([p], cfg)[1]]}
+    return {"gone": [p for p in left if p in listed or p == MANIFEST]}
 
 
 def suite_file(name, root=None):
@@ -213,7 +319,7 @@ def run_plan(paths, cfg, root=None, python=None):
     A mapped suite with no file is a failure (the map is lying); a stem-derived `<stem>-tests` with no file is skipped."""
     root = root or vault_root()
     python = python or sys.executable
-    lines, bad, seen = left_out(cfg, len(paths)), False, set()
+    lines, bad, seen, failed = left_out(cfg, len(paths)), False, set(), set()
     for p in paths:
         if p.endswith(".py") and os.path.isfile(os.path.join(root, p)):
             try:
@@ -221,8 +327,11 @@ def run_plan(paths, cfg, root=None, python=None):
                     compile(fh.read(), p, "exec")          # a syntax check that writes no .pyc
             except (SyntaxError, ValueError) as e:
                 bad = True
-                lines.append("COMPILE FAIL %s: %s" % (p, str(e).strip().splitlines()[-1][:160]))
+                lines.append("COMPILE FAIL %s: %s" % (shown(p), str(e).strip().splitlines()[-1][:160]))
     suites, unknown = plan(paths, cfg)
+    # GATE_LOG: a suite never writes gate-log lines (AD13 G1). GIT_*: git tells a hook which repository and index to
+    # use, and a suite's `git init` or `git add` would then write into the vault's own (SHW-T116).
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GATE_LOG": "off"}
     deadline = time.monotonic() + cfg["time_cap_seconds"]
     for name in suites:
         f = suite_file(name, root)
@@ -231,6 +340,7 @@ def run_plan(paths, cfg, root=None, python=None):
                 lines.append("SKIP %s (no suite file)" % name)
             else:
                 bad = True
+                failed.add(name)
                 lines.append("MISSING %s (the map names a suite with no file)" % name)
             continue
         if f in seen:
@@ -239,10 +349,12 @@ def run_plan(paths, cfg, root=None, python=None):
         left = deadline - time.monotonic()
         if left <= 0:
             bad = True
+            failed.add(f)
             lines.append("TIMEOUT %s (time_cap_seconds=%s exhausted)" % (name, cfg["time_cap_seconds"]))
             continue
         try:
-            r = subprocess.run([python, f], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=left, env=dict(os.environ, GATE_LOG="off"))      # AD13 G1: a suite never writes gate-log lines
+            r = subprocess.run([python, f], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=left, env=env, check=False)
             if r.returncode == 77:   # the suite declares itself not applicable in this tree
                 lines.append("SKIP %s (exit 77: not applicable here)" % name)
                 continue
@@ -251,8 +363,9 @@ def run_plan(paths, cfg, root=None, python=None):
         except subprocess.TimeoutExpired:
             ok, tail = False, ["timed out"]
         bad = bad or not ok
+        failed.update([] if ok else [f])
         lines.append("%s %s %s" % ("PASS" if ok else "FAIL", name, "" if ok else tail[0][:160]))
-    return (1 if bad else 0), lines + way_out(bad, cfg)
+    return (1 if bad else 0), lines + way_out(bad, cfg) + way_back(failed, cfg, root)
 
 
 def failed_suites(lines):
@@ -288,15 +401,17 @@ def main(argv=None):
         if mode in argv:
             paths += [a for a in argv[argv.index(mode) + 1:] if not a.startswith("-")]
             break
+    _deleted.clear()
     try:
         if staged:
             paths += staged_paths()
         cfg = load_config()
-        cfg.update(against_release(paths if staged else [], cfg))
+        cfg.update({**against_release(paths if staged else [], cfg), **gone(deleted_paths(), cfg)})
     except (ValueError, OSError) as e:
-        print("BLOCK consumer-suites: %s" % e, file=sys.stderr)
+        lost = [f"This save deletes the map. Bring it back with: {bring_back([MAP])}"] if MAP in deleted_paths() else []
+        print("\n".join([f"BLOCK consumer-suites: {e}", *lost]), file=sys.stderr)
         return 2
-    if not paths:
+    if not paths and not cfg.get("gone"):
         if not staged:
             print("no paths given", file=sys.stderr)
             return 1
@@ -316,7 +431,7 @@ def main(argv=None):
     for s in suites:
         print(s)
     if unknown:
-        print("# fallback triggered for:", ", ".join(unknown), file=sys.stderr)
+        print("# fallback triggered for:", ", ".join(map(shown, unknown)), file=sys.stderr)
     return 0
 
 

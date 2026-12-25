@@ -139,6 +139,67 @@ r5 = audit(clean, None, "--path", "03-Resources/a.md")
 ok("the audit still passes on a clean tree after the change (exit 0, GATE CLEAR)", r5.returncode == 0 and "GATE CLEAR" in r5.stdout, (r5.returncode, r5.stdout[-200:]))
 ok("the real vault ignores the log file in git", subprocess.run(["git", "-C", str(REAL), "check-ignore", "-q", "AI-Agent/state/gate-runs.jsonl"]).returncode == 0)
 
+# --- two programs at once, and a log that another program holds (SHW-T108)
+SCHEMA = HERE.parent / "schema"
+_ledger_tests = (SCHEMA / "ledger-tests.py").read_text(encoding="utf-8")
+SLOW = _ledger_tests.split('TWO_STEPS = """')[1].split('"""')[0]      # Windows' two steps of an append, made slow
+WRITER = """
+import json
+sys.path.insert(0, sys.argv[2])
+import gate_log as G
+from pathlib import Path
+log = Path(sys.argv[3])
+import file_lock
+count, said = int(sys.argv[5]), []
+print("ready", flush=True)
+sys.stdin.readline()
+t0 = time.monotonic()
+for i in range(count):
+    said.append(G.record("audit", [], ctx=f"{sys.argv[4]}{i}", path=log))
+print(json.dumps([time.monotonic() - t0, said]))
+"""
+
+
+def writers(log: Path, tags: str, count: int) -> list[tuple]:
+    """One program for each tag, all started together, each writing `count` lines: exit code, seconds and answers."""
+    pipes = {
+        "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "text": True, "encoding": "utf-8", "errors": "replace",
+    }
+    args = [sys.executable, "-c", SLOW + WRITER, str(SCHEMA), str(HERE), str(log)]
+    env2 = {k: v for k, v in os.environ.items() if k != "GATE_LOG"}
+    ps = [subprocess.Popen([*args, t, str(count)], env=env2, **pipes) for t in tags]
+    for q in ps:
+        q.stdout.readline()
+    for q in ps:
+        q.stdin.write("go\n")
+        q.stdin.flush()
+    out = [q.communicate(timeout=300) for q in ps]
+    return [(q.returncode, *(json.loads(o) if o.strip() else (0, e[-300:]))) for q, (o, e) in zip(ps, out, strict=True)]
+
+sys.path.append(str(SCHEMA))
+from file_lock import exclusive  # noqa: E402
+
+two = d / "two.jsonl"
+got = writers(two, "pq", 40)
+ctxs = [r["ctx"] for r in G.read(two)]
+want = sorted(f"{t}{i}" for t in "pq" for i in range(40))
+ok("lock: two programs of 40 lines each leave 80", sorted(ctxs) == want, (len(ctxs), got))
+free = writers(d / "free.jsonl", "p", 5)[0]
+held = d / "held.jsonl"
+held.write_bytes(b'{"n": 1}\n' * 700_000)      # over the 5 MB of the cut
+size = held.stat().st_size
+fd = os.open(held, os.O_RDWR)
+try:
+    with exclusive(fd, held):
+        kept = writers(held, "p", 5)[0]
+finally:
+    os.close(fd)
+given_up = kept[0] == free[0] == 0 and kept[2] == [False] * 5
+ok("lock: a held log is given up, and not cut", given_up and held.stat().st_size == size, kept)
+ok("lock: five lines wait for one limit, not for five", kept[1] < free[1] + 4, (kept[1], free[1]))
+print(f"held {kept[1]:.2f} s, free {free[1]:.2f} s")
+
 for x in (d, clean, leak):
     shutil.rmtree(x, ignore_errors=True)
 bad = [n for n, c, _ in R if not c]

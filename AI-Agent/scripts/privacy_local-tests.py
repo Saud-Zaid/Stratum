@@ -7,13 +7,18 @@ Every case is a temporary repository with the real member hooks, the other hook 
 the remote. Nothing outside the temporary folder is read or written. The number in a case's name is the condition of the
 plan it stands for. Each case works in its own copy of a prepared vault and changes nothing in this process, so they run
 four at a time; the lines come out in the order of the cases.
-Usage: privacy_local-tests [word]      only the cases whose name holds the word"""
+Usage: privacy_local-tests [word] [--part m/M] [--names]
+       only the cases whose name holds the word; one of M shares of them; their names, without a run"""
 
 from __future__ import annotations
 
+import argparse
+import hashlib
+import itertools
 import json
 import os
 import random
+import re
 import select
 import shutil
 import socket
@@ -40,27 +45,8 @@ import privacy_local as P  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="pl-tests-")).resolve()
 
 
-def release_hooks() -> tuple:
-    """(the hooks of this release, the names of those that are not here): the overlay in the mother vault, else
-    .githooks. Where a member edited a hook, the release's file is the one the update put aside."""
-    overlay, vault_root = HERE.parent / "release-overlay/.githooks", HERE.parent.parent
-    if overlay.is_dir():
-        return overlay, []
-    hooks = TMP / "release-hooks"
-    shutil.copytree(vault_root / ".githooks", hooks)
-    absent = []
-    for name in (*P.HOOKS, P.LIBRARY):
-        file, parked = hooks / name, vault_root / f".vault-release/conflicts/.githooks/{name}.upstream"
-        text = P.raw_text(file) if file.is_file() else ""
-        new = P.LIBRARY_GUARD in text if name == P.LIBRARY else P.surely_reached(text, P.CALLS % P.HOOKS[name])
-        if not new:
-            file.write_text(P.raw_text(parked) if parked.is_file() else "", encoding="utf-8", newline="")
-            file.chmod(0o755)
-            absent += [] if parked.is_file() else [name]
-    return hooks, absent
-
-
-HOOKS, ABSENT = release_hooks()
+HOOKS = TMP / "release-hooks"
+ABSENT, IN_PLACE = P.copy_release_hooks(HERE.parents[1], HOOKS)
 ENV = {
     **os.environ,
     "GIT_CONFIG_GLOBAL": str(TMP / "gitconfig"),
@@ -84,6 +70,7 @@ STUBS = (
     "large_attachments",
     "readme_check",
     "project_repo",
+    "git_rules",
     "audit",
     "consumer_suites",
 )
@@ -1757,13 +1744,13 @@ def with_local(tag: str, *names: str, marked: tuple = (), **other: str) -> Vault
 
 
 def shift(v: Vault, old: str, new: str, copy: bool = False) -> None:
-    """A plain rename on the disk; as a copy, the file has another number at its new place."""
+    """A plain move on the disk, over a file that is there; as a copy, the file has another number at its new place."""
     (v.root / new).parent.mkdir(parents=True, exist_ok=True)
     if copy:
         shutil.copyfile(v.root / old, v.root / new)
         (v.root / old).unlink()
     else:
-        (v.root / old).rename(v.root / new)
+        (v.root / old).replace(v.root / new)  # rename() refuses a taken name on Windows
 
 
 def stays(name: str, v: Vault, *local: str, text: str = EDIT, up: tuple = ()) -> str:
@@ -3059,6 +3046,17 @@ def c83_08_moved_and_edited_by_hand() -> None:
         ok(f"83-08-{name}-is-asked", asked(v, said, "docs/m.md", "n.md"), said)
 
 
+# Git Bash's own line, not the hook's. All its shells share one /tmp, the temp folder of whichever started first, and
+# run_tests.py removes that folder when its suite ends.
+GIT_BASH_TMP = "bash.exe: warning: could not find /tmp, please create!"
+
+
+def telling_words(said: str) -> list:
+    """The words of a message in what a save or a push said, without that one line."""
+    lines = [x for x in said.splitlines() if x != GIT_BASH_TMP or os.name != "nt"]
+    return [w for w in ("GitHub", "UTF-", "privacy", "warning", "error") if w in "\n".join(lines)]
+
+
 @case
 def c83_11_other_files_go_up_without_a_word() -> None:
     v = vault("c83-11")
@@ -3071,8 +3069,10 @@ def c83_11_other_files_go_up_without_a_word() -> None:
         v.write("plan.md", f"{turn}\n")
         said = v.save()
         r = v.push()
-        words = [w for w in ("GitHub", "UTF-", "privacy", "warning", "error") if w in said + r.stdout + r.stderr]
+        words = telling_words(said + r.stdout + r.stderr)
         ok(f"83-11-nothing-is-said-{turn}", "rc=0" in said and r.returncode == 0 and not words, (words, said, r))
+    others = (GIT_BASH_TMP.replace("/tmp", "/x"), f"{GIT_BASH_TMP} And more", "warning: LF will be replaced")
+    ok("83-11-any-other-warning-counts", all(telling_words(f"{GIT_BASH_TMP}\n{x}\n") == ["warning"] for x in others))
     ok("83-11-all-are-saved", set(files) <= set(v.files()) and v.entries() == [], v.files())
     ok("83-11-the-search-sees-utf-16-in-the-remote", "text" in v.in_remote("", "an ordinary text"))
 
@@ -3176,6 +3176,1500 @@ def c83_15_the_step_is_broken_and_git_alone_answers() -> None:
             ok(f"83-15-git-{word}-at-a-{when}", r.returncode == want, r)
 
 
+# ---- which file is this release's hook (SHW-T61) -------------------------------------------------------------------
+CALLING = 'python3 AI-Agent/scripts/privacy_local.py --staged "$@" || exit 1\n'
+OF_RELEASE = f"#!/bin/sh\n# this release\n{CALLING}# a later step\n"
+OF_OTHER = f"#!/bin/sh\n# another release\n{CALLING}"  # it calls the privacy step and lacks the later one
+OF_MEMBER = f"#!/bin/sh\n# my own line\n{CALLING}"
+NOT_CALLING = "#!/bin/sh\n# my own hook\nexit 0\n"
+LIBRARY_NOW, LIBRARY_BEFORE = (f"{P.LIBRARY_GUARD}() {{ :; }}\n# {word}\n" for word in ("now", "before"))
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def tree_61(name: str, own: dict, parked: dict, listed: dict | str | None, record: dict | None) -> Path:
+    """A member's vault: its hooks, the files put aside, and the two lists of hashes (a text stands as it is)."""
+    root = TMP / f"t61-{name}"
+    texts = {f".githooks/{n}": text for n, text in own.items()}
+    texts |= {f".vault-release/conflicts/.githooks/{n}.upstream": text for n, text in parked.items()}
+    if listed is not None:
+        files = {f".githooks/{n}": {"sha256": sha(x)} for n, x in listed.items()} if isinstance(listed, dict) else {}
+        texts["release_manifest.json"] = json.dumps({"files": files}) if files else str(listed)
+    if record is not None:
+        texts[".vault-release/installed.json"] = json.dumps(
+            {"files": {f".githooks/{n}": sha(x) for n, x in record.items()}}
+        )
+    (root / ".githooks").mkdir(parents=True)
+    for rel, text in texts.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8", newline="")
+    return root
+
+
+# (case, the hook in place, the file put aside, the root's list, the record, what is found)
+HOOK_61 = (
+    ("an-edited-hook-that-calls-the-step", OF_MEMBER, OF_RELEASE, OF_RELEASE, OF_OTHER, "parked"),
+    ("the-doctors-line-at-the-release-before", OF_OTHER, OF_RELEASE, OF_RELEASE, OF_MEMBER, "parked"),
+    ("back-to-the-releases-file", OF_RELEASE, OF_OTHER, OF_RELEASE, OF_RELEASE, "in place"),
+    ("only-the-record", OF_RELEASE, OF_OTHER, None, OF_RELEASE, "in place"),
+    ("only-the-record-and-a-parked-file", OF_MEMBER, OF_RELEASE, None, OF_RELEASE, "parked"),
+    ("the-roots-list-wins", OF_OTHER, OF_RELEASE, OF_RELEASE, OF_OTHER, "parked"),
+    ("edited-after-the-last-update", OF_MEMBER, None, OF_RELEASE, OF_RELEASE, "unlisted"),
+    ("edited-and-no-record", OF_MEMBER, OF_OTHER, OF_RELEASE, None, "unlisted"),
+    ("no-list-at-all", OF_MEMBER, OF_RELEASE, None, None, "unlisted"),
+    ("edited-and-it-does-not-call-the-step", NOT_CALLING, OF_OTHER, OF_RELEASE, OF_RELEASE, ""),
+    ("after-an-undone-update", OF_MEMBER, OF_OTHER, OF_RELEASE, OF_OTHER, ""),
+    ("the-parked-file-is-gone", OF_MEMBER, None, OF_RELEASE, OF_OTHER, ""),
+    ("the-hook-is-gone", None, OF_RELEASE, OF_RELEASE, OF_RELEASE, "parked"),
+    ("both-are-gone", None, None, OF_RELEASE, OF_RELEASE, ""),
+)
+
+
+@case
+def t61_the_hook_of_this_release() -> None:
+    for name, own, parked, listed, record, want in HOOK_61:
+        texts = [{} if text is None else {"pre-commit": text} for text in (own, parked)]
+        lists = [None if text is None else {"pre-commit": text} for text in (listed, record)]
+        root = tree_61(name, *texts, *lists)
+        got = P.release_hook(root, "pre-commit")
+        place = {"parked": root / P.PARKED.format("pre-commit"), "": None}.get(want, root / ".githooks/pre-commit")
+        ok(f"T61-{name}", (got.file, got.how) == (place, want), got)
+
+
+@case
+def t61_a_list_that_cannot_be_read() -> None:
+    texts = ("", "{", "[]", "null", '{"files": []}', '{"files": {".githooks/pre-commit": 7}}', "[" * 100000, "\0\udcff")
+    for n, text in enumerate(texts):
+        root = tree_61(
+            f"list-{n}", {"pre-commit": OF_OTHER}, {"pre-commit": OF_RELEASE}, None, {"pre-commit": OF_RELEASE}
+        )
+        (root / "release_manifest.json").write_bytes(text.encode("utf-8", "surrogateescape"))
+        got = P.release_hook(root, "pre-commit")
+        ok(f"T61-a-list-that-cannot-be-read-{n}-leaves-the-record", got.how == "parked", got)
+        (root / ".vault-release/installed.json").write_bytes(text.encode("utf-8", "surrogateescape"))
+        got = P.release_hook(root, "pre-commit")
+        ok(f"T61-two-lists-that-cannot-be-read-{n}-raise-nothing", got.how == "unlisted", got)
+
+
+@case
+def t61_the_library_alone_was_edited() -> None:
+    now = {"pre-commit": OF_RELEASE, P.LIBRARY: LIBRARY_NOW}
+    own = {"pre-commit": OF_RELEASE, P.LIBRARY: LIBRARY_BEFORE}
+    root = tree_61("library", own, {P.LIBRARY: LIBRARY_NOW}, now, now)
+    absent, in_place = P.copy_release_hooks(root, root / "copy")
+    got = {name: (root / "copy" / name).read_text(encoding="utf-8") for name in now}
+    ok("T61-the-parked-library-and-the-hook-in-place", got == now and not in_place, (got, in_place))
+    ok("T61-what-is-not-here-is-named", absent == ["pre-push", "commit-msg"], absent)
+    ok("T61-a-copied-file-can-run", os.access(root / "copy/pre-commit", os.X_OK))
+    (root / P.PARKED.format(P.LIBRARY)).unlink()
+    got = P.release_hook(root, P.LIBRARY)
+    ok("T61-a-library-is-known-by-its-guard", got.how == "unlisted", got)
+    (root / ".githooks" / P.LIBRARY).write_text("own=1\n", encoding="utf-8")
+    ok("T61-a-library-without-its-guard-is-none", P.release_hook(root, P.LIBRARY).file is None)
+
+
+@case
+def t61_the_mother_vault() -> None:
+    root = tree_61("mother", {"pre-commit": OF_MEMBER}, {"pre-commit": OF_OTHER}, {"pre-commit": OF_MEMBER}, None)
+    file = root / P.OVERLAY_HOOKS / "pre-commit"
+    file.parent.mkdir(parents=True)
+    file.write_text(OF_RELEASE, encoding="utf-8")
+    ok("T61-the-mother-vault-has-the-overlays-file", P.release_hook(root, "pre-commit") == (file, "overlay"))
+    ok("T61-the-mother-vault-has-no-list", P.release_hash(root, "pre-commit") == "")
+
+
+# ---- SHW-T71: the ways that a moved local file could still go up ----------------------------------------------------
+LONG = "the doctor wants another visit in spring"
+MINE = "words that I wrote myself today"
+
+
+def go(v: Vault, word: str = "") -> str:
+    """One save with an ordinary change, and a push that has to pass. What the save said."""
+    v.write("plan.md", note("private", f"{PLAN} {word} {len(v.out('log', '--format=%h'))}"))
+    said, r = v.save(), v.push()
+    ok(f"71-the-save-and-the-push-pass-{v.root.parent.name}", "rc=0" in said and r.returncode == 0, (said, r))
+    return said
+
+
+def waits_for(v: Vault, said: str, held: str) -> bool:
+    """The file is listed, and one line of `said` asks about it."""
+    lines = [x for x in said.splitlines() if "until you answer" in x and f"privacy_local.py unset {held}" in x]
+    return len(lines) == 1 and held in v.entries()
+
+
+def kept_here(name: str, v: Vault, held: str, text: str, said: str) -> None:
+    """Held, asked about, and the text is on the remote neither now nor after another save."""
+    ok(f"{name}-is-asked", waits_for(v, said, held), said)
+    go(v)
+    ok(f"{name}-stays-here", not v.in_remote(held, text), v.in_remote(held, text))
+
+
+def goes_up(name: str, v: Vault, path: str, text: str, said: str) -> None:
+    """The file is in the backup, and no line asks about anything."""
+    good = "text" in v.in_remote("", text) and path in v.files() and path not in v.entries()
+    ok(f"{name}-goes-up", good and "until you answer" not in said, (v.entries(), said))
+
+
+def frees(name: str, v: Vault, path: str, text: str) -> None:
+    """After one `unset` the file goes up with the next save, and nothing is asked."""
+    r = v.tool("unset", path)
+    ok(f"{name}-unset", r.returncode == 0, r)
+    goes_up(f"{name}-after-unset", v, path, text, go(v))
+
+
+def no_ids(name: str, v: Vault, said: str) -> None:
+    """No line hash and no content id of a listed or freed file is in what was printed."""
+    said += v.tool("list").stdout
+    store = P.open_store(v.root)
+    rows = [*store.state["seen"].values(), *store.state.get("freed", {}).values()]
+    ids = [h for row in rows for h in (*row.get("lines", []), *row.get("ids", []))]
+    ids += [i for path in store.paths for i in store.ids(path)]
+    found = [h for h in ids if h[:9] in said]
+    ok(f"{name}-prints-no-hash", ids and not found, (found, said))
+
+
+SAME_FORM = {
+    "nothing": "",
+    "a-heading-and-a-checkbox": "## Tasks\n## Links\n- [ ] first\n",
+    "a-label": "**What went well today:**\n",
+    "a-sentence": "I am thankful for this day\n",
+}
+
+
+@case
+def c71_01_the_place_has_another_text() -> None:
+    for word, form in SAME_FORM.items():
+        for way in ("replaced", "written"):
+            tag = f"71-01-{word}-{way}"
+            v = with_local(tag, "n.md")
+            v.write("n.md", note("local", f"{form}{LONG}\nold"))
+            go(v)
+            v.write("moved.md", note("private", f"{form}{LONG}\n{EDIT}"))
+            new = note("private", f"{form}{MINE}")
+            replaced(v, "n.md", new) if way == "replaced" else v.write("n.md", new)
+            said = go(v)
+            kept_here(tag, v, "moved.md", EDIT, said)
+            goes_up(f"{tag}-the-new-note", v, "n.md", MINE, "")
+            no_ids(tag, v, said)
+
+
+@case
+def c71_01_a_disk_without_generations() -> None:
+    v = with_local("71-01-g", "n.md")
+    v.write("n.md", note("local", f"{LONG}\nold"))
+    go(v)
+    v.write("moved.md", note("private", f"{LONG}\n{EDIT}"))
+    v.write("n.md", note("private", MINE))
+    v.git("add", "-A")
+    r = run([sys.executable, "-c", NO_COUNT, HERE, v.root], v.root)
+    ok("71-01-with-no-count-it-is-held", r.returncode == 0 and "moved.md" in v.entries(), r)
+    ok("71-01-with-no-count-it-is-out-of-the-commit", "moved.md" not in v.out("ls-files"), v.out("ls-files"))
+
+
+NO_COUNT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import privacy_local as P\n"
+    "P.generation = lambda file: ''\nsys.exit(P.main(['--root', sys.argv[2], '--staged']))\n"
+)
+
+
+@case
+def c71_01_a_part_is_cut_out() -> None:
+    v = with_local("71-01-cut", "n.md")
+    v.write("n.md", note("local", f"a first line stays here\n{LONG}"))
+    go(v)
+    v.write("n.md", note("local", "a first line stays here\n[[part]]"))
+    v.write("part.md", f"{LONG}\n")
+    said = go(v)
+    ok("71-01-cut-says-where-the-lines-were", "lines that left n.md" in said, said)
+    kept_here("71-01-cut", v, "part.md", LONG, said)
+    frees("71-01-cut", v, "part.md", LONG)
+
+
+@case
+def c71_01_what_asks_nothing() -> None:
+    bodies = {"long": f"## Notes\n{LONG}", "short": "## Notes\n- [ ] first\n- Sara"}
+    for word, body in bodies.items():
+        v = with_local(f"71-01-out-{word}", "n.md")
+        v.write("n.md", note("local", body))
+        go(v)
+        v.write("n.md", note("private", body))
+        v.write("b.md", note("private", f"## Notes\n{MINE}"))
+        said = go(v) + go(v)  # a note that leaves the list goes up with the next backup
+        goes_up(f"71-01-the-line-taken-out-{word}", v, "n.md", body, said)
+        goes_up(f"71-01-beside-it-{word}", v, "b.md", MINE, said)
+    v = with_local("71-01-new-text", "n.md")
+    v.write("n.md", note("private", MINE))
+    goes_up("71-01-a-wholly-new-text", v, "n.md", MINE, go(v) + go(v))
+    v = with_local("71-01-days", "n.md")
+    for day in range(1, 4):
+        v.write("n.md", note("local", f"## Notes\nthe long private line of day {day}"))
+        v.write(f"o{day}.md", note("private", f"## Notes\n{MINE} {day}"))
+        goes_up(f"71-01-day-{day}", v, f"o{day}.md", f"{MINE} {day}", go(v))
+
+
+@case
+def c71_02_a_state_that_is_lost() -> None:
+    file, texts = ".git/stratum-local/state.json", {"held.md": note("private", f"{LONG}\n{EDIT}")}
+    texts |= {"a.txt": note("private", EDIT), "b.csv": f"{EDIT},1\n"}
+    for name, text in texts.items():
+        v = with_local(f"71-02-{name}", *(["n.md"] if name == "held.md" else []))
+        if name == "held.md":
+            v.write("n.md", note("local", LONG))
+            go(v)
+            (v.root / "n.md").unlink()
+            v.write(name, text)
+            ok("71-02-a-question-first", waits_for(v, go(v), name))
+        else:
+            v.write(name, text)
+            v.tool("add", name)
+            go(v)
+        (v.root / file).unlink()
+        said = go(v) + go(v)
+        ok(f"71-02-{name}-stays-here", not v.in_remote(name, EDIT) and name in v.entries(), (v.entries(), said))
+        no_ids(f"71-02-{name}", v, said)
+        judged = "whatever its header says" in said
+        ok(f"71-02-{name}-only-a-note-has-a-header", judged == P.is_note(name), said)
+        frees(f"71-02-{name}", v, name, EDIT)
+
+
+HABITS = {
+    "a-template": "## What went well\n- [ ] Exercise\n- [ ] Pills",
+    "a-label": "**What went well today:**\n- **The mood of the day**:",
+    "a-table": "| Exercise | Minutes today |\n| :--- | :--- |",
+    "an-open-table": "Exercise | Minutes today\n--- | ---",
+    "a-callout": "> [!important]\n> [!question]-",
+    "a-picture": "![[banner of my daily notes.png]]\n![the banner](pictures/banner-of-notes.png)",
+    "a-fence": "```dataview-of-my-days\n```",
+}
+
+
+@case
+def c71_03_a_habit_is_no_sign() -> None:
+    for word, habit in HABITS.items():
+        v = with_local(f"71-03-{word}", "d0.md")
+        v.write("d0.md", note("local", f"{habit}\n{LONG}"))
+        go(v)
+        (v.root / "d0.md").unlink()
+        go(v)
+        for day in range(1, 6):
+            v.write(f"d{day}.md", note("private", f"{habit}\n{MINE} {day}"))
+        said = go(v)
+        out = [f"d{day}.md" for day in range(1, 6) if f"d{day}.md" not in v.files()]
+        ok(f"71-03-{word}-asks-nothing", not out and "until you answer" not in said, (out, said))
+        v = with_local(f"71-03-{word}-there", "n.md")
+        v.write("n.md", note("local", f"{habit}\n{LONG}"))
+        go(v)
+        v.write("n.md", note("local", LONG))
+        v.write("d.md", note("private", f"{habit}\n{MINE}"))
+        goes_up(f"71-03-{word}-that-left-a-note", v, "d.md", MINE, go(v))
+
+
+@case
+def c71_04_an_attachment_comes_back_later() -> None:
+    v = with_local("71-04a", "scan.pdf")
+    shift(v, "scan.pdf", "../away")
+    said = go(v)
+    ok("71-04-how-to-end-the-search", "If you deleted it for good, run" in said and "unset <file>" in said, said)
+    v.write("report.pdf", f"%PDF {MINE}")
+    goes_up("71-04-another-pdf", v, "report.pdf", MINE, go(v))
+    v.write("../away", "%PDF " + EDIT)
+    shift(v, "../away", "docs/back.pdf")
+    said = go(v)
+    if exact(v):
+        kept_here("71-04-the-attachment", v, "docs/back.pdf", EDIT, said)
+    ok("71-04-gone-is-said-once", "gone from the place" not in said, said)
+
+
+@case
+def c71_04_an_attachment_with_no_count() -> None:
+    v = with_local("71-04-g", "scan.pdf")
+    if not sys.platform.startswith("linux"):
+        return
+    shift(v, "scan.pdf", "../away")
+    v.git("add", "-A")
+    run([sys.executable, "-c", NO_COUNT, HERE, v.root], v.root)
+    v.git("commit", "--allow-empty", "-m", "x")
+    v.write("../away", "%PDF " + EDIT)
+    shift(v, "../away", "back.pdf")
+    v.git("add", "-A")
+    r = run([sys.executable, "-c", NO_COUNT, HERE, v.root], v.root)
+    ok("71-04-a-number-alone-holds-nothing", r.returncode == 0 and "back.pdf" not in v.entries(), r)
+
+
+@case
+def c71_04_a_note_comes_back_later() -> None:
+    v = with_local("71-04b", "n.md")
+    v.write("n.md", note("local", f"## Tasks\n{LONG}\nan ordinary line in both"))
+    v.write("ord.md", note("private", "an ordinary line in both"))
+    go(v)
+    (v.root / "n.md").unlink()
+    go(v)
+    v.write("other.md", note("private", f"## Tasks\nan ordinary line in both\n{MINE}"))
+    goes_up("71-04-lines-of-an-ordinary-note", v, "other.md", MINE, go(v))
+    v.write("copy.md", note("private", f"- {LONG}\n{LONG}\n{EDIT}"))
+    kept_here("71-04-one-line-of-text", v, "copy.md", EDIT, go(v))
+    frees("71-04-the-copy", v, "copy.md", EDIT)
+
+
+@case
+def c71_04_a_local_note_with_the_gone_number() -> None:
+    v = with_local("71-04c", "n.md")
+    shift(v, "n.md", "../away")
+    go(v)
+    v.write("../away", note("local", EDIT))
+    shift(v, "../away", "back.md")
+    said = go(v) + go(v)
+    listed = ["back.md"] if exact(v) else ["back.md", "n.md"]  # a number alone moves no entry
+    ok("71-04-the-entry-moves", v.entries() == listed and "until you answer" not in said, (v.entries(), said))
+    ok("71-04-and-is-not-called-back", "is back at its place" not in said, said)
+
+
+@case
+def c71_05_over_an_ordinary_file() -> None:
+    for word, name in (("note", "n.md"), ("attachment", "a.csv")):
+        for early in (True, False):  # the edit comes before the move, or after it and a save
+            tag, target = f"71-05-{word}-{'before' if early else 'after'}", f"target{Path(name).suffix}"
+            v = with_local(tag, *([name] if word == "attachment" else []), marked=("n.md",) if word == "note" else ())
+            v.write(target, note("private", MINE) if word == "note" else f"{MINE},1\n")
+            go(v)
+            new = note("private", EDIT) if word == "note" else f"{EDIT},1\n"
+            if early:
+                v.write(name, new)
+            else:
+                shift(v, name, "../away")
+                go(v)
+                v.write("../away", new)
+            shift(v, name if early else "../away", target)
+            said = go(v)
+            if not exact(v):  # the limit of such a disk: a number alone is no sign, and nothing else is left
+                ok(f"{tag}-a-number-alone-is-no-sign", target not in v.entries(), said)
+                continue
+            ok(f"{tag}-names-the-ordinary-file", f"{target}: an ordinary file was at this place" in said, said)
+            ok(f"{tag}-is-asked", waits_for(v, said, target), said)
+            go(v)
+            ok(f"{tag}-stays-here", not v.in_remote("", EDIT) and target not in v.files(), said)
+            no_ids(tag, v, said)
+            frees(tag, v, target, EDIT)
+
+
+@case
+def c71_05_a_line_typed_into_an_ordinary_note() -> None:
+    v = with_local("71-05-typed", "n.md")
+    v.write("n.md", note("local", LONG))
+    v.write("ord.md", note("private", "ordinary"))
+    go(v)
+    (v.root / "n.md").unlink()
+    v.write("ord.md", note("private", f"ordinary\n{LONG}"))
+    goes_up("71-05-typed-by-the-person", v, "ord.md", LONG, go(v))
+    v.write("ord.md", note("private", f"ordinary\n{LONG}\n{MINE}"))
+    goes_up("71-05-and-later", v, "ord.md", MINE, go(v))
+    v = with_local("71-05-kind", "scan.pdf")
+    v.write("report.pdf", "%PDF a report")
+    go(v)
+    (v.root / "scan.pdf").unlink()
+    v.write("report.pdf", f"%PDF {MINE}")
+    goes_up("71-05-a-changed-file-of-the-same-kind", v, "report.pdf", MINE, go(v))
+
+
+@case
+def c71_06_what_a_save_let_through_stays() -> None:
+    for pushed in (True, False):
+        v = with_local(f"71-06-{pushed}", "n.md")
+        if not pushed:
+            v.git("remote", "remove", "origin")
+        v.write("n.md", note("local", f"{LONG}\nmore of the private text"))
+        v.save()
+        v.write("shared.md", note("private", f"{LONG}\n{MINE}"))
+        said = v.save()
+        (v.root / "n.md").unlink()
+        v.write("shared.md", note("private", f"{LONG}\n{MINE} again"))
+        said += v.save("x", "--allow-empty") + v.save("x", "--allow-empty")
+        good = "shared.md" in v.files() and "shared.md" not in v.entries() and "until you answer" not in said
+        ok(f"71-06-it-stays-in-git-{pushed}", good, (v.entries(), said))
+
+
+@case
+def c71_08_the_answer_for_a_copy() -> None:
+    v = with_local("71-08a", "form.csv")
+    v.write("form.csv", f"{EDIT}\n")
+    go(v)
+    v.write("copy.csv", f"{EDIT}\n")
+    said = go(v)
+    told = [x for x in said.splitlines() if "has the content of the local file form.csv" in x and "unset copy.csv" in x]
+    ok("71-08-the-line-names-both", len(told) == 1 and "copy.csv" in v.entries(), said)
+    r = v.tool("unset", "copy.csv")
+    ok("71-08-the-answer-names-the-local-file", "by your word" in r.stdout and "form.csv" in r.stdout, r)
+    goes_up("71-08-the-copy", v, "copy.csv", EDIT, said := said + r.stdout + go(v))
+    v.write("second.csv", f"{EDIT}\n")
+    said += go(v)
+    ok("71-08-a-second-copy-is-listed", "second.csv" in v.entries() and "second.csv" not in v.files(), said)
+    no_ids("71-08", v, said)
+    v.write("form.csv", f"{EDIT}\n{MINE}\n")
+    go(v)
+    v.write("copy.csv", f"{EDIT}\n{MINE}\n")  # the person brings the ordinary copy up to date
+    goes_up("71-08-the-new-text-of-the-copy", v, "copy.csv", MINE, go(v))
+    v.write("form.csv", f"{EDIT}\n{MINE}\n{PLAN} 77\n")
+    go(v)
+    replaced(v, "copy.csv", f"{EDIT}\n{MINE}\n{PLAN} 77\n")
+    goes_up("71-08-the-same-by-a-program", v, "copy.csv", f"{PLAN} 77", go(v))
+
+
+@case
+def c71_08_the_answer_for_a_line() -> None:
+    v = with_local("71-08b", "n.md")
+    v.write("n.md", note("local", LONG))
+    go(v)
+    (v.root / "n.md").unlink()
+    go(v)
+    v.write("o.md", note("private", f"{LONG}\nmine"))
+    ok("71-08-a-line-is-asked", waits_for(v, go(v), "o.md"))
+    v.tool("unset", "o.md")
+    v.write("o.md", note("private", f"{LONG}\n{MINE}"))
+    goes_up("71-08-edited-before-the-save", v, "o.md", MINE, go(v))
+    v = with_local("71-08c", "set.json")
+    v.write("set.json", "{}")
+    go(v)
+    v.write("board.canvas", "{}")
+    go(v)
+    ok("71-08-an-empty-canvas-is-listed", "board.canvas" in v.entries(), v.entries())
+    frees("71-08-an-empty-canvas", v, "board.canvas", "{}")
+
+
+def with_freed(tag: str, saved: bool = True, more: bool = False) -> Vault:
+    """`w/copy.csv` has the content of the local `form.csv` and is ordinary by the person's word."""
+    v = with_local(tag, "form.csv")
+    v.write("form.csv", "a form\n")
+    go(v)
+    v.write("w/page.md", note("private", "a page of work"))
+    v.write("w/copy.csv", "a form\n")
+    if more:
+        v.write("w/own.csv", OLD_WAY)
+        v.tool("add", "w/own.csv")
+    go(v)
+    r = v.tool("unset", "w/copy.csv")
+    ok(f"{tag}-is-freed", r.returncode == 0 and "w/copy.csv" not in v.entries(), r)
+    if saved:
+        go(v)
+    return v
+
+
+def mover(v: Vault, *flags: str) -> subprocess.CompletedProcess:
+    """Our move tool: `w` becomes `z`."""
+    tool = [sys.executable, HERE / "vault_move.py", "--tree", v.root, *flags, "--lessons-ack", "none: test", "w", "z"]
+    return run(tool, v.root)
+
+
+@case
+def c71_08_a_freed_copy_that_is_moved() -> None:
+    for saved in (True, False):
+        v = with_freed(f"71-08-hand-{saved}", saved)
+        shift(v, "w/copy.csv", "z/copy.csv")
+        said = go(v)
+        if not exact(v):  # a number alone does not carry the answer: the copy is listed again, with the way out
+            again = "z/copy.csv stays on this machine: it has the content of the local file form.csv" in said
+            ok(f"71-08-by-hand-{saved}-is-listed-again", again and "unset z/copy.csv" in said, said)
+            continue
+        goes_up(f"71-08-by-hand-{saved}", v, "z/copy.csv", "a form", said)
+        for name in ("w/copy.csv", "z/copy.csv"):  # the local file comes to the old name, then to the new one
+            v.write("form.csv" if name[0] == "w" else "w/copy.csv", f"a form\n{EDIT}\n")
+            shift(v, "form.csv" if name[0] == "w" else "w/copy.csv", name)
+            said = go(v) + go(v)
+            ok(f"71-08-the-local-file-at-{name[0]}-{saved}", not v.in_remote("", EDIT), (v.entries(), said))
+    for commit in (True, False):
+        for more in (True, False):
+            tag = f"71-08-tool-{commit}-{more}"
+            v = with_freed(tag, True, more)
+            r = mover(v, *(["--commit"] if commit else []))
+            ok(f"{tag}-moved", r.returncode == 0 and v.push().returncode == 0, r)
+            goes_up(tag, v, "z/copy.csv", "a form", go(v))
+            ok(f"{tag}-the-local-file", not v.in_remote("", SECRET) and ("z/own.csv" in v.entries()) == more)
+            v.write("form.csv", f"a form\n{EDIT}\n")
+            shift(v, "form.csv", "w/copy.csv")
+            said = go(v)
+            ok(f"{tag}-the-local-file-at-w", not v.in_remote("", EDIT), (v.entries(), said))
+
+
+@case
+def c71_08_a_move_that_is_undone() -> None:
+    v = with_freed("71-08-undone", True, True)
+    lists = [v.root / ".git/info/exclude", v.root / ".git/stratum-local/state.json"]
+    before = [f.read_bytes() for f in lists]
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import vault_move as M\n"
+        "def boom(*a, **k): raise OSError('the disk is full')\n"
+        "M._move_path = boom\nsys.exit(M.main(sys.argv[2:]))\n"
+    )
+    r = run([sys.executable, "-c", code, HERE, "--tree", v.root, "--lessons-ack", "none: test", "w", "z"], v.root)
+    ok("71-08-the-move-fails", r.returncode != 0 and (v.root / "w/copy.csv").exists(), r)
+    ok("71-08-an-undone-move-leaves-all-as-it-was", [f.read_bytes() for f in lists] == before, r)
+
+
+@case
+def c71_09_the_path_alone_frees_nothing() -> None:
+    v = with_freed("71-09a")
+    (v.root / "w/copy.csv").unlink()
+    v.write("form.csv", f"a form\n{EDIT}\n")
+    go(v)
+    shift(v, "form.csv", "w/copy.csv")
+    said = go(v)
+    ok("71-09-a-local-file-at-the-freed-path", "w/copy.csv" in v.entries() and not v.in_remote("", EDIT), said)
+    v = with_freed("71-09b", saved=False)
+    v.write("h.csv", "a form\n")
+    v.git("add", "h.csv")
+    commit = v.out("commit-tree", v.out("write-tree").strip(), "-p", "HEAD", "-m", "x").strip()
+    v.git("update-ref", "HEAD", commit)
+    r = v.push()
+    ok("71-09-the-content-at-another-path-is-refused", r.returncode != 0 and not v.in_remote("h.csv", "a form"), r)
+    v = with_freed("71-09-e")
+    v.write("form.csv", f"a form\n{EDIT}\n")
+    go(v)
+    v.write("w/copy.csv", f"a form\n{EDIT}\n")  # the new text at the freed path, in a commit that no save saw
+    v.git("add", "w/copy.csv")
+    commit = v.out("commit-tree", v.out("write-tree").strip(), "-p", "HEAD", "-m", "x").strip()
+    v.git("update-ref", "HEAD", commit)
+    r = v.push()
+    ok("71-09-new-text-that-no-save-saw-is-refused", r.returncode != 0 and not v.in_remote("", EDIT), r)
+    v = with_local("71-09c", "n.md")
+    v.tool("unset", "n.md")
+    v.write("n.md", note("local", EDIT))
+    go(v)
+    v.write("n.md", note("lokal", EDIT))
+    said = go(v) + go(v)
+    ok("71-09-a-local-line-ends-the-word", "n.md" in v.entries() and not v.in_remote("", EDIT), said)
+    v = with_local("71-09-again", "a.csv")
+    v.tool("unset", "a.csv")
+    v.tool("add", "a.csv")
+    shift(v, "a.csv", "b.csv")
+    said = go(v)
+    ok("71-09-add-ends-the-word", v.entries() == ["b.csv"] and not v.in_remote("b.csv"), (v.entries(), said))
+
+
+TOOL_WITHOUT_COUNT = f"""import sys
+sys.path.insert(0, {str(HERE)!r})
+import privacy_local as P
+P.generation = lambda file: ""
+if __name__ == "__main__":
+    sys.exit(P.main(sys.argv[1:]))
+"""
+
+
+def freed_vault(tag: str, count: bool, *names: str) -> tuple[Vault, Callable]:
+    """A vault with these local files, `x.csv` freed and saved, and what runs its tool. Without `count` the tool works
+    as on a disk that has no file generations."""
+    v = with_local(tag, *names)
+    if not count:
+        v.write(TOOL, TOOL_WITHOUT_COUNT)
+
+    def tool(*args: str) -> None:
+        r = v.tool(*args) if count else run([sys.executable, v.root / TOOL, "--root", v.root, *args], v.root)
+        ok(f"{tag}-{args[0]}", r.returncode == 0, r)
+
+    tool("unset", "x.csv")
+    go(v)
+    row = P.open_store(v.root).state["freed"]["x.csv"]["file"]
+    ok(f"{tag}-the-kind-of-disk", bool(row) and (count or row.count(":") == 1), row)
+    return v, tool
+
+
+@case
+def c71_09_listed_again_under_another_name() -> None:
+    """`unset x`, a rename by hand to y, `add y`: x's row had the number of the file and freed it at its next name."""
+    for count, last, late in itertools.product((True, False), ("x.csv", "z.csv", "sub/z.csv"), (True, False)):
+        tag = f"71-09f-{count}-{last.replace('/', '-')}-{late}"
+        v, tool = freed_vault(tag, count, "x.csv")
+        shift(v, "x.csv", "y.csv")
+        go(v)
+        tool("add", "y.csv")
+        if not late:  # a save sees the new text before the rename
+            v.write("y.csv", EDIT)
+            go(v)
+        shift(v, "y.csv", last)
+        v.write(last, EDIT)
+        said = go(v) + go(v)
+        ok(f"{tag}-stays-here", last in v.entries() and not v.in_remote("", EDIT), (v.entries(), said))
+
+
+@case
+def c71_09_a_freed_file_at_a_listed_path() -> None:
+    """The ordinary file is moved over a local one: what is typed there after a save is local under every name."""
+    for count, last in itertools.product((True, False), ("x.csv", "z.csv")):
+        tag = f"71-09g-{count}-{last}"
+        v, _tool = freed_vault(tag, count, "x.csv", "y.csv")
+        shift(v, "x.csv", "y.csv")
+        go(v)
+        v.write("y.csv", EDIT)
+        shift(v, "y.csv", last)
+        said = go(v) + go(v)
+        ok(f"{tag}-stays-here", last in v.entries() and not v.in_remote("", EDIT), (v.entries(), said))
+
+
+@case
+def c71_09_the_word_needs_a_sure_number() -> None:
+    """A deleted freed file leaves its number to the next new file. Without a generation that number is no sign."""
+    v = with_freed("71-09h")
+    store = P.open_store(v.root)
+    v.write("other.csv", "another file\n")
+    (v.root / "w/copy.csv").unlink()
+    number = ":".join(P.file_number(v.root, "other.csv").split(":")[:2])
+    store.state["freed"]["w/copy.csv"]["file"] = number
+    P.follow_freed(store, ["other.csv"])
+    sure = not sys.platform.startswith("linux")
+    ok("71-09-the-word-needs-a-sure-number", ("other.csv" in store.state["freed"]) == sure, store.state["freed"])
+    row = store.state["freed"]["w/copy.csv"]
+    ids = list(row["ids"])
+    row["file"] = P.file_number(v.root, "other.csv")
+    store.enter("other.csv")
+    ok("71-09-listing-a-file-ends-its-number-alone", row["file"] == "" and ids and row["ids"] == ids, row)
+
+
+@case
+def c71_09_over_a_freed_file() -> None:
+    for early in (True, False):
+        v = with_freed(f"71-09d-{early}")
+        if early:
+            v.write("form.csv", f"a form\n{EDIT}\n")
+        shift(v, "form.csv", "w/copy.csv")
+        if not early:
+            go(v)
+            v.write("w/copy.csv", f"a form\n{EDIT}\n")
+        said = go(v)
+        if not exact(v):  # a number alone is no sign
+            ok(f"71-09-over-it-with-no-count-{early}", "w/copy.csv" not in v.entries(), said)
+            continue
+        ok(f"71-09-over-it-is-asked-{early}", waits_for(v, said, "w/copy.csv"), said)
+        go(v)
+        ok(f"71-09-over-it-stays-here-{early}", not v.in_remote("", EDIT), said)
+    for gone in (True, False):
+        for way in ("replaced", "written"):
+            v = with_freed(f"71-09e-{gone}-{way}")
+            if gone:
+                (v.root / "form.csv").unlink()
+                go(v)
+            text = f"a form\n{MINE}\n"
+            replaced(v, "w/copy.csv", text) if way == "replaced" else v.write("w/copy.csv", text)
+            goes_up(f"71-09-the-persons-own-edit-{gone}-{way}", v, "w/copy.csv", MINE, go(v))
+
+
+OTHER_FORMS = {"attachments": [], "former": [], "waits": [], "seen": [], "gone": [], "freed": []}
+OTHER_FORMS |= dict.fromkeys(("copied", "dropped", "leftover", "marks", "notices", "taken"), {})
+
+
+@case
+def c71_10_the_form_of_the_state() -> None:
+    v = with_local("71-10", "n.md", "a.csv")
+    file = v.root / ".git/stratum-local/state.json"
+    good = json.loads(file.read_text(encoding="utf-8"))
+    rows = {"seen": {"n.md": {"file": 1}}, "gone": {"n.md": "yes"}, "waits": {"n.md": "x"}, "freed": {"n.md": {}}}
+    bad = {f"key-{k}": (k, json.dumps({**good, k: other})) for k, other in OTHER_FORMS.items()}
+    bad |= {f"row-{k}": (k, json.dumps({**good, k: other})) for k, other in rows.items()}
+    bad |= {"empty": ("no JSON", ""), "half": ("no JSON", '{"marks": ['), "deep": ("no JSON", "[" * 99999)}
+    bad |= {"list": ("another form", "[1]")}
+    push = f"refs/heads/main {v.out('rev-parse', 'HEAD').strip()} refs/heads/main {'0' * 40}\n".encode()
+    calls = [(("--staged",), None), (("list",), None), (("set", "n.md"), None)]
+    calls += [(("push-check", "origin", str(v.bare)), push)]
+    v.write("n.md", note("private", EDIT))
+    for word, (key, text) in bad.items():
+        file.write_text(text, encoding="utf-8")
+        for args, data in calls:
+            r = v.tool(*args, data=data)
+            said = (r.stdout + r.stderr).strip().splitlines()
+            lines = [x for x in said if "state.json" in x and key in x and "state.json.old" in x]
+            fits = r.returncode not in (0, 2) and len(lines) == 1 and "Traceback" not in r.stderr
+            ok(f"71-10-{word}-{args[0]}", fits, r)
+        start = P.session_lines(v.root) if word != "deep" else [f"WARN state.json {key}"]
+        ok(f"71-10-{word}-session", len(start) == 1 and "WARN" in start[0] and "state.json" in start[0], start)
+    said = v.save()
+    ok("71-10-the-save-stops", "rc=1" in said and "state.json" in said and "n.md" not in v.files(), said)
+    file.rename(file.with_name("state.json.old"))
+    said = go(v) + go(v)
+    ok("71-10-after-the-renaming-both-stay", set(v.entries()) == {"n.md", "a.csv"}, (v.entries(), said))
+    ok("71-10-and-nothing-went-up", not v.in_remote("", EDIT), said)
+
+
+@case
+def c71_10_a_key_of_a_newer_version() -> None:
+    v = with_local("71-10-new", "n.md")
+    file = v.root / ".git/stratum-local/state.json"
+    state = {**json.loads(file.read_text(encoding="utf-8")), "from_later": {"a": [1]}}
+    file.write_text(json.dumps(state), encoding="utf-8")
+    go(v)
+    codes = [v.tool(*args).returncode for args in (("list",), ("set", "n.md"), ("unset", "n.md"))]
+    ok("71-10-every-command-works", codes == [0, 0, 0], codes)
+    ok("71-10-the-key-stays", json.loads(file.read_text(encoding="utf-8")).get("from_later") == {"a": [1]})
+
+
+def beside(name: str) -> list:
+    """What Vim, Emacs, Kate, nano, LibreOffice and Word leave beside a file of this name."""
+    names = [name + end for end in ("~", ".~1~", ".bak", ".bak2", ".old", ".orig", ".save", ".tmp1", ".swp", ".swo")]
+    names += [f".{name}{end}" for end in (".swp", ".un~", ".kate-swp")] + [f"#{name}#", f".#{name}", f".~lock.{name}#"]
+    if name.endswith(".docx"):
+        names += [f"~${name}", f"~${name[2:]}"]
+    return [n for n in names if not (WINDOWS and set(n) & set('*?"<>|:'))]
+
+
+@case
+def c71_17_what_a_program_leaves() -> None:
+    for word, name in (("note", "n.md"), ("attachment", "my budget [1].csv"), ("word", "A long letter.docx")):
+        v = with_local(f"71-17-{word}", f"docs/{name}")
+        files = [f"docs/{n}" for n in beside(name)]
+        for n in files:
+            v.write(n, f"{EDIT} {word}\n")
+        v.git("add", "-A")
+        tree = v.out("write-tree").strip()
+        v.git("update-ref", "HEAD", v.out("commit-tree", tree, "-p", "HEAD", "-m", "x").strip())
+        said = go(v)
+        up = [n for n in files if v.in_remote(n, "")]
+        ok(f"71-17-{word}-stay-here", not up and not v.in_remote("", EDIT), up)
+        ok(f"71-17-{word}-ask-nothing", "until you answer" not in said and v.entries() == [f"docs/{name}"], said)
+        for n in files:
+            (v.root / n).unlink()
+        said = go(v)
+        ok(f"71-17-{word}-are-not-missed", not [n for n in files if n in said], said)
+        shows = v.tool("list").stdout
+        ok(f"71-17-{word}-no-pattern-in-the-list", "swp" not in shows and "~" not in shows, shows)
+
+
+@case
+def c71_17_another_version_of_a_sync_program() -> None:
+    names = ("budget (conflicted copy).csv", "budget (Sara's conflicted copy 2026-12-24).csv")
+    names += ("budget (conflicted copy 2026-12-24 101010).csv", "budget.sync-conflict-20261224-101010-ABCDEFG.csv")
+    for i, name in enumerate(names):
+        v = with_local(f"71-17-sync-{i}", "docs/budget.csv")
+        v.write(f"docs/{name}", f"{EDIT},1\n")
+        said = go(v)
+        path = f"docs/{name}"
+        lines = [x for x in said.splitlines() if "until you answer" in x and "another version of docs/budget.csv" in x]
+        ok(f"71-17-sync-{i}-is-asked", len(lines) == 1 and path in v.entries() and P.quoted(path) in lines[0], said)
+        go(v)
+        ok(f"71-17-sync-{i}-stays-here", not v.in_remote(path, EDIT), v.in_remote(path, EDIT))
+        frees(f"71-17-sync-{i}", v, path, EDIT)
+
+
+@case
+def c71_17_names_that_only_look_alike() -> None:
+    v = with_local("71-17-alike", "a.csv", "n.md", "budget.csv")
+    names = ("data.csv", "plan2.md", "n2.md", "n.md.txt", "budget conference.csv", "other/budget (conflicted copy).csv")
+    for name in names:
+        v.write(name, f"{MINE} {name}\n")
+    said = go(v)
+    for name in names:
+        goes_up(f"71-17-alike-{name}", v, name, f"{MINE} {name}", said)
+
+
+@case
+def c71_17_the_backup_file_is_still_there() -> None:
+    def line_out(v: Vault) -> None:
+        v.write("w/n.md", note("private", LONG))
+
+    def by_hand(v: Vault) -> None:
+        shift(v, "w/n.md", "y/n.md")
+
+    def deleted(v: Vault) -> None:
+        (v.root / "w/n.md").unlink()
+        go(v)
+        v.tool("unset", "w/n.md")
+
+    for way in (line_out, by_hand, mover, deleted):
+        tag = f"71-17-{way.__name__}"
+        v = with_local(tag, "w/n.md")
+        v.write("w/n.md", note("local", LONG))
+        v.write("w/n.md.bak", f"{EDIT} of an older text\n")
+        go(v)
+        way(v)
+        go(v)
+        go(v)
+        ok(f"{tag}-the-old-text-stays-here", not v.in_remote("", EDIT), v.files())
+
+
+@case
+def c71_17_unset_on_a_backup_file() -> None:
+    v = with_local("71-17-told", "n.md")
+    v.write("n.md.bak", EDIT)
+    no = v.tool("unset", "n.md.bak")
+    ok("71-17-not-listed-it-says-why", no.returncode == 1 and "backup or swap file" in no.stderr, no)
+    added = v.tool("add", "n.md.bak")
+    ok("71-17-add-names-what-lies-beside", "leaves beside it stay here too" in added.stdout, added)
+    r = v.tool("unset", "n.md.bak")
+    ok("71-17-listed-it-says-why", r.returncode == 0 and "still stays" in r.stdout and "another name" in r.stdout, r)
+    go(v)
+    ok("71-17-and-it-stays", not v.in_remote("n.md.bak", EDIT), v.files())
+    v.write(".gitignore", "*.log\n")
+    v.write("a.log", MINE)
+    v.tool("add", "a.log")
+    r = v.tool("unset", "a.log")
+    ok("71-17-another-rule-is-named", ".gitignore" in r.stdout and "backup or swap" not in r.stdout, r)
+
+
+# ---- the settings of plugins (SHW-T75): a key stays out of git or is named, and a listed file has a copy ------------
+IGNORE = "**/.obsidian*/plugins/*/data.json\n"
+TENTH = ".obsidian/plugins/a-tenth/data.json"
+KEYED = ".obsidian/plugins/obsidian-excalidraw-plugin/data.json"
+TASKS = ".obsidian/plugins/obsidian-tasks-plugin/data.json"
+
+
+def made_up(n: int, signs: str = "", seed: int = 75) -> str:
+    """A key that nobody has: letters and digits from a fixed seed."""
+    signs = signs or "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    return "".join(random.Random(seed).choices(signs, k=n))
+
+
+KEY = made_up(40)
+
+
+def settings(key: str = KEY, **more: object) -> str:
+    return json.dumps({"folder": "Drawings", "apiKey": key, **more}, indent=2)
+
+
+def as_from_an_older_version(v: Vault, pushed: bool) -> None:
+    """The commit goes through the hooks like every other; then what this version of the tool noted at it is taken away,
+    so that the next save is the first one after an update."""
+    v.git("commit", "-q", "-m", "the vault as it was")
+    if pushed:
+        v.git("push", "-q")
+    (v.root / ".git/stratum-local/state.json").unlink(missing_ok=True)
+
+
+def with_settings(tag: str, *forced: str, key: str = "", pushed: bool = True) -> Vault:
+    """A vault with the release's ignore line, and these settings files in git by force, as the release has its own."""
+    v = vault(tag, pushed)
+    v.write(".gitignore", IGNORE)
+    for path in forced:
+        v.write(path, settings(key))
+        v.git("add", "-f", path)
+    v.git("add", ".gitignore")
+    as_from_an_older_version(v, pushed)
+    return v
+
+
+def named(said: str, path: str, word: str = "looks like a key") -> list:
+    return [x for x in said.splitlines() if x.startswith(f"{path}: ") and word in x]
+
+
+def hidden(v: Vault, *said: str, key: str = KEY) -> bool:
+    """The key is in nothing that was printed or kept as text; a copy inside .git may hold it."""
+    kept = [v.root / ".git/stratum-local/state.json", v.root / ".git/info/exclude"]
+    texts = [*said, v.out("log", "--all", "--format=%B"), *(P.raw_text(f) for f in kept if f.is_file())]
+    return not any(key in text for text in texts)
+
+
+@case
+def c75_01_a_plugin_of_the_members_own() -> None:
+    v = with_settings("75-01")
+    paths = (TENTH, "my-notes/.obsidian/plugins/x/data.json", ".obsidian-mobile/plugins/x/data.json")
+    for path in paths:
+        v.write(path, settings())
+    said = go(v)
+    ok("75-01-the-note-is-up-and-no-key", "plan.md" in v.files("origin/main") and not v.in_remote("", KEY), said)
+    ok("75-01-and-nothing-is-said", "plugin" not in said, said)
+    v.git("add", "-f", TENTH)
+    said = go(v)
+    ok("75-01-by-force-it-goes-up-and-is-named", v.in_remote("", KEY) == ["text"] and named(said, TENTH), said)
+
+
+@case
+def c75_03_a_key_before_the_first_upload() -> None:
+    v = with_settings("75-03", TASKS, pushed=False)
+    v.write(KEYED, settings())
+    v.write("plan.md", note("private", PLAN))
+    said, r = v.save(), v.push()
+    ok("75-03-the-first-push-passes", "rc=0" in said and r.returncode == 0 and not v.in_remote("", KEY), (said, r))
+    w = with_settings("75-03-b", KEYED, pushed=False)
+    w.write(KEYED, settings())
+    said, r = w.save(), w.push()
+    ok("75-03-by-force-the-key-is-up-and-was-named", w.in_remote("", KEY) and named(said, KEYED), (said, r))
+
+
+@case
+def c75_04_a_key_in_a_file_that_git_holds() -> None:
+    odd = ".obsidian/plugins/an odd's $(name)/data.json"
+    v = with_settings("75-04", odd)
+    ok("75-04-an-empty-field-is-no-key", not named(go(v), odd))
+    data = v.write(odd, settings())
+    said = go(v)
+    line = (named(said, odd) or [""])[0]
+    ok("75-04-one-line-with-the-field", len(named(said, odd)) == 1 and "(apiKey)" in line, said)
+    ok("75-04-the-command-is-quoted", f"privacy_local.py add {P.quoted(odd)}." in line and "'\"'\"'" in line, line)
+    ok("75-04-the-choice-is-the-owners", "other devices" in line and "an agent asks before" in line, line)
+    held = v.git("show", f"HEAD:{odd}").stdout.encode()
+    ok("75-04-the-commit-and-the-disk-are-as-staged", held == v.read(odd) == data and odd not in v.entries(), held)
+    start = P.session_lines(v.root)
+    ok("75-04-it-is-kept-for-the-session-start", sum("looks like a key" in x for x in start) == 1, start)
+    again = go(v)
+    ok("75-04-the-second-save-is-silent", not named(again, odd), again)
+    v.write(odd, settings(theme="dark"))
+    third = go(v)
+    ok("75-04-also-when-another-setting-changed", not named(third, odd), third)
+    v.write(odd, settings(ai={"token": made_up(40, seed=4)}))
+    more = go(v)
+    ok("75-04-another-field-is-named", len(named(more, odd)) == 1 and "ai.token" in more, more)
+    ok("75-04-the-key-is-printed-nowhere", hidden(v, said, again, third, more, *start), said)
+    v.write(odd, settings("", openaiKey=KEY, hotkey="CommandOrControl+Shift+Alt+F12"))
+    other = go(v)
+    ok("75-04-a-name-that-ends-in-key", len(named(other, odd)) == 1 and "(openaiKey)" in other, other)
+    ok("75-04-its-value-is-printed-nowhere", hidden(v, other), other)
+    store = P.open_store(v.root)
+    held = P.settings_in_git(store)
+    store.state["keyed"] = {}
+    ok("75-04-a-version-is-read-once", odd in held and not P.new_keys(store, held), held)
+    store.paths.append(odd)
+    ok("75-04-a-listed-file-is-not-judged", odd not in P.settings_in_git(store))
+
+
+@case
+def c75_05_the_command_on_two_devices() -> None:
+    for word in ("nothing", "a-setting", "a-key-of-its-own"):
+        v = with_settings(f"75-05-{word}", KEYED)
+        b = clone(v, "b", hooks=True)
+        mine = v.write(KEYED, settings())
+        added = v.tool("add", KEYED)
+        go(v)
+        theirs = settings(made_up(40, seed=9)) if "own" in word else settings("", theme="dark")
+        if word != "nothing":
+            b.write(KEYED, theirs)
+            b.save()
+        pulled = b.git("pull", "-q", "--no-edit")
+        if word == "nothing":
+            ok("75-05-b-loses-the-file", pulled.returncode == 0 and b.read(KEYED) == b"<no file>", pulled)
+            ok("75-05-a-keeps-it", v.kept(KEYED, mine) and added.returncode == 0, added)
+            continue
+        ok(f"75-05-{word}-the-pull-stops", pulled.returncode != 0 and "CONFLICT" in pulled.stdout, pulled)
+        ended = b.save("merged")  # as a backup plugin does: everything is added, so the file is in git again
+        b.push()
+        back = v.git("pull", "-q", "--no-edit")
+        said = v.save("after the pull")
+        there = v.read(KEYED)
+        go(v)
+        ok(f"75-05-{word}-a-is-told", "restore-copy" in said and there != mine, (ended, back, said))
+        r = v.tool("restore-copy", KEYED, "--force")
+        ok(f"75-05-{word}-and-gets-its-file-back", r.returncode == 0 and v.kept(KEYED, mine), r)
+        ok(f"75-05-{word}-its-key-never-went-up", not v.in_remote("", KEY))
+
+
+@case
+def c75_06_a_copy_of_every_listed_file() -> None:
+    v = with_settings("75-06")
+    first = {"scan.pdf": b"%PDF " + SECRET.encode(), TENTH: settings().encode()}
+    for path, data in first.items():
+        v.write(path, data)
+        v.git("add", "-f", path)
+    v.save()
+    v.push()
+    b = clone(v, "b")
+    for path in first:
+        v.tool("add", path)
+    store = P.open_store(v.root)
+    ends = [[c.suffix for c in P.copies_of(store, path)] for path in first]
+    ok("75-06-each-has-one-with-its-own-ending", ends == [[".pdf"], [".json"]], ends)
+    go(v)
+    mine = {path: v.write(path, data + b" changed") for path, data in first.items()}
+    go(v)
+    go(v)
+    for path in first:
+        os.utime(v.root / path)  # the same content with another time
+    go(v)
+    count = [len(P.copies_of(store, path)) for path in first]
+    ok("75-06-a-save-adds-one-only-for-new-content", count == [2, 2], count)
+    b.git("pull", "-q")
+    for path in first:
+        b.write(path, "the other device's")
+        b.git("add", "-f", path)
+    b.git("commit", "-q", "-m", "from b")
+    b.push()
+    v.git("pull", "-q", "--no-edit")
+    ok("75-06-the-pull-replaced-both", all(v.read(p) == b"the other device's" for p in first))
+    said = go(v)
+    v.write(TENTH, "the plugin wrote it again")
+    said += go(v)
+    for path in first:
+        ok(f"75-06-told-once-{path[-9:]}", len(named(said, path, "restore-copy")) == 1, said)
+        no = v.tool("restore-copy", path)
+        r = v.tool("restore-copy", path, "--force")
+        good = no.returncode == 1 and r.returncode == 0 and v.kept(path, mine[path]) and path in v.entries()
+        ok(f"75-06-the-bytes-are-back-{path[-9:]}", good, (no, r))
+        newer = v.write(path, mine[path] + b" and more")
+        go(v)
+        ok(f"75-06-then-copies-go-on-{path[-9:]}", P.newest_copy(store, path) == newer)
+
+
+@case
+def c75_06_a_switch_of_branch_removes_it() -> None:
+    v = with_settings("75-06-switch", TENTH)
+    v.git("branch", "old")
+    mine = {p: v.write(p, settings() + p) for p in (TENTH, "a.csv")}
+    for path in mine:
+        v.tool("add", path)
+    go(v)
+    v.git("switch", "-q", "old")
+    v.git("switch", "-q", "main")
+    (v.root / "a.csv").unlink()
+    said = go(v) + go(v)
+    ok("75-06-gone-and-named-once", v.read(TENTH) == b"<no file>" and said.count(f"restore-copy {TENTH}") == 1, said)
+    ok("75-06-another-file-too", "restore-copy <file>" in said, said)
+    v.write(TENTH, "{}")  # the plugin starts with its defaults
+    said = go(v)
+    ok("75-06-defaults-are-not-the-members-copy", "is not your last copy" in said, said)
+    for path, data in mine.items():
+        r = v.tool("restore-copy", path, "--force")
+        ok(f"75-06-it-comes-back-{path[-9:]}", r.returncode == 0 and v.kept(path, data), r)
+
+
+@case
+def c75_06_a_large_file() -> None:
+    v = vault("75-06-large")
+    v.write("film.bin", b"0" * (P.COPY_MAX + 1))
+    r = v.tool("add", "film.bin")
+    ok("75-06-over-5-MB-add-says-so", r.returncode == 0 and "no dated copy" in r.stdout, r)
+    ok("75-06-and-list-too", "no dated copy" in v.tool("list").stdout)
+    ok("75-06-and-there-is-none", not P.copies_of(P.open_store(v.root), "film.bin"))
+
+
+@case
+def c75_07_the_first_save_after_an_update() -> None:
+    nine = [f".obsidian/plugins/{name}/data.json" for name in (*P.SHIPPED, "obsidian-excalidraw-plugin")]
+    v = with_settings("75-07", *nine, TENTH)
+    b = clone(v, "b")
+    said = go(v)
+    line = [x for x in said.splitlines() if x.startswith("git backs up the settings of 2 plugins: ")]
+    good = (
+        len(line) == 1 and KEYED in line[0] and TENTH in line[0] and TASKS not in line[0] and " add <file>" in line[0]
+    )
+    ok("75-07-one-line-names-the-two", good, said)
+    again = go(v)
+    ok("75-07-the-second-save-is-silent", "backs up" not in again, again)
+    for path in (*nine, TENTH):
+        v.write(path, settings("", theme="dark"))
+    go(v)
+    b.git("pull", "-q")
+    ok("75-07-every-change-still-travels", all(b"dark" in b.read(path) for path in (*nine, TENTH)))
+    overlay = HERE.parent / "release-overlay/.obsidian/plugins"
+    if overlay.is_dir():
+        names = {f.parent.name for f in overlay.glob("*/data.json")}
+        ok("75-07-the-list-is-what-the-release-ships", names == {p.split("/")[2] for p in nine}, names)
+
+
+@case
+def c75_09_a_key_that_went_up_before() -> None:
+    v = with_settings("75-09", TENTH, key=KEY)
+    first, second = go(v), go(v)
+    lines = named(first, TENTH, "already pushed")
+    ok("75-09-both-lines", len(lines) == 1 and "provider" in lines[0] and named(first, TENTH), first)
+    ok("75-09-then-neither", not named(second, TENTH, ""), second)
+    w = with_settings("75-09-emptied", TENTH, key=KEY)
+    w.write(TENTH, settings(""))
+    first, second = go(w), go(w)
+    good = len(named(first, TENTH, "already pushed")) == 1 and not named(first, TENTH)
+    ok("75-09-an-emptied-key-is-told-once", good and not named(second, TENTH, ""), (first, second))
+    x = with_settings("75-09-later", TENTH)
+    go(x)
+    x.write(TENTH, settings())
+    said, more = x.save(), x.save("again", "--allow-empty")
+    ok("75-09-not-pushed-no-provider", named(said, TENTH) and "provider" not in said + more, (said, more))
+    x.push()
+    x.tool("add", TENTH)
+    third, fourth = go(x), go(x)
+    ok("75-09-after-the-push-the-next-save-says-it", len(named(third, TENTH, "already pushed")) == 1, third)
+    ok("75-09-and-only-that-one", not named(fourth, TENTH, "already pushed"), fourth)
+    y = with_settings("75-09-again", TENTH, key=KEY)
+    go(y)
+    y.write(TENTH, settings(theme="dark"))
+    more = go(y) + go(y)
+    ok("75-09-another-pushed-version-is-not-told-again", "already pushed" not in more, more)
+    ok("75-09-the-key-is-printed-nowhere", hidden(v, first, second, said, more, third, fourth) and hidden(x), said)
+
+
+@case
+def c75_17_another_key_in_the_same_field() -> None:
+    """Whoever follows the advice types the new key into the same field: it is named, and so is its upload."""
+    v = with_settings("75-17", TENTH)
+    go(v)
+    keys = [made_up(40, seed=n) for n in (171, 172, 173)]
+    v.write(TENTH, settings(keys[0]))
+    first, told = go(v), go(v)
+    ok("75-17-the-first-key", named(first, TENTH) and named(told, TENTH, "already pushed"), (first, told))
+    v.write(TENTH, settings(keys[0], theme="dark"))  # a version with the first key that no save has looked up yet
+    go(v)
+    v.write(TENTH, settings(keys[1]))
+    second = v.save("the new key")
+    ok("75-17-the-new-key-is-named", len(named(second, TENTH)) == 1, second)
+    ok("75-17-not-as-pushed-before-it-is", not named(second, TENTH, "already pushed"), second)
+    v.push()
+    after, quiet = go(v), go(v)
+    ok("75-17-after-its-push-it-is-told", len(named(after, TENTH, "already pushed")) == 1, after)
+    ok("75-17-once", not named(quiet, TENTH, ""), quiet)
+    v.write(TENTH, settings(""))
+    empty = go(v)
+    v.write(TENTH, settings(keys[2]))
+    third, last = go(v), go(v)
+    ok("75-17-an-emptied-field-is-silent", not named(empty, TENTH, ""), empty)
+    ok("75-17-a-third-key-after-it", named(third, TENTH) and named(last, TENTH, "already pushed"), (third, last))
+    ok("75-17-no-key-is-printed", all(hidden(v, first, told, second, after, third, last, key=k) for k in keys))
+    w = with_settings("75-17-quick", TENTH)
+    go(w)
+    w.write(TENTH, settings(keys[0]))
+    go(w)
+    w.write(TENTH, settings(keys[1]))  # before a save has told the upload of the first one
+    second = w.save("the new key")
+    ok("75-17-the-old-upload-is-told", named(second, TENTH) and named(second, TENTH, "already pushed"), second)
+    w.push()
+    after = go(w)
+    ok("75-17-and-the-new-ones-too", len(named(after, TENTH, "already pushed")) == 1, after)
+
+
+@case
+def c75_18_a_key_that_another_device_sends() -> None:
+    """The file is listed here, and a phone, which runs no hook, sends its own key: this device is the one to say so."""
+    for word in ("a-key", "a-setting"):
+        v = with_settings(f"75-18-{word}", TENTH)
+        b = clone(v, "b")
+        go(v)
+        mine = v.write(TENTH, settings())
+        v.tool("add", TENTH)
+        go(v)
+        theirs = made_up(40, seed=18)
+        b.git("pull", "-q")
+        b.write(TENTH, settings(theirs if word == "a-key" else "", theme="dark"))
+        b.git("add", "-f", TENTH)
+        b.git("commit", "-q", "-m", "from the phone")
+        b.push()
+        v.git("pull", "-q", "--no-edit")
+        said, more = go(v), go(v)
+        lines = named(said, TENTH, "already pushed")
+        ok(f"75-18-{word}", len(lines) == (word == "a-key") and "restore-copy" in said, said)
+        ok(f"75-18-{word}-once", not named(more, TENTH, "already pushed"), more)
+        ok(f"75-18-{word}-is-printed-nowhere", hidden(v, said, more) and hidden(v, said, more, key=theirs), said)
+        r = v.tool("restore-copy", TENTH, "--force")
+        ok(f"75-18-{word}-the-own-file-is-back", r.returncode == 0 and v.kept(TENTH, mine), r)
+
+
+HEXA = "0123456789abcdef"
+API = "apiKey"  # by a name of its own: the scan of the shipped files takes a quoted name beside it for a key
+FOUND = {
+    "nested": {"a": {"b": {"apiKey": KEY}}},
+    "a-longer-name": {"openAIAPIToken": KEY},
+    "github": {"githubAccessToken": KEY},
+    "in-a-list": {"ai": {"providers": [{"name": "one"}, {"apiKey": KEY}]}},
+    "a-password": {"password": "8signs!x"},
+    "bearer": {"authorization": f"Bearer {KEY}"},
+    "basic": {"headers": {"Authorization": f"Basic {made_up(32)}"}},
+    "hexadecimal-24": {"apiKey": made_up(24, HEXA)},
+    "hexadecimal-32": {"apiKey": made_up(32, HEXA)},
+    "a-uuid": {"apiKey": "-".join(made_up(n, HEXA, n) for n in (8, 4, 4, 4, 12))},
+    "a-map": {"apiKeys": {"openai": KEY}},
+    "a-known-shape": {"k": "ghp_" + made_up(36)},
+    "openai-key": {"openaiKey": KEY},
+    "license-key": {"licenseKey": "-".join(made_up(5, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", n) for n in range(5))},
+    "encryption-key": {"encryption_key": made_up(32, HEXA)},
+    "a-name-with-a-space": {"License Key": KEY},
+    "key-alone": {"key": KEY},
+    "key-in-a-list": {"providers": [{"name": "one", "key": KEY}]},
+    "a-tilde": {API: made_up(20) + "~" + made_up(19)},
+    "a-vertical-bar": {"token": made_up(20) + "|" + made_up(19)},
+}
+NOT_FOUND = {
+    "a-stored-name": {API: "quickadd-ai-openrouter"},
+    "a-stored-name-with-a-number": {API: "quickadd-provider-openai-1"},
+    "a-long-stored-name": {API: "excalidraw-openai-api-key-2"},
+    "a-script-secret": {"Token": {"secretRef": "quickadd-user-script-todoist-token-1a2b3c4d"}},
+    "an-address": {"tokenUrl": "https://oauth2.googleapis.com/v2/token"},
+    "a-level": {"rememberPasswordLevel": "vault"},
+    "a-path": {"passwordNote": "02-Areas/how I keep passwords.md"},
+    "a-number": {"maxTokens": 4096},
+    "an-encoding": {"tokenEncoding": "cl100k_base"},
+    "empty": {API: "", "password": ""},
+    "a-placeholder": {API: "your-api-key-goes-here-1234"},
+    "a-hotkey": {"hotkey": "Ctrl+Shift+K"},
+    "a-shortcut": {"shortcutKey": "Ctrl+Shift+K"},
+    "a-long-shortcut": {"shortcutKey": "CommandOrControl+Shift+Alt+F12"},
+    "a-command": {"key": "obsidian-tasks-plugin:toggle-done"},
+    "a-sort-key": {"sortKey": "file.frontmatter.dateModified_2|descending"},
+    "a-storage-key": {"storageKey": "recent_files_of_the_vault_v2"},
+    "a-name-with-key-inside": {"keyboardLayout": KEY},
+}
+
+
+@case
+def c75_10_the_rule_by_a_table() -> None:
+    for word, data in FOUND.items():
+        ok(f"75-10-found-{word}", len(P.keys_in(json.dumps(data))) == 1, P.keys_in(json.dumps(data)))
+    for word, data in NOT_FOUND.items():
+        ok(f"75-10-not-found-{word}", not P.keys_in(json.dumps(data)), P.keys_in(json.dumps(data)))
+    ok("75-10-a-known-shape-gives-the-field", P.keys_in(json.dumps(FOUND["a-known-shape"])) == ["k"])
+    ok("75-10-no-JSON-is-read-as-text", P.keys_in("token = ghp_" + made_up(36)) == [P.NO_NAME])
+    start = time.monotonic()
+    P.keys_in(json.dumps({"key": "aA1-" * 50000 + "!", "hotkey": "a" * 200000 + "1234"}))
+    ok("75-10-a-long-value-takes-no-time", time.monotonic() - start < 20)
+    broken = json.dumps({"folder": "Drawings", API: KEY}, indent=2)[:-1] + ",\n}"  # one comma too many
+    ok("75-10-no-JSON-and-no-known-shape", P.keys_in(broken) == [P.NO_NAME], P.keys_in(broken))
+    ok("75-10-no-JSON-and-an-empty-field", not P.keys_in(broken.replace(KEY, "")))
+    deep = "[" * 99999
+    for sign in ("\ud83d", "\ude00", "\udcff"):  # half of a sign, as a name and in values: nothing raises
+        names = [{f"api{sign}": {API: KEY}}, {"password": f"my{sign}pass"}, {API: KEY, "x": sign}]
+        found = [P.keys_in(json.dumps(data)) for data in names]
+        ok(f"75-10-half-a-sign-{ord(sign):x}", found == [[P.NO_NAME], ["password"], [API]], ascii(found))
+    ok("75-10-a-broken-file-stops-nothing", P.keys_in(deep) == P.keys_in("") == [])
+    overlay = HERE.parent / "release-overlay/.obsidian/plugins"
+    shipped = {f.parent.name: P.keys_in(f.read_text(encoding="utf-8")) for f in overlay.glob("*/data.json")}
+    ok("75-10-none-in-the-shipped-files", not any(shipped.values()), shipped)
+
+
+@case
+def c75_11_a_merge() -> None:
+    v = with_settings("75-11", TENTH, TASKS)
+    go(v)
+    b = clone(v, "b")
+    b.write(TASKS, settings(made_up(40, seed=11)))
+    b.write("plan.md", "the other device's\n")
+    b.git("commit", "-q", "-a", "-m", "from b")
+    b.push()
+    v.write("plan.md", "mine\n")
+    v.save()
+    pulled = v.git("pull", "-q", "--no-edit")
+    v.write("plan.md", "both\n")
+    v.write(TENTH, settings())
+    said = v.save("merged")
+    good = pulled.returncode != 0 and named(said, TENTH) and not named(said, TASKS)
+    ok("75-11-the-merge-names-this-sides-key-alone", good and len(v.out("log", "-1", "--format=%P").split()) == 2, said)
+    after = go(v)
+    ok("75-11-the-next-save-names-the-others", named(after, TASKS) and not named(after, TENTH), after)
+    ok("75-11-nothing-left-git", {TENTH, TASKS} <= set(v.files()) and not v.entries(), v.files())
+
+
+@case
+def c75_12_a_token_as_a_name() -> None:
+    v = with_settings("75-12", TENTH)
+    v.write(TENTH, json.dumps({"accounts": {KEY: {"token": made_up(40, seed=12)}}}))
+    said = go(v)
+    good = any("(a field)" in x for x in named(said, TENTH))
+    ok("75-12-a-field", good and hidden(v, said) and hidden(v, said, key=made_up(40, seed=12)), said)
+
+
+def half_an_emoji(key: str = KEY) -> str:
+    """Settings as a plugin writes them that cut a name in the middle of an emoji: no UTF-8 holds such a name."""
+    return json.dumps({"keys": {"work \ud83d": {"apiKey": key}}})
+
+
+@case
+def c75_19_half_a_sign_in_a_name() -> None:
+    for word in ("a-local-note", "no-local-note"):
+        v = with_settings(f"75-19-{word}", TENTH)
+        if word == "a-local-note":
+            v.write("mine.md", note("local", MINE))
+        go(v)
+        v.write(TENTH, half_an_emoji())
+        said = go(v)
+        line = (named(said, TENTH) or [""])[0]
+        ok(f"75-19-{word}-is-named", "(a field)" in line and "Error" not in said, said)
+        later = go(v)
+        ok(f"75-19-{word}-its-upload-is-told", len(named(later, TENTH, "already pushed")) == 1, later)
+        v.write(TENTH, settings(""))
+        sound = go(v)
+        ok(f"75-19-{word}-a-sound-file-is-silent", not named(sound, TENTH) and "Error" not in sound, sound)
+        ok(f"75-19-{word}-the-note-stays-here", not v.in_remote("", MINE), sound)
+        ok(f"75-19-{word}-is-printed-nowhere", hidden(v, said, later, sound), said)
+        ok(f"75-19-{word}-the-state-is-read", TENTH in P.open_store(v.root).state["keyed"])
+
+
+@case
+def c75_20_a_listed_file_that_moves() -> None:
+    folder = Path(TENTH).parent
+    ways = {
+        "a-folder": (lambda r: shutil.move(r / folder, r / "backup/a-tenth"), "backup/a-tenth/data.json"),
+        "all-settings": (lambda r: shutil.move(r / ".obsidian", r / "config"), "config/plugins/a-tenth/data.json"),
+        "a-copy": (lambda r: shutil.copy(r / TENTH, r / "backup/data.json"), "backup/data.json"),
+    }
+    for word, (act, place) in ways.items():
+        for changed in (False, True) if word != "a-copy" else (False,):
+            tag = f"75-20-{word}{'-and-changes' if changed else ''}"
+            v = with_settings(tag)
+            v.write("backup/old.txt", "a file of mine")
+            v.write(TENTH, settings())
+            r = v.tool("add", TENTH)
+            first = go(v)
+            act(v.root)
+            if changed:
+                v.write(place, settings(theme="dark"))  # written in place, as a plugin does
+            said = go(v)
+            if word != "a-copy":
+                v.write(TENTH, settings(""))  # Obsidian starts, and the plugin writes its defaults
+            later = go(v)
+            ok(f"{tag}-stays-here", not v.in_remote("", KEY) and place not in v.files(), (r, said))
+            ok(f"{tag}-is-on-the-list", place in v.entries(), (v.entries(), said))
+            ok(f"{tag}-asks-nothing", "until you answer" not in said + later, said + later)
+            ok(f"{tag}-is-printed-nowhere", hidden(v, first, said, later), said)
+            ok(f"{tag}-the-others-go-up", "backup/old.txt" in v.files())
+
+
+@case
+def c75_20_settings_that_hold_nothing() -> None:
+    v = with_settings("75-20-nothing")
+    empty = '{"enabled": true, "items": [], "count": 3, "path": ""}'
+    v.write(TENTH, empty)
+    v.tool("add", TENTH)
+    go(v)
+    v.write("a.json", empty)
+    said = go(v)
+    ok("75-20-another-file-with-the-same-goes-up", "a.json" in v.files() and v.entries() == [TENTH], said)
+    v.write(TENTH, settings())
+    go(v)
+    v.write("b.json", settings())
+    v.write("c.json", empty)
+    said = go(v)
+    ok("75-20-from-the-first-text-on-it-is-followed", "b.json" in v.entries() and "c.json" in v.files(), said)
+    ok("75-20-the-key-stays-here", not v.in_remote("", KEY), said)
+    store = P.open_store(v.root)
+    v.write("d.json", "{}")
+    store.attachments()[TENTH].append(P.content_id(v.root, "d.json"))  # beta.14 recorded it, and the file has text now
+    store.save()
+    said = go(v)
+    ok("75-20-an-older-record-of-nothing-ends", "d.json" in v.files() and "b.json" in v.entries(), said)
+    bare = {'{"a": ""}': True, "": True, "[]": True, '{"a": "x"}': False, '{"a": ["x"]}': False, "{a": False}
+    bare |= {f'{{"a": "{KEY}", "a": ""}}': False, f'{{"{KEY}": 1}}': False}
+    found = {text: P.holds_nothing(text.encode()) for text in bare}
+    ok("75-20-what-holds-nothing", found == bare, found)
+
+
+@case
+def c75_21_a_key_inside_a_name() -> None:
+    short = KEY[:19]
+    names = {
+        "a-word-before": f"main {KEY}",
+        "an-address": f"https://api.host/?token={KEY}",
+        "a-sign-behind": f"{KEY}!",
+        "a-login": f"me:{KEY}@host",
+        "quoted": f'"{KEY}"',
+        "nineteen-signs": short,
+        "in-groups": "-".join(KEY[i : i + 5] for i in range(0, 20, 5)),
+        "a-key-alone": KEY,
+        "in-a-name": f"apiKey_{KEY}_token",
+    }
+    v = with_settings("75-21", TENTH)
+    for n, (word, name) in enumerate(names.items()):
+        v.write(TENTH, json.dumps({"accounts": {name: {"token": made_up(40, seed=2100 + n)}}}))
+        said, later = go(v), go(v)
+        ok(f"75-21-{word}-is-a-field", len(named(said, TENTH)) == 1 and "(a field)" in said, said)
+        told = len(named(later, TENTH, "already pushed")) == 1 and "(a field)" in later
+        ok(f"75-21-{word}-its-upload-too", told and v.in_remote("", name[:19] if word == "quoted" else name), later)
+        parts = {short, KEY[5:10] + "-" + KEY[10:15]}
+        ok(f"75-21-{word}-is-nowhere", all(hidden(v, said, later, *P.session_lines(v.root), key=k) for k in parts))
+    clear = ("apiKey", "openAIAPIToken", "githubAccessToken", "License Key", "OPENAI_API_KEY", "oauth2Token", "clé")
+    clear += ("rememberPasswordLevel", "readwiseToken", "pinecone_api_key", "elevenlabsApiKey")
+    ok("75-21-a-plain-name-is-shown", all(map(P.plain_name, clear)), [n for n in clear if not P.plain_name(n)])
+    signs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    chance = [made_up(n, few, 7500 + i) for i in range(500) for n in (19, 24, 40) for few in ("", signs, signs[26:])]
+    ok("75-21-no-key-by-chance", not any(map(P.plain_name, chance)), [n for n in chance if P.plain_name(n)])
+
+
+@case
+def c75_19_from_another_device() -> None:
+    v = with_settings("75-19-pull", TENTH)
+    v.write("mine.md", note("local", MINE))
+    go(v)
+    b = clone(v, "b")
+    for text in (half_an_emoji(), settings("")):  # the later version is sound, the pushed one is still read
+        b.write(TENTH, text)
+        b.git("add", "-f", TENTH)
+        b.git("commit", "-q", "-m", "from the phone")
+    ok("75-19-the-phone-pushes", b.push().returncode == 0)
+    v.git("pull", "-q", "--no-edit")
+    v.write(TENTH, half_an_emoji(made_up(40, seed=19)))
+    said = go(v)
+    ok("75-19-a-pushed-version-stops-nothing", len(named(said, TENTH)) == 1 and "Error" not in said, said)
+
+
+@case
+def c75_19_a_folder_that_is_not_utf8() -> None:
+    v = with_settings("75-19-folder")
+    try:
+        odd = os.fsdecode(b".obsidian/plugins/an-\xff-odd/data.json")
+        (v.root / odd).parent.mkdir(parents=True)
+    except (OSError, UnicodeError):
+        return  # macOS and Windows make no such name
+    v.write(odd, half_an_emoji())
+    v.git("add", "-f", odd)
+    said = go(v)
+    ok("75-19-the-folder-is-named", "an-\ufffd-odd" in said and "looks like a key" in said, said)
+    ok("75-19-the-folder-is-in-the-state", odd in P.open_store(v.root).state["keyed"])
+    ok("75-19-the-folder-is-silent-later", "looks like a key" not in go(v))
+
+
+@case
+def c75_13_small_files_and_an_empty_place() -> None:
+    v = with_settings("75-13")
+    v.write(TENTH, "{}")
+    v.tool("add", TENTH)
+    for path in ("new.canvas", ".obsidian/app.json"):
+        v.write(path, "{}")
+    said = go(v)
+    ok("75-13-others-with-the-same-content-go-up", {"new.canvas", ".obsidian/app.json"} <= set(v.files()), said)
+    store = P.open_store(v.root)
+    ok("75-13-no-content-is-recorded", store.attachments() == {TENTH: []}, store.attachments())
+    store.attachments()[TENTH] = [P.content_id(v.root, TENTH)]  # as an older version recorded it
+    store.save()
+    v.write("older.canvas", "{}")
+    said = go(v)
+    ok("75-13-also-with-the-record-of-an-older-version", "older.canvas" in v.files(), said)
+    (v.root / TENTH).unlink()
+    v.write("table.json", '{"rows": []}')
+    said = go(v)
+    v.write(".obsidian/bookmarks.json", '{"items": []}')
+    said += go(v)
+    good = (
+        {".obsidian/bookmarks.json", "table.json"} <= set(v.files())
+        and "until you answer" not in said
+        and v.entries() == [TENTH]
+    )
+    ok("75-13-an-empty-place-asks-nothing", good, said)
+
+
+@case
+def c75_14_unset() -> None:
+    v = with_settings("75-14")
+    v.write(TENTH, settings())
+    v.write("a.csv", "1\n")
+    v.tool("add", TENTH)
+    v.tool("add", "a.csv")
+    r, other = v.tool("unset", TENTH), v.tool("unset", "a.csv")
+    words = (f"git add -f {TENTH}.", "A key in the file then goes up", "your choice; an agent", "run the same there")
+    ok("75-14-the-new-sentence", r.returncode == 0 and all(w in r.stdout for w in words), r)
+    said = go(v)
+    ok("75-14-neither-in-git-nor-listed", TENTH not in v.files() and not v.entries(), said)
+    ok("75-14-an-ordinary-file-as-before", "goes up with the next backup" in other.stdout, other)
+    v.git("add", "-f", TENTH)
+    said = go(v)
+    ok("75-14-by-force-the-key-is-named", named(said, TENTH) and TENTH in v.files(), said)
+    v.tool("add", TENTH)
+    go(v)
+    v.tool("unset", TENTH)
+    v.git("add", "-f", TENTH)
+    said = go(v)
+    ok("75-14-and-named-again-after-another-unset", named(said, TENTH), said)
+
+
+@case
+def c75_15_no_remote() -> None:
+    v = with_settings("75-15", TENTH, pushed=False)
+    v.git("remote", "remove", "origin")
+    v.write(TENTH, settings())
+    said = v.save()
+    ok("75-15-named-with-no-provider", "rc=0" in said and named(said, TENTH) and "provider" not in said, said)
+
+
+@case
+def c75_16_the_form_of_the_new_keys() -> None:
+    v = with_settings("75-16", TENTH)
+    v.write(TENTH, settings())
+    go(v)
+    file = v.root / ".git/stratum-local/state.json"
+    good = json.loads(file.read_text(encoding="utf-8"))
+    for key in ("replaced", "missing", "told", "uploaded", "judged", "keyed", "looked"):
+        for other in ("x", {"a": "x"}, [1]):
+            file.write_text(json.dumps({**good, key: other}), encoding="utf-8")
+            r = v.tool("list")
+            ok(f"75-16-{key}-{type(other).__name__}", r.returncode == 1 and f"`{key}` has another form" in r.stderr, r)
+
+
 def attempt(fn: Callable, results: list) -> None:
     """One case, with a list of its own for its results."""
     OWN.results = results
@@ -3183,31 +4677,53 @@ def attempt(fn: Callable, results: list) -> None:
 
 
 def main() -> int:
-    word = sys.argv[1] if len(sys.argv) > 1 else ""
+    ap = argparse.ArgumentParser(description="Run the cases of the local files.")
+    ap.add_argument("word", nargs="?", default="", help="only the cases whose name holds this word")
+    ap.add_argument("--part", default="1/1", metavar="m/M", help="only the m-th of M shares of the cases")
+    ap.add_argument("--names", action="store_true", help="print the names of the chosen cases and run none")
+    args = ap.parse_args()
+    part = re.fullmatch(r"([1-9][0-9]?)/([1-9][0-9]?)", args.part)
+    if not part or int(part[1]) > int(part[2]):
+        shutil.rmtree(TMP, ignore_errors=True)
+        ap.error(f"{args.part!r} is not a part such as 1/2")
+    mine, many = int(part[1]), int(part[2])
+    shares = [CASES[m::many] for m in range(many)]
+    whole = sorted(c.__name__ for share in shares for c in share) == sorted({c.__name__ for c in CASES})
+    chosen = [c for c in shares[mine - 1] if args.word in c.__name__]
+    if args.names or not whole or (many > 1 and not chosen):
+        shutil.rmtree(TMP, ignore_errors=True)
+        print("\n".join(c.__name__ for c in chosen) if args.names and whole else "no case to run, or a case lost")
+        return 0 if whole and chosen else 1
     if ABSENT:  # every case commits or pushes through the hooks
         shutil.rmtree(TMP, ignore_errors=True)
         print(
-            "".join(f"SKIP {c.__name__}: this vault has no copy of the release's {', '.join(ABSENT)}\n" for c in CASES)
+            "".join(f"SKIP {c.__name__}: this vault has no copy of the release's {', '.join(ABSENT)}\n" for c in chosen)
         )
         return 77
+    if IN_PLACE:
+        print(P.NOT_OF_RELEASE)
     close_the_door = open_the_door()
+    ended = 0
     try:
         make_base()
         with ThreadPoolExecutor(4) as pool:
-            jobs = [(c, own, pool.submit(attempt, c, own)) for c in CASES if word in c.__name__ for own in [[]]]
+            jobs = [(c, own, pool.submit(attempt, c, own)) for c in chosen for own in [[]]]
             for fn, own, job in jobs:
                 e = job.exception()  # whatever stopped a case is a failure with its name, and the others go on
                 R.extend([*own, (f"{fn.__name__}-ran-to-its-end", False, repr(e))] if e else own)
+                ended += 1
     finally:
         close_the_door()
         shutil.rmtree(TMP, ignore_errors=True)
     failed = [(n, g) for n, c, g in R if not c]
     for name, got in failed:
         print(f"FAIL {name} :: {got}")
+    if many > 1:
+        print(f"PART {mine}/{many}: {ended} of {len(CASES)} cases")
     way = "copies of a ready process" if WAY["text"] == CLIENT else "a new Python for each start"
     first = f", first failed: {failed[0][0]}" if failed else ""
     print(f"PRIVACY-LOCAL-TESTS {len(R) - len(failed)}/{len(R)}, WAY {way}{first}")
-    return 1 if failed else 0
+    return 1 if failed or ended != len(chosen) else 0
 
 
 if __name__ == "__main__":

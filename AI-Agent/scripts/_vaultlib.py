@@ -58,7 +58,9 @@ PROJECT_MARKER = ".stratum-project"   # S16 D1: a folder holding it is a project
 ALLOWED_THIRD_PARTY = {"_vaultlib", "markdown_it", "mdit_py_plugins", "yaml", "tiktoken", "mcp", "jsonschema"}    # ADR-006 as amended by ADR-009 (tiktoken), ADR-020 (mcp<2) and the owner's approval of jsonschema (2026-11-23, intent-system contracts)
 # ADR-021: libraries allowed for ONE named script only (stem -> set). Every other script still gets the global list above.
 SCRIPT_THIRD_PARTY: dict[str, set[str]] = {"jev_mcp": {"httpx"}}   # per-script third-party libraries: httpx comes with mcp<2 (the jev extra)
-SCHEMA_UNITS = {"decision_ledger", "mediator"}    # schema/ units are vault-local; read-only consumers may import them (ADR-006 as amended 2026-10-19)
+# schema/ units are vault-local; read-only consumers may import them, and a script that writes a shared log imports the
+# lock (ADR-006 as amended 2026-10-19 and 2026-12-24)
+SCHEMA_UNITS = {"decision_ledger", "file_lock", "mediator"}
 
 
 DYNAMIC_IMPORT_CALLS = ("import_module", "__import__", "optional_module")

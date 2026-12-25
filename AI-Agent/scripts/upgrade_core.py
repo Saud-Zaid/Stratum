@@ -339,6 +339,19 @@ def _keys_merge(local: bytes, up: bytes) -> bytes:
     return (nl.join(loc) + nl).encode("utf-8")
 
 
+def _unedited(root: Path, base_files: dict) -> dict:
+    """The record's hashes, put right for each file that is the installed release's own (SHW-T61): its hash is the one
+    in the list at the vault's root, so the member took the release's file and did not edit it, whatever the record
+    says. The list is still the installed release's: an update writes the new one at its end."""
+    try:
+        listed = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))["files"]
+        hashes = {rel: listed[rel]["sha256"] for rel in base_files if rel in listed}
+    except (OSError, ValueError, LookupError, TypeError):
+        return base_files
+    differ = [rel for rel, h in hashes.items() if h != base_files[rel] and (root / rel).is_file()]
+    return base_files | {rel: hashes[rel] for rel in differ if sha256((root / rel).read_bytes()) == hashes[rel]}
+
+
 def _renames(root: Path, man: dict, from_v: str, base_files: dict) -> tuple[dict, dict]:
     """The rename steps that will run, followed through several hops: ({new path: the file there now}, {old path: new
     path}). A source moves only when its bytes are the installed ones and the target is free; a source the member
@@ -451,7 +464,7 @@ def plan(root: Path, src: Source, installed: dict | None) -> dict:
     planned as removed; an edited one stays (kept-old-path) and the release's copy is added at the new path."""
     man = src.manifest
     inst = installed or {}
-    base_files, old_pol = dict(inst.get("files", {})), dict(inst.get("policies", {}))
+    base_files, old_pol = _unedited(root, dict(inst.get("files", {}))), dict(inst.get("policies", {}))
     moved, kept = _renames(root, man, inst.get("version", "0.0.0"), base_files)
     for to, fr in moved.items():
         base_files[to], old_pol[to] = base_files[fr], old_pol.get(fr)
@@ -633,6 +646,17 @@ def _verify(root: Path, backup: Path | None, out) -> int:
     if r.returncode == 0:
         out("UPGRADE verify: GATE CLEAR")
         return 0
+    blocks = [line.split("\t") for line in r.stdout.splitlines() if line.startswith("BLOCK\t")]
+    rules = {b[2] for b in blocks if len(b) > 4}
+    if rules == {"LOCAL-in-git"}:  # the new audit saw what the member's own pre-commit lets through (SHW-T61)
+        notes = ", ".join(b[3].rsplit(":", 1)[0] for b in blocks)
+        out("UPGRADE verify: the update is in place. These notes say `privacy: local`, and git still holds them: "
+            f"{notes}. One thing to do: run `AI-Agent/vault-python AI-Agent/scripts/vault_doctor.py --check`; it "
+            "prints the line that puts the new `pre-commit` in place.")
+        return 1
+    for b in blocks:
+        if b[2:3] == ["LOCAL-unread"]:
+            out(f"UPGRADE verify: {b[-1]}")
     how = f"Restore with: python AI-Agent/scripts/restore_pre_upgrade.py --from {backup.relative_to(root).as_posix()}" if backup else "This was a first install: there is no backup."
     out(f"UPGRADE verify FAILED (audit exit {r.returncode}). {how}")
     return 1

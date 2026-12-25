@@ -8,10 +8,10 @@ created: 2026-10-23
 
 counters:
   skills:       19    # the skill folders of AI-Agent/skills/ that release_manifest.json lists (skill_args-tests, audit consumer_drift); a member's own skill is not counted; +blueprints (S16d N7b, the pack-file door skill); +humanizer (S18 H4, optional: the owner.md humanizer line turns it on); +first-session (SHW-T24)
-  tools:        63    # the scripts of AI-Agent/scripts/ that release_manifest.json lists (a *-tests.py file and a member's own script are not counted); the release exporter checks it against the built tree; +blueprint (S17 B1); +repo_guard (S16c N4); +ledger_migrate (S19a T-1); +owner_settings, +team_mode (S19b); +team_watch (S19c T-4); +privacy_local (SHW-T05); +report_issue (SHW-T29)
+  tools:        66    # the scripts of AI-Agent/scripts/ that release_manifest.json lists (a *-tests.py file and a member's own script are not counted); the release exporter checks it against the built tree; +blueprint (S17 B1); +repo_guard (S16c N4); +ledger_migrate (S19a T-1); +owner_settings, +team_mode (S19b); +team_watch (S19c T-4); +privacy_local (SHW-T05); +report_issue (SHW-T29); +git_rules (SHW-T44); +vault_backup, +vault_remotes (SHW-T27)
 
 # Registry mapping changed paths -> consumer suites that must run (mandatory broad-set fallback for uncovered paths:
-# silence is never an option).
+# silence is never an option; the one exception is a save of a member's own notes, by the three keys below `fallback`).
 suites:
   stem_prefix:    "AI-Agent/scripts/"
   # 900 for beta.13, since Windows takes 2.3 to 2.6 times as long as Linux (SHW-T47); SHW-T45 brings it down again
@@ -20,10 +20,23 @@ suites:
     - "AI-Agent/skills/|skill_args"
     - "AI-Agent/schema/|skill_args,derive_live_arch"
     - "AI-Agent/scripts/audit.py|audit"
+    - "AI-Agent/scripts/state.py|state_local"
     - "AI-Agent/scripts/_vaultlib.py|cli_contract,audit"
     - "AI-Agent/scripts/|cli_contract"
     - "src/stratum_cli/|cli_contract"
     - "pyproject.toml|cli_contract"
     - "03-Resources/Live-Agent-Architecture.md|derive_live_arch"
     - "AI-Agent/gate_baseline.json|audit"
+    - "setup.sh|setup_downloads"
+    - "setup.ps1|setup_downloads"
+    - "setup.cmd|setup_downloads"
+    - "AI-Agent/config/setup-downloads.txt|setup_downloads"
   fallback: audit, skill_args, derive_live_arch
+  # A save of nothing but files of these types runs no suite (SHW-T120), unless one is the release's, or lies in a
+  # folder of the system or one whose name begins with a dot. The program files are settings that Obsidian rewrites.
+  # This holds only while no suite of the fallback opens a member's note, one of the program files, or one of the pages
+  # that no update writes again: Dashboard.md, Active-Work.base and 02-Areas/Second-Brain-Operations.md. The case
+  # T120-8 of release_schema-tests.py proves it, in the mother vault's hook.
+  note_types: .md, .canvas, .base, .avif, .bmp, .gif, .jpeg, .jpg, .png, .svg, .webp, .flac, .m4a, .mp3, .ogg, .wav, .webm, .3gp, .mkv, .mov, .mp4, .ogv, .pdf
+  system_folders: AI-Agent/, src/
+  program_files: .obsidian/types.json, .obsidian/graph.json, .obsidian/app.json, .obsidian/appearance.json

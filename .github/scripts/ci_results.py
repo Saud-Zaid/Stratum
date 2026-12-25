@@ -35,6 +35,7 @@ WORKFLOW = ".github/workflows/ci.yml"
 # job id: the steps that must have succeeded. {system} and {source} come from the leg's matrix.
 MAIN_STEPS = {
     "test": ("Run the tests ({system})", "Run the pre-commit hook"),
+    "test-windows": ("Run the tests (Windows)", "Run the pre-commit hook"),
     "test-no-utf8": ("Run the tests without UTF-8 mode",),
     "package": ("Pack this checkout",),
     "new-user": ("A new user from {source} ({system})",),
