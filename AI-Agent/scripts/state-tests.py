@@ -17,8 +17,8 @@ import state as S
 from _vaultlib import rmtree_force
 
 # The notices about local files are shown once and then cleared. Some cases print the whole report on this vault, and
-# its owner would lose them, so only T97-T99 call the real function, on a vault of their own.
-_print_local_files, S.print_local_files = S.print_local_files, lambda: None
+# its owner would lose them, so only T97-T99 of state_local-tests.py call the real function, on a vault of their own.
+S.print_local_files = lambda: None
 
 R = []
 
@@ -441,6 +441,123 @@ finally:
     _sweep(_bv)
 
 
+# T115-T129 (SHW-T44): commits that are in no backup give one row, and it never says «push now» toward a public remote
+_nv = Path(tempfile.mkdtemp(prefix="state-unpushed-")).resolve()
+_PUBLIC = "https://github.com/Saud-Zaid/stratum.git"
+
+
+def _ngit(at: Path, *args: str, when: int = 0) -> None:
+    dates = {"GIT_AUTHOR_DATE": f"@{when} +0000", "GIT_COMMITTER_DATE": f"@{when} +0000"} if when else {}
+    who = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+    _sp.run(["git", "-C", str(at), *who, *args], capture_output=True, check=True, env={**_os.environ, **dates})
+
+
+def _nvault(name: str, *hours: float, push: str = "yes", backup: str = "(ask)") -> Path:
+    """A vault with these settings and one commit for each age in hours before _T0."""
+    at = _nv / name
+    (at / "AI-Agent").mkdir(parents=True)
+    said = f"# Owner\n\n- push without asking (yes or no): {push}\n- backup remote (a repository, or none): {backup}\n"
+    (at / "AI-Agent/owner.md").write_text(said, encoding="utf-8")
+    _ngit(at, "init", "-q", "-b", "main")
+    _ngit(at, "add", ".")
+    _nsaves(at, *hours)
+    return at
+
+
+def _nsaves(at: Path, *hours: float) -> None:
+    """One commit for each age in hours before _T0."""
+    for age in hours:
+        _ngit(at, "commit", "-q", "--allow-empty", "-m", "a save", when=int(_T0 - age * 3600))
+
+
+def _nremote(at: Path, name: str = "origin", url: str = "") -> None:
+    """Give the vault a remote: this address, or an empty bare folder of its own."""
+    if not url:
+        url = str(_nv / f"{at.name}-{name}.git")
+        _sp.run(["git", "init", "-q", "--bare", url], capture_output=True, check=True)
+    _ngit(at, "remote", "add", name, url)
+
+
+try:
+    _first = ["WARN\tnot-backed-up\tnothing of this vault is in the backup yet: tell the owner now"]
+    _n = _nvault("two", 99)
+    _nremote(_n)
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T130-unpushed-never-push-now-before-the-first-push", _w == _first, _w)
+    _ngit(_n, "push", "-q", "origin", "main")
+    _nsaves(_n, 2, 0.5)
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    _want = "WARN\tnot-backed-up\t2 commits are not in the backup; the oldest is 2 hours old: push now"
+    ok("T115-unpushed-one-row-with-count-and-age", _w == [_want], _w)
+    _raw = _sp.run(["git", "-C", str(_n), "cat-file", "commit", "HEAD"], capture_output=True, check=True).stdout
+    _sig = b"\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n"
+    _made = _sp.run(["git", "-C", str(_n), "hash-object", "-t", "commit", "-w", "--stdin"], capture_output=True,
+                    check=True, input=_raw.replace(b"\n\n", _sig, 1)).stdout.decode().strip()
+    _ngit(_n, "update-ref", "HEAD", _made)
+    _ngit(_n, "config", "log.showSignature", "true")
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T131-unpushed-reads-signed-commits-that-git-is-set-to-check", _w == [_want], _w)
+    _n = _nvault("asks", 99, push="no")
+    _nremote(_n)
+    _ngit(_n, "push", "-q", "origin", "main")
+    _nsaves(_n, 5)
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    _want = "WARN\tnot-backed-up\t1 commit is not in the backup; the oldest is 5 hours old: tell the owner now"
+    ok("T116-unpushed-tells-the-owner-when-push-is-no", _w == [_want], _w)
+    _n = _nvault("mixed", 99)
+    _nremote(_n, url=_PUBLIC)
+    _nremote(_n, "backup")
+    _ngit(_n, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T132-unpushed-a-public-branch-is-no-first-push", _w == _first, _w)
+    _ngit(_n, "push", "-q", "backup", "main")
+    _nsaves(_n, 72)
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T117-unpushed-never-push-now-to-a-public-remote", len(_w) == 1 and "push now" not in _w[0]
+       and _w[0].endswith("3 days old: tell the owner now"), _w)
+    _ngit(_n, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ok("T118-unpushed-a-public-branch-is-no-backup", S.not_backed_up_alert(_n, now=_T0) == _w)
+    _ngit(_n, "push", "-q", "backup", "main")
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T119-unpushed-silent-when-another-remote-has-them", _w == [], _w)
+    _n = _nvault("pushurl", 99)
+    _nremote(_n)
+    _ngit(_n, "push", "-q", "origin", "main")
+    _nsaves(_n, 3)
+    _ngit(_n, "remote", "set-url", "--push", "origin", _PUBLIC)
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T120-unpushed-sees-a-public-push-address", len(_w) == 1 and _w[0].endswith("tell the owner now"), _w)
+    _n = _nvault("done", 9)
+    _nremote(_n)
+    _ngit(_n, "push", "-q", "origin", "main:notes")
+    _w = S.not_backed_up_alert(_n, now=_T0)
+    ok("T121-unpushed-silent-when-pushed-under-another-name", _w == [], _w)
+    _ngit(_n, "commit", "-q", "--allow-empty", "-m", "a new save", when=_T0 - 600)
+    ok("T122-unpushed-silent-for-ten-minutes-old", S.not_backed_up_alert(_n, now=_T0) == [])
+    _ngit(_n, "push", "-q", "origin", "main")
+    ok("T123-unpushed-silent-when-all-is-pushed", S.not_backed_up_alert(_n, now=_T0 + 9 * 3600) == [])
+    _n = _nvault("alone", 9)
+    _w = (S.not_backed_up_alert(_n, now=_T0), len(S.backup_remote_alert(_n)))
+    ok("T124-unpushed-silent-without-a-remote-where-the-other-row-speaks", _w == ([], 1), _w)
+    _n = _nvault("home", 9, backup="none")
+    _nremote(_n)
+    ok("T125-unpushed-silent-when-the-owner-keeps-it-at-home", S.not_backed_up_alert(_n, now=_T0) == [])
+    for _p in ("(ask)", "yes"):
+        _n = _nvault(f"clone-{_p.strip('()')}", 9, push=_p)
+        _nremote(_n, url=_PUBLIC)
+        ok(f"T126-unpushed-silent-for-a-public-clone-{_p}", S.not_backed_up_alert(_n, now=_T0) == [])
+    _n = _nvault("main-checkout", 0.1)
+    _nremote(_n)
+    _ngit(_n, "worktree", "add", "-q", "-b", "side", str(_nv / "linked"))
+    _ngit(_nv / "linked", "commit", "-q", "--allow-empty", "-m", "side work", when=_T0 - 7200)
+    ok("T127-unpushed-silent-in-a-linked-worktree", S.not_backed_up_alert(_nv / "linked", now=_T0) == [])
+    ok("T128-unpushed-silent-without-git", S.not_backed_up_alert(_nv, now=_T0) == [])
+    _n = _nvault("empty")
+    _nremote(_n)
+    ok("T129-unpushed-silent-before-the-first-commit", S.not_backed_up_alert(_n, now=_T0) == [])
+finally:
+    rmtree_force(_nv)
+
 # T90-T91 (SPT-T01): active_streams and stale_state name the rule run_default had inline
 _old = []
 for _p in S.hubs():
@@ -512,61 +629,9 @@ _fv = Path(tempfile.mkdtemp(prefix="state-folder-"))
 ok("T96-folder-alert-silent-where-git-fails", S.folder_check_alert(_fv, _fnow) == [])
 _sweep(_fv)
 
-# T97-T99 (SHW-T05, condition 25): what happened to a local note is told once at the session start, under one heading
+# T97-T101 are in state_local-tests.py (SHW-T121): a save of privacy_local.py runs them without this suite.
 import contextlib
 import io
-import privacy_local as PL
-
-
-def _started(vault: Path) -> str:
-    """The local-files part of the session start in `vault`."""
-    kept, S.VAULT = S.VAULT, vault
-    try:
-        with contextlib.redirect_stdout(io.StringIO()) as said:
-            _print_local_files()
-    finally:
-        S.VAULT = kept
-    return said.getvalue()
-
-
-_pv = Path(tempfile.mkdtemp(prefix="state-local-")).resolve()
-try:
-    ok("T97-local-files-nothing-without-a-notice-or-without-git", _started(_pv) == ""
-       and _fgit(_pv, "init", "-q") is None and _started(_pv) == "", _started(_pv))
-    _note = _pv / "health.md"
-    _note.write_text("---\ntype: note\nprivacy: local\n---\nmine\n", encoding="utf-8")
-    _fgit(_pv, "add", "-A")
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        _rc = PL.main(["--root", str(_pv), "--staged"])
-    _one, _two = _started(_pv), _started(_pv)
-    ok("T98-local-files-told-once-under-one-heading", _rc == 0 and _one.startswith("## local files\n")
-       and "health.md" in _one and "no copy on GitHub" in _one and _one.count("## ") == 1 and _two == "",
-       (_rc, _one, _two))
-    _note.write_text("---\ntype: note\nprivacy: private\n---\nmine\n", encoding="utf-8")
-    _was, _said = PL.listed(_pv), _started(_pv)
-    ok("T99-local-files-a-value-typed-back-leaves-the-list", _was == ["health.md"] and PL.listed(_pv) == []
-       and "health.md" in _said, (_was, _said))
-finally:
-    _sweep(_pv)
-
-# T100-T101 (SHW-T51): an old hook is named once at the session start, with the doctor's command
-_ov = Path(tempfile.mkdtemp(prefix="state-hooks-")).resolve()
-_step = '"$PY" AI-Agent/scripts/privacy_local.py {} || exit 1\n'
-try:
-    (_ov / ".githooks").mkdir()
-    for _h, _w in PL.HOOKS.items():
-        (_ov / ".githooks" / _h).write_text("#!/bin/sh\n" + _step.format(_w), encoding="utf-8")
-        (_ov / ".githooks" / _h).chmod(0o755)
-    (_ov / ".githooks/pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    _bare = S.old_hooks_alert(_ov)
-    _fgit(_ov, "init", "-q")
-    _w = S.old_hooks_alert(_ov)
-    ok("T100-old-hooks-one-line-with-the-command", _bare == [] and len(_w) == 1 and ".githooks/pre-push may" in _w[0]
-       and "vault_doctor.py --check" in _w[0] and "pre-commit" not in _w[0], (_bare, _w))
-    (_ov / ".githooks/pre-push").write_text("#!/bin/sh\n" + _step.format("push-check"), encoding="utf-8")
-    ok("T101-old-hooks-silent-with-the-new-ones", S.old_hooks_alert(_ov) == [], S.old_hooks_alert(_ov))
-finally:
-    _sweep(_ov)
 
 # T102-T114 (SHW-T36): the notes in a new root folder are told once, with what a sort of them starts with
 _uv = Path(tempfile.mkdtemp(prefix="state-outside-")).resolve() / "vault"
@@ -750,6 +815,74 @@ try:
            "\t1 note, not saved yet. " in _told(_ulater), ascii(_told(_ulater)))
 finally:
     _sweep(_uv.parent)
+
+
+# --- two programs at once, and a log that another program holds (SHW-T108)
+import json  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+SCHEMA = Path(S.__file__).resolve().parents[1] / "schema"
+_ledger_tests = (SCHEMA / "ledger-tests.py").read_text(encoding="utf-8")
+SLOW = _ledger_tests.split('TWO_STEPS = """')[1].split('"""')[0]      # Windows' two steps of an append, made slow
+WRITER = """
+import json
+sys.path.insert(0, sys.argv[2])
+os.environ.update(STRATUM_NET_LOG=sys.argv[3], STRATUM_SKIP_NET="1")
+import state as S
+S.print = lambda *_: None
+import file_lock
+count, said = int(sys.argv[5]), []
+print("ready", flush=True)
+sys.stdin.readline()
+t0 = time.monotonic()
+for i in range(count):
+    said.append(S._net_preflight())
+print(json.dumps([time.monotonic() - t0, said]))
+"""
+
+
+def writers(log: Path, tags: str, count: int) -> list[tuple]:
+    """One program for each tag, all started together, each writing `count` lines: exit code, seconds and answers."""
+    pipes = {
+        "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "text": True, "encoding": "utf-8", "errors": "replace",
+    }
+    args = [sys.executable, "-c", SLOW + WRITER, str(SCHEMA), str(Path(S.__file__).resolve().parent), str(log)]
+    env2 = {k: v for k, v in os.environ.items() if k != "GATE_LOG"}
+    ps = [subprocess.Popen([*args, t, str(count)], env=env2, **pipes) for t in tags]
+    for q in ps:
+        q.stdout.readline()
+    for q in ps:
+        q.stdin.write("go\n")
+        q.stdin.flush()
+    out = [q.communicate(timeout=300) for q in ps]
+    return [(q.returncode, *(json.loads(o) if o.strip() else (0, e[-300:]))) for q, (o, e) in zip(ps, out, strict=True)]
+
+sys.path.append(str(SCHEMA))
+from file_lock import exclusive  # noqa: E402
+
+_two = Path(_tf.mkdtemp())
+try:
+    got = writers(_two / "two.log", "pq", 40)
+    _lines = (_two / "two.log").read_text(encoding="utf-8").splitlines()
+    _whole = [x for x in _lines if x.count("\t") == 4]
+    ok("T128-two-programs-leave-80-whole-lines", len(_lines) == len(_whole) == 80, (len(_lines), len(_whole), got))
+    free = writers(_two / "free.log", "p", 5)[0]
+    held = _two / "held.log"
+    held.write_bytes(b"")
+    fd = os.open(held, os.O_RDWR)
+    try:
+        with exclusive(fd, held):
+            kept = writers(held, "p", 5)[0]
+    finally:
+        os.close(fd)
+    _goes_on = kept[0] == 0 and kept[2] == free[2] == ["skipped"] * 5
+    ok("T129-a-held-log-is-given-up-and-state-goes-on", _goes_on and held.read_bytes() == b"", kept)
+    ok("T130-five-lines-wait-for-one-limit", kept[1] < free[1] + 4, (kept[1], free[1]))
+    print(f"held {kept[1]:.2f} s, free {free[1]:.2f} s")
+finally:
+    _sweep(_two)
 
 
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)

@@ -1364,6 +1364,49 @@ def rule_matches_checks(rule: str, checks: set) -> bool:
     return True
 
 
+def _version_with(path: str) -> str:
+    """The newest version that holds a file: HEAD, else the parent of the commit that deleted it, when that parent holds
+    it, else an empty text. ls-tree reads the path from the vault's folder, which can lie inside a larger repository."""
+    try:
+        if git("ls-tree", "HEAD", "--", path):
+            return "HEAD"
+        gone = (git("log", "-1", "--diff-filter=D", "--format=%H", "--", path) or "").strip()
+        parent = (git("rev-parse", "--short", "--verify", "-q", f"{gone}^") or "").strip() if gone else ""
+        return parent if parent and git("ls-tree", parent, "--", path) else ""
+    except OSError:  # there is no git
+        return ""
+
+
+def missing_part(kind: str, name: str, file: str, place: str) -> tuple:
+    """The row for a skill or tool of the release that is gone (SHW-T110). `file` is what a version must hold, `place`
+    what the command brings back. The words are those of missing_line in skill_args-tests.py."""
+    version, word = _version_with(file), place.replace("'", "'\"'\"'")
+    way = f"bring it back: `git checkout {version} -- '{word}'`" if version else (
+        "the next update of Stratum brings it back")
+    return ("error", "CDRIFT-drift", place, 1, "consumer_drift", f"the release's {kind} `{name}` is missing; {way}")
+
+
+def disk_parts() -> tuple[dict, list]:
+    """(how many skill folders and tools the disk holds, no row): the count where no release's list says more."""
+    skills = [d for d in (VAULT / "AI-Agent" / "skills").iterdir() if d.is_dir()]
+    tools = [p for p in (VAULT / "AI-Agent" / "scripts").glob("*.py") if not p.name.endswith("-tests.py")]
+    return {"skills": len(skills), "tools": len(tools)}, []
+
+
+def release_parts(listed: set) -> tuple[dict, list]:
+    """(how many skills and tools the release's list names, one row for each that is gone). A skill is a name whose
+    SKILL.md is on the list: a file right under the skills folder is none."""
+    skills_dir, tools_dir = "AI-Agent/skills/", "AI-Agent/scripts/"
+    skills = sorted(x.split("/")[2] for x in listed if re.fullmatch(skills_dir + "[^/]+/SKILL[.]md", x))
+    tools = sorted(x[len(tools_dir):] for x in listed if re.fullmatch(tools_dir + "[^/]+[.]py", x)
+                   and not x.endswith("-tests.py"))
+    gone = [missing_part("skill", n, f"{skills_dir}{n}/SKILL.md", skills_dir + n)
+            for n in skills if not (VAULT / skills_dir / n).is_dir()]
+    gone += [missing_part("tool", n, tools_dir + n, tools_dir + n)
+             for n in tools if not (VAULT / tools_dir / n).is_file()]
+    return {"skills": len(skills), "tools": len(tools)}, gone
+
+
 def main():
     force_utf8_stdio()
     ap = argparse.ArgumentParser()
@@ -2220,16 +2263,13 @@ def main():
             _map = _yaml.safe_load(_mtxt).get("counters", {})
             _prof = _profile_cached()
             # S17 D11: an installed release counts only the skills and scripts its manifest lists, so a member's own
-            # skill folder or script never drifts the counters (the vault itself has no manifest: everything counts)
+            # skill folder or script never drifts the counters (the vault itself has no manifest: everything counts).
+            # SHW-T110: the list is counted and not the disk, so a part that is gone gets its own row
             from release_files import listed_paths
             _listed = listed_paths(VAULT) if _prof["mode"] == "release" else None
-            _real_skills = len([d for d in (VAULT / "AI-Agent" / "skills").iterdir() if d.is_dir() and (
-                _listed is None or any(x.startswith(f"AI-Agent/skills/{d.name}/") for x in _listed))])
-            _real_tools = len([p for p in (VAULT / "AI-Agent" / "scripts").glob("*.py")
-                               if not p.name.endswith("-tests.py")
-                               and (_listed is None or f"AI-Agent/scripts/{p.name}" in _listed)])
+            _real, _gone = disk_parts() if _listed is None else release_parts(_listed)
+            results.extend(_gone)
             _need = ("skills", "tools") + (("progress",) if _prof["mode"] == "vault" else ())   # a release has no progress note
-            _real = {"skills": _real_skills, "tools": _real_tools}
             if "progress" in _need or "progress" in _map:
                 _pn = VAULT / (_prof["paths"]["progress_note"] or locale_value("PROGRESS_NOTE", "progress-note.md"))
                 _real["progress"] = len([l for l in _pn.read_text(encoding="utf-8").splitlines() if l.startswith("- 2026-")])
@@ -2240,7 +2280,7 @@ def main():
                     results.append(("error", "CDRIFT-map-missing", _map_p, 1, "consumer_drift",
                                     f"counter '{_ck}' absent from consumer-map.yaml"))
                 elif _mp != _rv:
-                    results.append(("error", "CDRIFT-drift", _map_p, 1, "consumer_drift",
+                    results.append(("error", "CDRIFT-drift", str(_map_p), 1, "consumer_drift",
                                     f"counter '{_ck}' map={_mp} reality={_rv} -- update the map in the same commit"))
         except Exception as e:  # noqa: BLE001
             results.append(("error", "CDRIFT-broken", "AI-Agent/schema/consumer-map.yaml", 1, "consumer_drift",

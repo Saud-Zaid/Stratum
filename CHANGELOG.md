@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.15] - 2026-12-25
+
+### Added
+- **A backup on GitHub or on a disk, set up after your yes.** Setup first shows what it would make and upload, and does nothing until you run the printed command. A check reads the backup back and says whether it lacks a save. No GitHub account is needed to use Stratum.
+- A commit whose message names an AI tool as co-author is refused.
+- The session start says when saved work is not in your backup yet.
+
+### Changed
+- `report_issue.py` takes more out of a problem report: a path that begins with a variable such as `%TEMP%`, `$TMPDIR` or `%OneDrive%`, a home folder written as `~name/`, and a password in a sentence with `:` or `=` before it. Where it cannot tell the end, the rest of the line goes too. `docs/report-a-problem.md` lists what can still stay.
+- **Saving your own notes takes seconds.** A save that holds only your notes runs the vault's check and none of the release's tests.
+- Setup says what it is going to download, and from where, before the first download.
+- The settings of an Obsidian plugin that you install are no longer backed up, because many plugins keep a key there as plain text. Set the plugin up again on another device.
+
+### Fixed
+- When the folder of one of the release's skills, or one of its scripts, is missing, the audit names it and gives the `git checkout` command that brings it back. Before, it stopped every save with the advice to update the map, which was wrong there.
+- The runner of the test suites hands them no `GIT_` variable of the hook. Before, a suite could write to the vault's git during a save, for example set `core.bare`.
+- `privacy_local.py` holds a local file in more cases after a move, a rename or a copy by hand: when it comes back at a later backup, when it is moved over an ordinary file, and when its lines go into a new note. The word of `unset` follows the file. A listed file stays local without `.git/stratum-local/state.json`, and a state file of a wrong form stops the save and the push.
+- Backup, swap and lock files beside a local file stay out of the backup, and a sync program's «conflict» copy is held.
+- `consumer_suites.py` runs the suites of a file that a save deletes, and a red one names the `git checkout` command that brings the file back.
+- After an update, a hook that you edited no longer stops your save.
+- Two programs that write one of Stratum's logs at the same time no longer lose lines.
+
+### Security
+- When the save finds something that looks like a key in a plugin's settings that git still holds, it names the file and the field and gives the command that keeps the file on this machine. That save still holds the key.
+- Each file that you keep on this computer with `privacy_local.py add` now has dated copies, ten for each file, and `restore-copy` puts the newest back. A file over 5 MB has none.
+
 ## [1.0.0-beta.14] - 2026-12-25
 
 ### Added
@@ -293,7 +319,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.15...HEAD
+[1.0.0-beta.15]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...v1.0.0-beta.15
 [1.0.0-beta.14]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...v1.0.0-beta.14
 [1.0.0-beta.13]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...v1.0.0-beta.12

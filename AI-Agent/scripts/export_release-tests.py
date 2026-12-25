@@ -209,6 +209,36 @@ try:
     (t18 / "d.md").write_text("zero\u200bwidth\u202eflip\n", encoding="utf-8")
     g18 = {(g, p) for g, p, _ in E.check_tree(t18, **NOGUARD)}
     ok("E18e-check-tree-finds-arabic-text-arabic-python-and-bidi", {("zero-arabic", "b.md"), ("zero-arabic", "c.py")} <= g18 and any(p == "d.md" for _, p in g18), sorted(g18))
+    r44 = Path(tempfile.mkdtemp(prefix="export-rules-"))  # E31 (SHW-T44): the rules registry against the tree
+    tmps.append(r44)
+    _head44 = "| ID | Rule | Full text | Enforced by | Why | Used by |\n|---|---|---|---|---|---|\n"
+    _row44 = "| {} | a \\| b | here | {} | why | all |\n"
+    for _p44, _t44 in {
+        "AI-Agent/rules.md": _head44 + _row44.format("RL-0004", "prose") + _row44.format("RL-0002", "script (`a.py`)"),
+        "AI-Agent/scripts/a.py": "# RL-0004\n",
+        "AI-Agent/rules-changelog.md": "RL-0009 was removed\n",
+        "AGENTS.md": "RL-0002 and RL-00021\n",
+    }.items():
+        (r44 / _p44).parent.mkdir(parents=True, exist_ok=True)
+        (r44 / _p44).write_text(_t44, encoding="utf-8")
+    _all44 = ("AGENTS.md", "AI-Agent/rules.md", "AI-Agent/rules-changelog.md", "AI-Agent/scripts/a.py")
+    ok("E31-a-true-registry-passes", E.rule_problems(r44, _all44) == [], E.rule_problems(r44, _all44))
+    (r44 / "AGENTS.md").write_text("(RL-0007, RL-0002)\n", encoding="utf-8")
+    _f44 = E.rule_problems(r44, _all44)
+    ok("E31b-a-number-with-no-row-names-the-file", [(g, p) for g, p, _ in _f44] == [("rules", "AGENTS.md")]
+       and "RL-0007" in _f44[0][2], _f44)
+    _g44 = [(p, why) for g, p, why in E.check_tree(r44, **NOGUARD) if g == "rules"]
+    ok("E31e-the-check-of-a-built-tree-stops-on-it", len(_g44) == 1 and "RL-0007" in _g44[0][1], _g44)
+    (r44 / "AGENTS.md").write_text("x\n", encoding="utf-8")
+    (r44 / "AI-Agent/scripts/a.py").unlink()
+    _f44 = E.rule_problems(r44, _all44[:3])
+    ok("E31c-a-script-that-is-not-there-names-the-row", len(_f44) == 1 and "RL-0002" in _f44[0][2]
+       and "a.py" in _f44[0][2], _f44)
+    _skills44 = [p.relative_to(REAL).as_posix() for p in REAL.glob("AI-Agent/skills/*/SKILL.md")]
+    _own44 = ("AGENTS.md", ".goosehints", "03-Resources/Second-Brain-User-Guide.md", *_skills44)
+    _own44 += tuple(f"AI-Agent/{n}.md" for n in ("handoff", "rules", "owner", "team-mode"))
+    _f44 = E.rule_problems(REAL, [p for p in _own44 if (REAL / p).is_file()])
+    ok("E31d-the-owners-registry-is-true", _f44 == [] and len(_skills44) > 5, _f44)
     s27 = Path(tempfile.mkdtemp(prefix="export-skill-"))
     tmps.append(s27)
     for d_, fm_ in (("good-one", "name: good-one\ndescription: fine"), ("Bad_Name", "name: Bad_Name\ndescription: x"), ("other", "name: mismatch\ndescription: x"), ("nodesc", "name: nodesc")):
@@ -294,6 +324,9 @@ try:
     man = E.write_manifest(p20)
     ok("E21-manifest-lists-every-file-with-hash-and-policy-but-not-itself", man["format_version"] == 2 and man["version"] == "1.2.3" and "release_manifest.json" not in man["files"]
        and set(man["files"]) == {"VERSION", "AI-Agent/scripts/audit.py", "AI-Agent/handoff.md", "notes/mine.md"} and man["critical"] == ["AI-Agent/scripts/audit.py"], sorted(man["files"]))
+    ok("the ledger and the lock that it does not start without are critical files",
+       {"AI-Agent/schema/decision_ledger.py", "AI-Agent/schema/file_lock.py"} <= set(E.CRITICAL_FILES),
+       E.CRITICAL_FILES)
     a1, a2 = Path(tempfile.mkdtemp(prefix="export-dist-")), Path(tempfile.mkdtemp(prefix="export-dist-"))
     tmps += [a1, a2]
     E.build_archives(p20, a1)
@@ -872,6 +905,11 @@ try:
     ok("R11b-a-relative-out-builds-the-whole-tree", (e2e / "tree/release_manifest.json").is_file(), res["findings"][:1])
     man = json.loads((e2e / "tree/release_manifest.json").read_text(encoding="utf-8"))
     ok("R12-the-manifest-hashes-match-the-built-files", all(hashlib.sha256((e2e / "tree" / r).read_bytes()).hexdigest() == m["sha256"] for r, m in man["files"].items()), len(man["files"]))
+    _state12 = {f.name for f in (e2e / "tree/AI-Agent/state").iterdir()}
+    _rows12 = (e2e / "tree/AI-Agent/state/injection-log.jsonl").read_text(encoding="utf-8").splitlines()
+    ok("R12b-the-injection-log-has-its-two-opening-rows-and-no-lock-file-ships",
+       [json.loads(r)["kind"] for r in _rows12] == ["static_childhood", "decision_batch"]
+       and not [n for n in _state12 if n.endswith(".jsonl.lock")], (len(_rows12), sorted(_state12)))
     _man_real = E.load_manifest(REAL)
     _ident = E.core_lists(_man_real)["identical"]
     _tampered = e2e / "tampered"
@@ -952,6 +990,26 @@ try:
        and all(f".vault-release/base/{r}" in _tracked19
                for r, p in _ins19["policies"].items() if p in ("merge", "lines")),
        sorted(r for r in _tracked19 if r.startswith(".vault-release/"))[:5])
+
+    # SHW-T75: .gitignore hides the settings of plugins, and the release holds its nine all the same: in its repository,
+    # in full.zip, and when a checkout of the tracked files is packed as ci.yml does
+    _set75 = sorted(r for r in man["files"] if r.startswith(".obsidian/plugins/") and r.endswith("/data.json"))
+    ok("R19e-the-release-repository-tracks-its-nine-plugin-settings-though-gitignore-ignores-them",
+       len(_set75) == 9 and set(_set75) <= _tracked19 and "**/.obsidian*/plugins/*/data.json" in _gi19,
+       sorted(set(_set75) - _tracked19))
+    _co75 = e2e / "checkout75"
+    for _rel75 in sorted(_tracked19):
+        (_co75 / _rel75).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(e2e / "tree" / _rel75, _co75 / _rel75)
+    subprocess.run(["git", "init", "-q"], cwd=_co75, check=True)
+    subprocess.run(["git", "add", "-A", "-f"], cwd=_co75, check=True)
+    _pk75 = cli(_co75, "--package", "--dist", str(e2e / "dist75"))
+    _in75 = []
+    if _pk75.returncode == 0:
+        with _zf.ZipFile(e2e / "dist75/full.zip") as z:
+            _in75 = sorted(n[n.index(".obsidian/"):] for n in z.namelist() if n.endswith("/data.json"))
+    ok("R19f-a-checkout-of-the-release-packs-and-full-zip-has-the-nine", _in75 == _set75,
+       (_pk75.returncode, _pk75.stderr[-300:], _in75))
 
     _deny20 = E.load_manifest(REAL).get("privacy_denylist") or []
     _p20d = Path(tempfile.mkdtemp(prefix="export-deny-"))

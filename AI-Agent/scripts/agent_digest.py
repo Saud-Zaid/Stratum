@@ -41,9 +41,13 @@ import _vaultlib as V  # noqa: E402
 from tokmeter import classify_command  # noqa: E402
 import agent_adapters as AD  # noqa: E402
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "schema"))
+from file_lock import locked, read_open, write_run_line  # noqa: E402
+
 SCHEMA = 4                       # 2: + loops (3 or more identical calls in a row); 3: one row per ISO week of a session; 4: the service error kind and the notes field; an older row is kept as it was when its log is gone
 LOOP_RUN = 3
 DIGEST_REL = Path("AI-Agent") / "state" / "session-digests.jsonl"
+LOCK_LIMIT = 60.0                # seconds; the archive is kept data: a lock that stays held is an error, not a lost row
 PROBLEMS_REL = Path("AI-Agent") / "state" / "problems"
 SIG_CHARS = 140
 _HOME_SLUG = re.compile(r"(?:[A-Za-z]-)?-(?:home|Users)-[^-]+-")      # anywhere: a sub-agent scratch folder carries the home folder in the middle of its name
@@ -304,7 +308,9 @@ def _discover(days, source, claude_glob=None, agy_glob=None, overrides=None):
     return AD.discover(days, source, ov)
 
 
-def load(path: Path) -> dict:
+def load(path: Path, must_read: bool = False) -> dict:
+    """The archive's rows. `must_read` is for a caller that writes them back: a file that is there and cannot be read is
+    an error for it, because an empty answer would be saved over the archive."""
     rows = {}
     try:
         with open(path, encoding="utf-8") as fh:
@@ -314,8 +320,11 @@ def load(path: Path) -> dict:
                 except ValueError:
                     continue
                 rows[f"{r.get('harness')}:{r.get('sid')}"] = r
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError:
+        if must_read:
+            raise
     return rows
 
 
@@ -335,36 +344,41 @@ def save(path: Path, rows: dict) -> None:
         raise
 
 
+def _merge(path: Path, read: list) -> dict:
+    """Puts the sessions of `read`, pairs of a session's key and its rows, into the archive as it is now. Another run
+    may have saved since this one started, so the file is loaded again, and the lock is held until it is saved."""
+    with locked(path.with_name(path.name + ".lock"), LOCK_LIMIT, lambda why: print(why, file=sys.stderr)):
+        rows = load(path, must_read=True)
+        n = {"new": 0, "updated": 0, "migrated": 0}
+        for row in rows.values():        # rows archived before the home prefix was removed from the project name
+            name = norm_project(row.get("project", ""))
+            if name != row.get("project"):
+                row["project"] = name
+                n["migrated"] += 1
+        for key, session in read:
+            n["updated" if key in rows else "new"] += 1
+            for old in [k for k, row in rows.items() if row.get("slice_of") == key]:
+                del rows[old]            # the earlier-week rows of this session are among its new ones
+            rows.update({f"{d['harness']}:{d['sid']}": d for d in session})
+        if read or n["migrated"] or not path.exists():
+            save(path, rows)
+    return n | {"total": len(rows)}
+
+
 def run_digest(days=7.0, source="all", digest_path: Path | None = None, claude_glob=None, agy_glob=None, overrides: dict | None = None) -> dict:
+    """Reads the sessions first, which takes long and needs no lock, and merges them into the archive after that."""
     dp = Path(digest_path) if digest_path else V.VAULT / DIGEST_REL
-    rows = load(dp)
-    migrated = 0
-    for rr in rows.values():              # rows archived before the home prefix was removed from the project name
-        np_ = norm_project(rr.get("project", ""))
-        if np_ != rr.get("project"):
-            rr["project"] = np_
-            migrated += 1
-    new = upd = same = skipped = 0
+    known = load(dp)
+    read, same, skipped = [], 0, 0
     for u in _discover(days, source, claude_glob, agy_glob, overrides):
-        old = rows.get(u.key)
+        old = known.get(u.key)
         if old and old.get("src_size") == u.fp and old.get("v") == SCHEMA:
             same += 1
-            continue
-        ds = digest_slices(u)
-        if not ds:
-            skipped += 1
-            continue
-        for k_ in [k_ for k_, r_ in rows.items() if r_.get("slice_of") == u.key]:
-            del rows[k_]                   # the earlier-week rows of this session are rebuilt below
-        for d in ds:
-            rows[f"{d['harness']}:{d['sid']}"] = d
-        if old:
-            upd += 1
+        elif session := digest_slices(u):
+            read.append((u.key, session))
         else:
-            new += 1
-    if new or upd or migrated or not dp.exists():
-        save(dp, rows)
-    return {"new": new, "updated": upd, "unchanged": same, "skipped": skipped, "total": len(rows), "path": str(dp), "migrated": migrated}
+            skipped += 1
+    return _merge(dp, read) | {"unchanged": same, "skipped": skipped, "path": str(dp)}
 
 
 def _week(ts: datetime.date) -> str:
@@ -493,17 +507,19 @@ def run_report(days=7.0, write=False, digest_path: Path | None = None, out_dir: 
 
 def record_last_run(summary: str, ok_flag: bool = True, path: Path | None = None, now: datetime.datetime | None = None) -> str:
     """Append the contract 1.2 line to AI-Agent/last-runs.md (arch_contract.LAST_RUN) so that state.py, which every session starts with, warns when the
-    weekly run is more than 8 days old: this is the reminder, no timer exists. Returns the line, or "" when the file is not there."""
+    weekly run is more than 8 days old: this is the reminder, no timer exists.
+    Returns the line, or "" when the file is not there or another program holds it for 2 seconds."""
     p = Path(path) if path else V.VAULT / "AI-Agent" / "last-runs.md"
     if not p.is_file():
         return ""
     stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M")
     line = f"- **last_run:** agent-digest · {stamp} · {'ok' if ok_flag else 'fail'} · {summary}"
-    data = p.read_bytes()
-    eol = "\r\n" if b"\r\n" in data else "\n"          # the file's own line ending is kept: a Windows checkout may be CRLF
-    with open(p, "ab") as fh:
-        fh.write((("" if data.endswith(b"\n") or not data else eol) + line + eol).encode("utf-8"))
-    return line
+
+    def ended(fd: int) -> str:
+        """The file's own line ending is kept: a Windows checkout may be CRLF."""
+        return line + ("\r\n" if b"\r\n" in read_open(fd) else "\n")
+
+    return line if write_run_line(p, ended) else ""
 
 
 _LAST_RUN = re.compile(r"last_run:\*\* agent-digest \u00b7 (\d{4}-\d{2}-\d{2} \d{2}:\d{2})")
@@ -576,6 +592,14 @@ def schedule_text(os_name: str, vault: Path | None = None, python: str | None = 
     raise ValueError(os_name)
 
 
+def _digest_or_end(days: float, source: str) -> dict:
+    """run_digest for the command line: an archive that cannot be read, locked or saved ends it with one plain line."""
+    try:
+        return run_digest(days, source)
+    except OSError as e:
+        raise SystemExit(f"ERROR: the session digests were not saved: {e}") from e    # said on stderr, exit code 1
+
+
 SCHEDULE_TARGETS = ("linux", "macos", "windows", "claude-hook", "antigravity-hook")
 
 
@@ -635,7 +659,7 @@ def main(argv=None) -> int:
         print(json.dumps(cov, ensure_ascii=False) if as_json else AD.format_coverage(cov))
         return 0
     if cmd == "digest":
-        r = run_digest(days, source)
+        r = _digest_or_end(days, source)
         print(json.dumps(r) if as_json else f"digests: {r['new']} new, {r['updated']} updated, {r['unchanged']} unchanged, {r['total']} in the archive")
         return 0
     if cmd in ("report", "run"):
@@ -645,7 +669,7 @@ def main(argv=None) -> int:
                 print(f"fresh: the last run was {age:.1f} days ago (limit {stale_days:g}), nothing to do")
                 return 0
         if cmd == "run":
-            r = run_digest(max(days, 8), source)
+            r = _digest_or_end(max(days, 8), source)
             print(f"digests: {r['new']} new, {r['updated']} updated, {r['total']} in the archive")
             write = True
         md, nums, path = run_report(days, write, coverage=AD.coverage(days))

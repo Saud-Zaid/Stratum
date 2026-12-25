@@ -168,6 +168,26 @@ def main() -> int:
     r = ask(done, {"7/1": jobs()}, ci=CI + "  extra: {runs-on: ubuntu-latest}\n")
     case("C20-a-job-without-a-named-main-step-is-a-failure", 1, ["job extra: MAIN_STEPS"], r)
 
+    # SHW-T112: the Windows tests in parts, a job whose legs have no `os`
+    legs = [f"{job} ({k})" for job in ("test-windows", "test-no-utf8") for k in (1, 2)]
+    steps = [[f"Run the tests {WINDOWS}", "Run the pre-commit hook"]] * 2 + [["Run the tests without UTF-8 mode"]] * 2
+    parts = "jobs:\n" + "".join(
+        f"  {j}: {{strategy: {{matrix: {{part: [1, 2]}}}}}}\n" for j in ("test-windows", "test-no-utf8")
+    )
+
+    def green(without: str = "", skipped: str = "") -> list[dict]:
+        """The four Windows legs, all green; one is missing, or its first main step was skipped."""
+        return [{"name": leg, "status": "completed", "conclusion": "success",
+                 "steps": [{"name": s, "conclusion": "skipped" if leg == skipped and s == main[0] else "success"}
+                           for s in main]}
+                for leg, main in zip(legs, steps, strict=True) if leg != without]
+
+    case("C21-both-parts-of-both-windows-jobs", 0, legs, ask(done, {"7/1": green()}, ci=parts))
+    r = ask(done, {"7/1": green(without=legs[1])}, ci=parts)
+    case("C22-a-part-that-is-not-there", 1, ["FAIL test-windows (2): not in run 7"], r)
+    r = ask(done, {"7/1": green(skipped=legs[0])}, ci=parts)
+    case("C23-a-part-whose-tests-were-skipped", 1, [f"FAIL test-windows (1): step «{tests}»: skipped"], r)
+
     failed = [x for x in R if not x[1]]
     for name, passed, got in R:
         print(("PASS " if passed else "FAIL ") + name + ("" if passed else f" -> {got}"))

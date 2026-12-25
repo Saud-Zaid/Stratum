@@ -70,9 +70,12 @@ def _net_preflight() -> str:
     secs = round(time.time() - t0, 2)
     try:
         logp = Path(os.environ["STRATUM_NET_LOG"]) if os.environ.get("STRATUM_NET_LOG") else Path(__file__).resolve().parent.parent / "state" / "net-preflight.log"   # run_tests points it at a temp file
-        with logp.open("a", encoding="utf-8") as f:
-            f.write(f"{datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\tv4={v4}\tv6={v6}\t{state}\t{secs}s\n")
-    except OSError:
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "schema"))
+        from file_lock import write_run_line
+
+        now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        write_run_line(logp, f"{now}\tv4={v4}\tv6={v6}\t{state}\t{secs}s\n")
+    except (ImportError, OSError):
         pass  # logging must never break the state script (a-4 blast-radius rule)
     print(f"PREFLIGHT\tv4={v4}\tv6={v6}\tstate={state}\t{secs}s")
     return state
@@ -422,6 +425,50 @@ def backup_remote_alert(vault: Path = VAULT) -> list[str]:
     return [f"WARN\tbackup-remote\t{warning}"] if warning else []
 
 
+NOT_BACKED_UP_HOURS = 1
+
+
+def _pushes_alone(vault: Path) -> bool:
+    """The owner lets an agent push without asking, and a plain push of this branch goes to no public repository."""
+    import vault_doctor
+    from owner_settings import owner_word
+    remote = vault_doctor.push_remote(vault, vault_doctor.branch_of(vault))
+    goes_to = [remote, *vault_doctor.push_addresses(vault, remote)]
+    public = vault_doctor.remote_is_public(vault, remote) or any(map(vault_doctor.is_public, goes_to))
+    return owner_word(vault, "push without asking") == "yes" and not public
+
+
+def not_backed_up_alert(vault: Path = VAULT, now: float | None = None) -> list[str]:
+    """SHW-T44: one WARN row when commits of this branch are on no branch of a remote that could be the backup, and the
+    oldest of them is over an hour old, as git knows it without a fetch. A public remote is no backup. Before the first
+    push it never says «push now»: the owner is asked first whether the repository is private (RL-0036), and there is no
+    count, because a cloned vault holds the release's own commits too. Silent without such a remote (`backup-remote` and
+    the doctor speak there), when the owner chose no backup remote, and in a linked worktree, whose branch is merged in
+    the main checkout."""
+    import vault_doctor
+    from owner_settings import owner_word
+    ask = ("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+    folders = vault_doctor.out(vault, *ask).split("\n")
+    if len(folders) != 2 or folders[0] != folders[1] or owner_word(vault, "backup remote") == "none":
+        return []
+    backups = [name for name in vault_doctor.remotes(vault) if not vault_doctor.remote_is_public(vault, name)]
+    if not backups:
+        return []
+    known = [f"--remotes={name}" for name in backups]
+    # rev-list, not log: with log.showSignature set, log writes the state of each signature between the times
+    lines = vault_doctor.out(vault, "rev-list", "--timestamp", "HEAD", "--not", *known).splitlines()
+    times = [int(line.split()[0]) for line in lines]
+    hours = ((time.time() if now is None else now) - min(times)) / 3600 if times else 0
+    if hours <= NOT_BACKED_UP_HOURS:
+        return []
+    if not vault_doctor.out(vault, "for-each-ref", "--count=1", *(f"refs/remotes/{name}" for name in backups)):
+        return ["WARN\tnot-backed-up\tnothing of this vault is in the backup yet: tell the owner now"]
+    many = "1 commit is" if len(times) == 1 else f"{len(times)} commits are"
+    age = f"{hours:.0f} hour{'' if round(hours) == 1 else 's'}" if hours < 48 else f"{hours / 24:.0f} days"
+    act = "push now" if _pushes_alone(vault) else "tell the owner now"
+    return [f"WARN\tnot-backed-up\t{many} not in the backup; the oldest is {age} old: {act}"]
+
+
 FOLDER_CHECK_DAYS = 7   # a path that entered longer ago is counted, not shown
 
 
@@ -605,7 +652,8 @@ def print_local_files() -> None:
 
 def run_default(days: int = 7, full: bool = False):
     alerts = upgrade_alerts() + venv_lock_alert() + ledger_cutover_alert() + backup_stall_alert()
-    alerts += store_backup_alert() + backup_remote_alert() + folder_check_alert() + old_hooks_alert()
+    alerts += store_backup_alert() + backup_remote_alert() + not_backed_up_alert()
+    alerts += folder_check_alert() + old_hooks_alert()
     if alerts:
         print("## upgrade alerts")
         for row in alerts:
@@ -784,13 +832,13 @@ def run_default(days: int = 7, full: bool = False):
         except Exception as e:
             print(f"map unavailable\t{type(e).__name__}: {e}")
         try:
-            import archops   # D12, spec §3.24: integrity at session start and other agents' live signals (RL-0027)
+            import archops   # D12, spec §3.24: integrity at session start and other agents' live signals
             now = datetime.datetime.now().astimezone()
             finds = archops.check(VAULT, now)
             # Mask detailed integrity warnings to one summary line (AD13 M01)
             print(f"integrity: {'ok' if not finds else str(len(finds)) + ' findings'} (run archops check for details)")
             for ad, agent, at, age in archops.signals(VAULT, now):
-                print(f"signal\t{ad}\t{agent} since {at} ({age}h): read the state note again before writing (RL-0027)")
+                print(f"signal\t{ad}\t{agent} since {at} ({age}h): read the state note again before writing")
         except Exception as e:
             print(f"integrity unavailable\t{type(e).__name__}: {e}")
 

@@ -1,6 +1,6 @@
 [project]
 name = "stratum"
-version = "1.0.0b14"
+version = "1.0.0b15"
 description = "Stratum: a vault runtime for AI agents working over Obsidian notes"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -34,7 +34,7 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "stratum_cli"
 
-# The vault's Python code standard (AI-Agent/python-code-standard.md, RL-0034); AI-Agent/scripts/code_gate.py
+# The vault's Python code standard (AI-Agent/python-code-standard.md); AI-Agent/scripts/code_gate.py
 # applies it to new and changed lines in the pre-commit hook. A selected set, not ALL.
 [tool.ruff]
 required-version = "==0.17.6"   # the pin; ruff and code_gate.py refuse any other version

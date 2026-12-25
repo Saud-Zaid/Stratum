@@ -9,7 +9,7 @@ A notes and projects folder your AI agent keeps in order: its changes are checke
 
 Are your notes all over the place, and are you wary of letting an AI near them? Stratum is a ready-made folder (a vault) for your notes and projects that an AI agent keeps in order. An agent is an AI program that can open and change files on your computer. You tell it what you want in plain words; it runs the commands and reads the error messages.
 
-**What it sorts today:** notes in Markdown, which are plain text files whose names end in `.md`. It does not sort Word files, phone notes or photos of paper. You can also start with new notes.
+**What it sorts today:** notes in Markdown, which are plain text files whose names end in `.md`. It does not sort Word files, PDFs, phone notes or photos. Ask the agent to keep a note's pictures beside it. You can also start with new notes.
 
 **What you need:** an AI agent on your computer, which may cost money; a chat on a website is not enough ([details](#what-you-need)).
 
@@ -17,11 +17,11 @@ Are your notes all over the place, and are you wary of letting an AI near them? 
 - **Changes are checked before they are saved.** For the faults [listed below](#why-stratum) the save is refused, and the agent is told what to fix.
 - **Every saved version is kept, on your computer.** The agent saves one at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden folder, `stratum/.git`, so another agent, or an app for Git (the free program that keeps them), can bring them back too. If a task goes wrong halfway, the last saved version still holds every note as it was.
 
-**What it does not do.** The check does not judge what your text says: it catches broken notes, not bad edits; the saved versions are for those. The agent's rules forbid it to skip the check, but it still could. What the agent reads goes to the company that runs it. Your notes and their saved versions are only on this computer: if it is lost, so are they, until you have a backup. For one, copy the whole `stratum` folder to another disk now and then. Or, with a GitHub account, first make a private repository there (an empty online folder that only you can open), then say «Set up a backup on GitHub».
+**What it does not do.** The check does not judge what your text says: it catches broken notes, not bad edits; the saved versions are for those. The agent's rules forbid it to skip the check, but it still could. What the agent reads goes to the company that runs it. Your notes and their saved versions are only on this computer: if it is lost, so are they, until you have a backup. Copy the whole `stratum` folder to another disk now and then. Or, with a GitHub account, first make a private repository there (an empty online folder only you can open), then say «Set up a backup on GitHub».
 
-**Try it with copies.** Your old notes stay exactly where they are. The copies remain plain text files, so leaving means copying them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or in any editor; the agent needs neither.
+**Try it with copies.** Your old notes stay exactly where they are. The copies remain plain text files, so leaving means copying them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or any editor; the agent needs neither.
 
-> **Beta.** `1.0.0-beta.14` passes its tests on Linux, macOS and Windows. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.15` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
@@ -33,13 +33,13 @@ An AI agent that edits your notes is fast, and easy to trust too much: it can br
 - puts an API key (a password for a program), a token or another credential into a note; or
 - hides bidirectional control characters, which make text read differently from how it displays.
 
-Broken links, repeated headings and overlong sections are listed as warnings and do not block.
+Broken links, repeated headings and overlong sections are only warnings.
 
 The agent talks to you in the language and dialect you choose, Arabic included.
 
 ## What you will see
 
-You get seven ready folders (use them or your own) and, in Obsidian, a dashboard, twelve templates and five capture shortcuts. A test, run twice:
+You get seven ready folders (use them or your own) and, in Obsidian, a dashboard, twelve templates and five capture shortcuts. A test, run twice on 2026-12-23:
 
 ```text
 Before                       After
@@ -89,15 +89,15 @@ On Windows run `.\setup.cmd --install-tools` instead (`setup.ps1` alone needs `p
 
 </details>
 
-**Your existing notes** stay where they are. Copy them into `00-Inbox/` or a folder of your own, such as `my-notes`: they need no properties (lines at the top) there, and their links work while file names stay. Then ask the agent to sort them; the old folder is your backup.
+**Your existing notes** stay where they are. Copy them into `00-Inbox/` or a folder of your own, such as `my-notes`: they need no properties there, and links work while file names stay. Then ask the agent to sort them; the old folder is your backup.
 
-**If you use Obsidian,** choose **Open folder as vault** (its word for a notes folder) and pick `stratum`. Do not copy Stratum into a vault, or notes folder, that you already use. Obsidian's settings do not come along; add your plugins from its settings.
+**If you use Obsidian,** choose **Open folder as vault** (its word for a notes folder) and pick `stratum`. Do not copy Stratum into a vault you already use. Obsidian's settings do not come along; add your plugins there.
 
 ## What is inside
 
-The note folders, `AGENTS.md` (the one entry point for any agent), `AI-Agent/` (settings, rules, skills, schema and scripts). See the [user guide](03-Resources/Second-Brain-User-Guide.md).
+The note folders, `AGENTS.md` (the entry point for any agent), `AI-Agent/` (settings, rules, skills, schema and scripts). See the [user guide](03-Resources/Second-Brain-User-Guide.md).
 
-An update keeps your own lines and makes a backup it can undo ([GETTING-STARTED.md](GETTING-STARTED.md), section 8). Sections 9 to 11 cover template packs, code projects and teams.
+[GETTING-STARTED.md](GETTING-STARTED.md) covers updates (section 8), template packs, code projects and teams (9 to 11).
 
 ## Plugins
 
@@ -109,36 +109,36 @@ The agent finds `AGENTS.md` on its own: Claude Code through `CLAUDE.md`, Cursor 
 
 <details><summary>For developers: omp and Goose, and every network call</summary>
 
-omp and Goose have no hook that checks a command before it runs; start them with `omp-guarded` or `goose-guarded` from `AI-Agent/agent-shims/`: a guard then flags git commands outside the session's own repository.
+The check is a git pre-commit hook, for every agent. omp and Goose have no hook for commands; start them with `omp-guarded` or `goose-guarded` from `AI-Agent/agent-shims/`: a guard then warns of git commands outside the session's repository.
 
-**What leaves your machine.** Your notes go wherever your agent sends what it reads: its model provider. Stratum's scripts use the network in these cases ([details](SECURITY.md)).
+**What leaves your machine.** Your agent sends what it reads to its model provider. Stratum's scripts connect in these cases ([details](SECURITY.md)).
 
 By themselves:
 
-- each session start tests the network: it opens and closes a connection to Cloudflare or Google, without sending data;
-- the update check reads GitHub's releases feed once a day, or again if that fails, and sends nothing about your vault; `update check: no` in `AI-Agent/owner.md` stops it;
+- each session start tests the network: it opens and closes a connection to Cloudflare or Google, without sending data; `STRATUM_SKIP_NET=1` stops it;
+- the update check reads GitHub's releases feed once a day, or at the next session if that fails, and sends nothing about your vault; `update check: no` in `AI-Agent/owner.md` stops it;
 - in team mode, the lead's session start reads the team repository.
 
 When you ask or agree:
 
 - setup downloads uv, Python, packages, a tokenizer file and plugins; an update, the release and packages;
-- a backup, a project clone and team mode use the repository you name;
+- a backup, a project clone and team mode use your repository; a backup checks who can read it;
 - a problem report asks GitHub if you are logged in, and is sent only after your yes;
 - [Jev](docs/jev.md), an optional second AI opinion, sends questions to OpenRouter, only with your key.
 
 </details>
 
-Your vault goes online only if you name a private online repository as the `backup remote` in `AI-Agent/owner.md`.
+Your vault is copied online only if you name a private repository as the `backup remote` in `AI-Agent/owner.md`.
 
 ## Getting help
 
 - **Questions and ideas:** open an [issue](https://github.com/Saud-Zaid/Stratum/issues/new/choose) with the *Idea* form, or start a [discussion](https://github.com/Saud-Zaid/Stratum/discussions).
 - **Something broke:** say «Report this problem to Stratum.» Your agent shows you the whole report. After your yes it sends it, or gives you a link. It becomes a public issue under your GitHub account.
-- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) covers install, daily use and updates.
+- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) covers daily use and updates.
 
 ## Contributing and security
 
-To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). Follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
+To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 ## Maintainer
 

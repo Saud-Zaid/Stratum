@@ -6,7 +6,10 @@ Usage: AI-Agent/vault-python AI-Agent/scripts/run_tests-tests.py"""
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -329,6 +332,214 @@ sys.exit(0 if all(seen.values()) else 1)
             time.sleep(0.4)
             seen.append(beat.read_text(encoding="utf-8"))
         return code, seen[0] != seen[1], [x.name for x in left.iterdir()]
+
+    # --- SHW-T112: --part K/N, and a file that runs as several programs (`parts: M`)
+    _REAL = HERE.parents[1]
+    _plan = RT.load_plan(_REAL)
+    _more = [*_plan, *({"path": f"t/{lane}.py", "runner": "direct", "lane": lane, "set": "stratum_core"}
+                       for lane in ("parallel", "serial"))]
+    for _name, _list in (("the-real-list", _plan), ("one-file-more-in-each-lane", _more)):
+        _wrong = [w for n in range(1, 5) for w in RT.lost_or_double(_list, RT.deal(RT.write_out(_list), n))]
+        ok(f"T50-1-to-4-parts-are-the-whole-{_name}", _list and not _wrong, _wrong)
+
+    def tree(*rows: tuple, parts: str = "", many: str = "2") -> Path:
+        """A vault with a test file for each (name, lane, body); `parts` names the one that gets the key `parts`."""
+        root = vault([(f"t/{n}.py", "direct", lane) for n, lane, _ in rows], files={f"t/{n}.py": b for n, _, b in rows})
+        tmp.append(root)
+        if parts:
+            f = root / RT.CLASSIFICATION
+            f.write_text(
+                f.read_text(encoding="utf-8").replace(
+                    f"  - path: t/{parts}.py\n", f"  - path: t/{parts}.py\n    parts: {many}\n"
+                ),
+                encoding="utf-8",
+            )
+        return root
+
+    def ended(r: subprocess.CompletedProcess) -> list[str]:
+        """`STATUS name` of each result line."""
+        return [
+            ln.rsplit(" (", 1)[0]
+            for ln in r.stdout.splitlines()
+            if re.match(r"(PASS|FAIL|SKIP|MISSING|TIMEOUT) .*\(\d", ln)
+        ]
+
+    # condition 2: the check stops a run before the first test. The dealing is replaced by one with a fault.
+    _mark = "import os, pathlib\npathlib.Path(os.environ['VAULT'], 'started').touch()\nimport sys\nsys.exit(0)\n"
+    _two = tree(("a", "parallel", _mark), ("b", "parallel", _mark))
+    _extra = {"path": "t/other.py", "runner": "direct", "lane": "serial", "set": "stratum_core"}
+    _true, _vault = RT.deal, os.environ.get("VAULT")
+    for _name, _fault, _said in (
+        ("loses-a-file", lambda p, n: [[], _true(p, n)[1]], "in no part: t/a.py"),
+        ("gives-a-file-twice", lambda p, n: [p, _true(p, n)[1]], "2 times in the parts: t/b.py"),
+        ("adds-a-file", lambda p, n: [[*_true(p, n)[0], _extra], _true(p, n)[1]], "not in the list: t/other.py"),
+        ("leaves-a-part-empty", lambda p, n: [p, []], "part 2 is empty"),
+    ):
+        _out = io.StringIO()
+        RT.deal, os.environ["VAULT"] = _fault, str(_two)
+        try:
+            with contextlib.redirect_stdout(_out):
+                _code = RT.main(["--part", "1/2"])
+        finally:
+            RT.deal = _true
+            os.environ.pop("VAULT") if _vault is None else os.environ.update(VAULT=_vault)
+        ok(
+            f"T51-a-dealing-that-{_name}-starts-nothing",
+            _code == 1
+            and _said in _out.getvalue()
+            and "PROBLEM" in _out.getvalue()
+            and not (_two / "started").exists(),
+            _out.getvalue(),
+        )
+
+    # the same for the step that writes `parts` out, and for a `parts` that is no number of shares
+    _shares = tree(("a", "parallel", _mark), ("b", "parallel", _mark), parts="a")
+    _true_out, _out = RT.write_out, io.StringIO()
+    RT.write_out, os.environ["VAULT"] = lambda p: _true_out(p)[1:], str(_shares)
+    try:
+        with contextlib.redirect_stdout(_out):
+            _code = RT.main(["--part", "1/2"])
+    finally:
+        RT.write_out = _true_out
+        os.environ.pop("VAULT") if _vault is None else os.environ.update(VAULT=_vault)
+    ok("T51-a-writing-out-that-loses-a-share-starts-nothing", _code == 1 and not (_shares / "started").exists()
+       and "PROBLEM in no part: t/a.py part 1/2" in _out.getvalue(), _out.getvalue())
+    for _many in ("0", "1", "-1", "true", "two"):
+        _odd = tree(("a", "parallel", _mark), ("b", "parallel", _mark), parts="a", many=_many)
+        _runs = [cli(_odd, *_words) for _words in (("--part", "1/2"), ())]
+        ok(f"T51-parts-{_many}-starts-nothing", [r.returncode for r in _runs] == [1, 1]
+           and all("PROBLEM parts: " in r.stdout and "t/a.py" in r.stdout for r in _runs)
+           and not (_odd / "started").exists(), [r.stdout for r in _runs])
+
+    # conditions 3 and 4
+    _four = tree(("a", "parallel", _PASS), ("b", "parallel", _FAIL), ("c", "serial", _PASS), ("d", "serial", _PASS))
+    _runs = [cli(_four, "--part", f"{k}/2") for k in (1, 2)]
+    ok("T52-two-parts-run-every-file-once", sorted(ended(_runs[0]) + ended(_runs[1]))
+       == ["FAIL    t/b.py", "PASS    t/a.py", "PASS    t/c.py", "PASS    t/d.py"], [r.stdout for r in _runs])
+    ok("T53-a-red-file-makes-its-own-part-red", [r.returncode for r in _runs] == [0, 1], [r.returncode for r in _runs])
+    _skip = tree(("a", "parallel", "import sys\nsys.exit(77)\n"), ("b", "parallel", _PASS))
+    _runs = [cli(_skip, "--part", f"{k}/2", "--allow-skip", "t/a.py") for k in (1, 2)]
+    ok(
+        "T54-a-named-skip-of-the-other-part-is-no-problem",
+        [r.returncode for r in _runs] == [0, 0],
+        [r.stdout for r in _runs],
+    )
+    _runs = [cli(_skip, "--part", f"{k}/2", "--allow-skip", "t/b.py") for k in (1, 2)]
+    ok(
+        "T55-each-part-judges-the-skips-itself",
+        [r.returncode for r in _runs] == [1, 1]
+        and "SKIP not allowed: t/a.py" in _runs[0].stdout
+        and "did not skip: t/b.py" in _runs[1].stdout,
+        [r.stdout for r in _runs],
+    )
+    _got = cli(_skip, "--part", "1/2", "--allow-skip", "t/gone.py")
+    ok(
+        "T56-a-named-skip-of-no-list-ends-the-run",
+        _got.returncode == 1 and "not in the list: t/gone.py" in _got.stdout and not ended(_got),
+        _got.stdout,
+    )
+    # condition 5
+    for _bad in ("0/2", "3/2", "1", "1/2/3", "a/b"):
+        _got = cli(_four, "--part", _bad)
+        ok(f"T57-{_bad}-is-no-part", _got.returncode == 2 and not ended(_got), _got.stdout)
+    # condition 6
+    _says = (
+        "import os, pathlib, sys\nname = 'args-' + '-'.join(sys.argv[1:]).replace('/', 'of')\n"
+        "pathlib.Path(os.environ['VAULT'], name).touch()\nsys.exit(0)\n"
+    )
+    _split = tree(("a", "parallel", _PASS), ("big", "parallel", _says), ("z", "parallel", _PASS), parts="big")
+    _runs = [cli(_split, "--part", f"{k}/2") for k in (1, 2)]
+    ok(
+        "T58-a-file-with-parts-runs-as-two-programs",
+        [r.returncode for r in _runs] == [0, 0]
+        and sorted(ended(_runs[0]) + ended(_runs[1]))
+        == ["PASS    t/a.py", "PASS    t/big.py part 1/2", "PASS    t/big.py part 2/2", "PASS    t/z.py"]
+        and sorted(f.name for f in _split.glob("args-*")) == ["args---part-1of2", "args---part-2of2"],
+        [r.stdout for r in _runs],
+    )
+    _got = cli(_split)
+    ok(
+        "T59-without-the-option-it-is-one-with-no-argument",
+        sorted(ended(_got)) == ["PASS    t/a.py", "PASS    t/big.py", "PASS    t/z.py"] and (_split / "args-").exists(),
+        _got.stdout,
+    )
+    (_split / "t/big.py").write_text("import sys\nsys.exit(77)\n", encoding="utf-8")
+    _runs = [cli(_split, "--part", f"{k}/2", "--allow-skip", "t/big.py") for k in (1, 2)]
+    ok("T60-one-allowed-skip-covers-both-shares", [r.returncode for r in _runs] == [0, 0], [r.stdout for r in _runs])
+
+    # condition 7: the shares of every real entry with `parts` name each case once
+    def share_faults(whole: list[str], shares: list[list[str]]) -> list[str]:
+        """What keeps the shares from naming every case exactly once."""
+        joined = [n for s in shares for n in s]
+        return (
+            [f"lost: {n}" for n in whole if n not in joined]
+            + [f"twice: {n}" for n in sorted(set(joined)) if joined.count(n) > 1]
+            + [f"unknown: {n}" for n in joined if n not in whole]
+            + [f"empty: {k}" for k, s in enumerate(shares, 1) if not s]
+        )
+
+    ok("T61-the-comparison-names-a-lost-a-doubled-and-an-empty-share", share_faults(["x", "y"], [["x"], ["x"], []])
+       == ["lost: y", "twice: x", "empty: 3"], share_faults(["x", "y"], [["x"], ["x"], []]))
+    _own = system_temp()
+    _env = dict(os.environ, VAULT=str(_REAL), **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(_own)))
+
+    def names(path: str, *a: str) -> list[str]:
+        """The cases that a test file says it would run."""
+        r = subprocess.run([sys.executable, str(_REAL / path), *a, "--names"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=_env, timeout=120, check=False)
+        return r.stdout.split() if r.returncode == 0 else []
+
+    _shared = [e for e in RT.load_plan(_REAL) if e.get("parts")]
+    ok("T62-an-entry-has-parts", _shared)
+    for _e in _shared:
+        _whole = names(_e["path"])
+        _wrong = share_faults(
+            _whole, [names(_e["path"], "--part", f"{m}/{_e['parts']}") for m in range(1, _e["parts"] + 1)]
+        )
+        ok(
+            f"T63-the-shares-of-{Path(_e['path']).name}-name-every-case-once",
+            _whole and not _wrong,
+            (len(_whole), _wrong[:5]),
+        )
+    ok("T64-asking-for-the-names-leaves-nothing", not list(_own.iterdir()), list(_own.iterdir()))
+
+    # the two guards of a share, on three cases that do nothing: a share that loses a case is never green
+    _short = """import importlib.util, sys
+path, old, new = sys.argv[1:4]
+source = open(path, encoding="utf-8").read()
+if source.count(old) != 1:
+    sys.exit("the text to change is not there once")
+spec = importlib.util.spec_from_loader("local_files", loader=None)
+suite = importlib.util.module_from_spec(spec)
+suite.__file__ = path
+sys.modules["local_files"] = suite
+exec(compile(source.replace(old, new), path, "exec"), suite.__dict__)
+def one(results): results.append(("one", True, ""))
+def two(results): results.append(("two", True, ""))
+def three(results): results.append(("three", True, ""))
+suite.CASES[:] = [one, two, three]
+suite.ABSENT, suite.make_base, suite.open_the_door = [], lambda: None, lambda: lambda: None
+suite.attempt = lambda case, results: case(results)
+sys.argv = ["local_files", "--part", "1/2"]
+sys.exit(suite.main())
+"""
+    _suite = "AI-Agent/scripts/privacy_local-tests.py"
+    for _what, _old, _new, _want in (
+        ("a-whole-share-is-green", "for c in chosen for own", "for c in chosen for own", (0, "PART 1/2: 2 of 3 cases")),
+        ("a-share-that-starts-a-case-less-is-red", "for c in chosen for own", "for c in chosen[1:] for own",
+         (1, "PART 1/2: 1 of 3 cases")),
+        ("a-share-that-starts-none-is-red", "for c in chosen for own", "for c in [] for own",
+         (1, "PART 1/2: 0 of 3 cases")),
+        ("shares-that-lose-a-case-are-red", "CASES[m::many]", "CASES[m:2:many]",
+         (1, "no case to run, or a case lost")),
+        ("shares-that-double-a-case-are-red", "CASES[m::many]", "CASES[0 if m else m::1]",
+         (1, "no case to run, or a case lost")),
+    ):  # fmt: skip
+        _run = subprocess.run([sys.executable, "-c", _short, str(_REAL / _suite), _old, _new], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=120, check=False,
+                              env={**_env, "PYTHONPATH": str(_REAL / "AI-Agent/scripts")})  # fmt: skip
+        _got = (_run.returncode, (_run.stdout.splitlines() or [""])[0])
+        ok(f"T65-{_what}", _got == _want, (_got, _run.stderr[-300:]))
 
     if os.name == "nt":
         print("SKIP T40: Windows ends a program without a signal")

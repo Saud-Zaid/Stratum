@@ -104,6 +104,55 @@ install_uv() {
   rm -f "$installer"
 }
 
+# Say what this run downloads, before the first download. The texts are in one list; a part that is here already is left
+# out. Each look works without a network and prints nothing; one that cannot run counts as not here. The body is a
+# subshell, and the call has its own `||`: a fault in here is said in one line and never ends setup.
+list=AI-Agent/config/setup-downloads.txt
+no_list="setup: $list is missing or not complete, so setup cannot list every download."
+say_downloads() (
+  parts='' found=''
+  if find_uv; then
+    if ! uv -q --no-cache --no-python-downloads python find --system >/dev/null 2>&1; then parts=' python'; fi
+    if [ -n "$repair" ] || ! uv sync --locked --no-dev --no-editable --check --offline >/dev/null 2>&1; then
+      parts="$parts packages"
+    fi
+  elif [ -n "$install" ]; then
+    parts=' uv python packages'
+  else
+    exit 0   # setup stops below and downloads nothing
+  fi
+  if ! PYTHONPATH="AI-Agent/scripts" .venv/bin/python -B -c \
+    "import sys; from _vaultlib import o200k_cached; sys.exit(not o200k_cached())" >/dev/null 2>&1; then
+    parts="$parts tokenizer"
+  fi
+  if [ -f .obsidian/plugins.lock.json ] && ! VAULT="$(pwd)" PYTHONUTF8=1 .venv/bin/python -B \
+    AI-Agent/scripts/install_plugins.py --check >/dev/null 2>&1; then
+    parts="$parts plugins"
+  fi
+  if [ -z "$parts" ]; then exit 0; fi
+  if [ -f "$list" ] && [ -r "$list" ]; then
+    cr=$(printf '\r')
+    while IFS='|' read -r key _ text || [ -n "$key" ]; do
+      text=${text%"$cr"}
+      case "$key" in head | uv | python | packages | tokenizer | plugins) ;; *) continue ;; esac
+      if [ -z "$text" ]; then continue; fi
+      found="$found $key"
+      if [ "$key" = head ]; then echo "$text"; fi
+      case "$parts " in *" $key "*) echo "  $text" ;; esac
+    done < "$list"
+  fi
+  for key in head uv python packages tokenizer plugins; do
+    case "$found " in
+      *" $key "*) ;;
+      *)
+        echo "$no_list"
+        break
+        ;;
+    esac
+  done
+)
+if [ -z "$check" ]; then say_downloads || echo "$no_list"; fi
+
 if ! find_uv && [ -n "$install" ] && [ -z "$check" ]; then
   install_uv || echo "STOP [uv-install-failed] setup: uv's installer did not finish (see above)" >&2
 fi

@@ -659,12 +659,21 @@ def l13_no_list_and_no_git() -> None:
     ok("L13-no-git", "local" not in rep and f"in {JOB}" in text, rep)
 
 
+OTHER_FORMS = (
+    b'{"attachments": []}',
+    b'{"seen": []}',
+    b'{"waits": {"a": 1}}',
+    b'{"gone": {"a": "x"}}',
+    b'{"freed": []}',
+)
+
+
 @local_case
 def l14_what_cannot_be_read_stops_the_move() -> None:
     v = local_vault("l14")
     states = v.root / ".git/stratum-local/state.json"
     good = states.read_bytes()
-    for n, bad in enumerate((b"{not json", b"[1]", b'{"attachments": []}')):
+    for n, bad in enumerate((b"{not json", b"[1]", b"", *OTHER_FORMS)):
         states.write_bytes(bad)
         same_refusal(v, f"L14-state-{n}", WORK, JOB, "state.json", "privacy_local.py list", flags=())
     states.write_bytes(good)

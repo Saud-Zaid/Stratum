@@ -26,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import decision_ledger as dl
+import file_lock as fl
 
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import _vaultlib as vaultlib
@@ -211,13 +212,14 @@ def test_two_processes() -> None:
     ok("C4-cache-holds-400-rows", len(rows) == 400 and sorted(r["id"] for r in rows) == list(range(1, 401)), len(rows))
 
 
-# Windows' two steps of an append, made slow: to the end of the file first, then the write. Where fcntl is there, it is
-# hidden from the ledger and a stand-in for msvcrt does what its page says: it locks bytes from the current position.
-WINDOWS = """
-import errno, os, sys, time, types
+# Windows' two steps of an append, made slow: to the end of the file first, then the write. It covers the calls of `os`
+# and an `open` for appending, so a writer without a lock loses rows in both ways.
+TWO_STEPS = """
+import builtins, errno, io, os, sys, time, types
 sys.path.insert(0, sys.argv[1])
 import decision_ledger as dl
-real_open, real_write, appends = os.open, os.write, set()
+import file_lock as fl
+real_open, real_write, real_io, appends = os.open, os.write, io.open, set()
 def two_step_open(path, flags, *more, **named):
     fd = real_open(path, flags & ~os.O_APPEND, *more, **named)
     (appends.add if flags & os.O_APPEND else appends.discard)(fd)
@@ -227,16 +229,31 @@ def two_step_write(fd, data):
         os.lseek(fd, 0, os.SEEK_END)
         time.sleep(0.005)
     return real_write(fd, data)
-os.open, os.write = two_step_open, two_step_write
-if dl.fcntl is not None:
-    unix, dl.fcntl = dl.fcntl, None
+class TwoSteps(io.FileIO):
+    def write(self, data):
+        self.seek(0, os.SEEK_END)
+        time.sleep(0.005)
+        return super().write(data)
+def two_step_io(file, mode="r", *more, **named):
+    if "a" not in mode:
+        return real_io(file, mode, *more, **named)
+    raw = io.BufferedWriter(TwoSteps(real_open(file, os.O_WRONLY | os.O_CREAT, 0o644), "w"))
+    return raw if "b" in mode else io.TextIOWrapper(raw, encoding=named.get("encoding"))
+os.open, os.write, io.open, builtins.open = two_step_open, two_step_write, two_step_io, two_step_io
+"""
+
+# The same, and where fcntl is there, it is hidden from the lock and a stand-in for msvcrt does what its page says: it
+# locks bytes from the current position.
+WINDOWS = TWO_STEPS + """
+if fl.fcntl is not None:
+    unix, fl.fcntl = fl.fcntl, None
     def locking(fd, mode, count):
         at = os.lseek(fd, 0, os.SEEK_CUR)
         try:
             unix.lockf(fd, unix.LOCK_UN if mode == 0 else unix.LOCK_EX | unix.LOCK_NB, count, at)
         except BlockingIOError:
             raise PermissionError(errno.EACCES, "locked by another process") from None
-    dl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
+    fl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
 """
 
 
@@ -256,12 +273,39 @@ def test_two_processes_on_windows() -> None:
     ok("C6-windows-no-row-lost", len(lines) == 80 and len(titles) == 80, (len(lines), len(titles)))
 
 
+def two_writers(name: str, prelude: str, lines: int = 40) -> tuple[list[int], list[str]]:
+    """Two processes that write rows into one ledger file at once: their exit codes and the lines that are there."""
+    d = case_dir(name)
+    db = d / "decision-ledger.sqlite3"
+    env = dict(os.environ, STRATUM_LEDGER_WRITER="same-host")
+    args = [sys.executable, "-c", prelude + APPENDER, str(HERE), str(db)]
+    procs = [subprocess.Popen([*args, tag, str(lines)], env=env, stderr=subprocess.PIPE) for tag in ("p", "q")]
+    for p in procs:
+        p.communicate(timeout=600)
+    return [p.returncode for p in procs], jsonl_lines(d / "ledger" / "same-host.jsonl")
+
+
+def test_flock_is_needed() -> None:
+    """Linux appends in one step, so no row is lost there without a lock and no test would miss it. With the two steps,
+    the lock keeps all 80 rows, and the same run with a flock that does nothing loses some."""
+    if fl.fcntl is None:
+        return
+    codes, lines = two_writers("flock", TWO_STEPS)
+    titles = set(re.findall(r'"title":"([pq]-\d+)"', "\n".join(lines)))
+    whole = codes == [0, 0] and len(lines) == len(titles) == 80
+    ok("C14-two-writers-under-flock-lose-no-row", whole, (codes, len(titles)))
+    # the writer's own file is locked too, so the control takes away both locks
+    _, lines = two_writers("flock-gone", TWO_STEPS + "fl.fcntl.flock = lambda *_: None\n")
+    titles = set(re.findall(r'"title":"([pq]-\d+)"', "\n".join(lines)))
+    ok("C15-and-without-flock-rows-are-lost", len(titles) < 80, len(titles))
+
+
 def add_row(f: Path) -> None:
-    dl._write_line(f, '{"b":2}\n')
+    fl.write_line(f, '{"b":2}\n')
 
 
 def hold_only(f: Path) -> None:
-    with dl._locked(f):
+    with fl.locked(f):
         pass
 
 
@@ -280,16 +324,16 @@ def windows_lock(
         if mode != 0 and answers and (code := answers.pop(0)):
             raise OSError(code, "no lock")
 
-    saved = {k: getattr(dl, k, None) for k in ("fcntl", "msvcrt")}
-    dl.fcntl = None
-    dl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
+    saved = {k: getattr(fl, k, None) for k in ("fcntl", "msvcrt")}
+    fl.fcntl = None
+    fl.msvcrt = types.SimpleNamespace(LK_UNLCK=0, LK_LOCK=1, LK_NBLCK=2, locking=locking)
     try:
         action(f)
     except OSError as e:
         came_out = e
     finally:
         for k, v in saved.items():
-            setattr(dl, k, v)
+            setattr(fl, k, v)
     return calls, f.read_bytes(), came_out
 
 
@@ -310,8 +354,8 @@ def test_windows_lock() -> None:
 
 def test_windows_lock_that_stays_held() -> None:
     """The wait has an end, so the first command of a session can say what is wrong and go on."""
-    saved = getattr(dl, "_WINDOWS_LOCK_LIMIT", None)
-    dl._WINDOWS_LOCK_LIMIT = 0.05
+    saved = fl._WINDOWS_LOCK_LIMIT
+    fl._WINDOWS_LOCK_LIMIT = 0.05
     try:
         _, got, came_out = windows_lock("lock-held", [errno.EACCES] * 300)
         plain = isinstance(came_out, TimeoutError) and "nothing was written" in str(came_out)
@@ -326,7 +370,7 @@ def test_windows_lock_that_stays_held() -> None:
         warned = len(rows) == 1 and rows[0].startswith("WARN\tledger\t") and "still locked" in rows[0]
         ok("C13-state-warns-of-a-held-lock-and-goes-on", warned and came_out is None, (rows, came_out))
     finally:
-        dl._WINDOWS_LOCK_LIMIT = saved
+        fl._WINDOWS_LOCK_LIMIT = saved
 
 
 READER = """
@@ -758,7 +802,10 @@ def test_two_programs_rotate_together() -> None:
     for n in range(5):
         d = case_dir(f"archive-race-{n}")
         args = [sys.executable, "-c", ROTATOR, str(HERE), str(d / "injection-log.jsonl")]
-        pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+        pipes = {
+            "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+            "text": True, "encoding": "utf-8", "errors": "replace",
+        }
         procs = [subprocess.Popen([*args, tag, "400"], **pipes) for tag in "pq"]
         for p in procs:
             p.stdout.readline()
@@ -771,6 +818,114 @@ def test_two_programs_rotate_together() -> None:
     ok("INJ7-two-programs-that-rotate-together-lose-no-row", (lost, broken) == (0, []), (lost, broken[:1]))
 
 
+INJECTOR = """
+import json, sys
+from pathlib import Path
+dl.VAULT, dl.INJECTION_LOG = Path(sys.argv[2]), Path(sys.argv[2]) / "injection-log.jsonl"
+print("ready", flush=True)
+sys.stdin.readline()
+for i in range(40):
+    dl.append_injection_log(sys.argv[3], "decision", 1, "declared", i=f"{sys.argv[3]}-{i}")
+"""
+
+
+def injected(d: Path, prelude: str, cap: int) -> tuple[list[object], int, list[str]]:
+    """Two processes, 40 rows each through append_injection_log: the rows that are there, how many lines are broken, and
+    what the two said on stderr."""
+    (d / "AI-Agent").mkdir()
+    baseline = json.dumps({"metrics": {"s16_max_log_lines": cap}})
+    (d / "AI-Agent" / "g06_baseline.json").write_text(baseline, encoding="utf-8")
+    first = json.dumps({"kind": dl.STATIC_CHILDHOOD_KIND, "i": "first"})
+    (d / "injection-log.jsonl").write_text(first + "\n", encoding="utf-8")
+    pipes = {
+        "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "text": True, "encoding": "utf-8", "errors": "replace",
+    }
+    args = [sys.executable, "-c", prelude + INJECTOR, str(HERE), str(d)]
+    procs = [subprocess.Popen([*args, tag], **pipes) for tag in "pq"]
+    for p in procs:
+        p.stdout.readline()
+    for p in procs:
+        p.stdin.write("go\n")
+        p.stdin.flush()
+    said = [e for p in procs if (e := p.communicate(timeout=300)[1])]
+    rows, broken = [], 0
+    for f in d.glob("injection-log*.jsonl"):
+        for x in jsonl_lines(f):
+            try:
+                rows.append(json.loads(x)["i"])
+            except ValueError:
+                broken += 1
+    return [i for i in rows if i != "first"], broken, said
+
+
+def test_injection_log_with_two_programs() -> None:
+    """80 rows from two programs are all there, once each: in one log, and over the archives of a small cap."""
+    want = sorted(f"{t}-{i}" for t in "pq" for i in range(40))
+    for name, cap in (("INJ8-two-programs-lose-no-row", 999), ("INJ9-nor-while-the-log-rotates", 10)):
+        rows, broken, said = injected(case_dir(name), WINDOWS if os.name == "nt" else TWO_STEPS, cap)
+        ok(name, sorted(rows) == want and not broken and not said, (len(rows), len(set(rows)), broken, said[:1]))
+
+
+def test_injection_lock_is_taken_once() -> None:
+    """An append that rotates does not wait for the lock that it holds, and the rotation works when called alone."""
+    d = case_dir("injection-once")
+    (d / "AI-Agent").mkdir()
+    (d / "AI-Agent" / "g06_baseline.json").write_text('{"metrics": {"s16_max_log_lines": 2}}', encoding="utf-8")
+    saved = {k: getattr(dl, k) for k in ("VAULT", "INJECTION_LOG", "_INJECTION_LOCK_LIMIT")}
+    dl.VAULT, dl.INJECTION_LOG, dl._INJECTION_LOCK_LIMIT = d, d / "injection-log.jsonl", 0.2
+    raised = None
+    try:
+        for i in range(3):
+            dl.append_injection_log("s", "decision", 1, "declared", i=i)
+        alone = dl.rotate_injection_log(dl.INJECTION_LOG, cap=1)
+    except OSError as e:
+        raised = e
+    finally:
+        for k, v in saved.items():
+            setattr(dl, k, v)
+    got = injection_rows(d)
+    kept = not raised and sorted(sum(got.values(), [])) == [0, 1, 2]
+    ok("INJ10-a-rotating-append-does-not-wait-for-itself", kept, (raised, got))
+    ok("INJ11-the-rotation-alone-works", raised is None and got.get(alone.name) == [2], (raised, got))
+    ok("INJ12-the-lock-file-stays", (d / "injection-log.jsonl.lock").is_file(), sorted(p.name for p in d.iterdir()))
+
+
+HELD = """
+import errno, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import decision_ledger as dl
+import file_lock as fl
+dl.INJECTION_LOG, dl._INJECTION_LOCK_LIMIT = Path(sys.argv[2]), 0.3
+def cannot_lock(fd):
+    raise OSError(errno.ENOLCK, "no locks here")
+if sys.argv[3] == "cannot":
+    fl._try_lock = cannot_lock
+dl.append_injection_log("s", "decision", 1, "declared", i=1)
+"""
+
+
+def test_injection_log_whose_lock_stays_held() -> None:
+    """A program that cannot get the lock ends with an error that names the log, and writes nothing. On a drive that
+    cannot lock it says so in one line and writes as it did before."""
+    d = case_dir("injection-held")
+    log = d / "injection-log.jsonl"
+
+    def run(lock: str) -> tuple[int, list[str]]:
+        args = [sys.executable, "-c", HELD, str(HERE), str(log), lock]
+        r = subprocess.run(args, check=False, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        return r.returncode, r.stderr.strip().splitlines() or [""]
+
+    with fl.locked(d / "injection-log.jsonl.lock"):
+        code, said = run("held")
+    plain = "injection-log.jsonl is still locked" in said[-1] and "nothing was written" in said[-1]
+    ok("INJ13-a-held-lock-is-an-error-that-names-the-log", code and plain and not log.exists(), (code, said[-1]))
+    code, said = run("cannot")
+    one = len(said) == 1 and "without a lock" in said[0] and injection_rows(d) == {log.name: [1]}
+    ok("INJ14-a-drive-without-locks-is-said-in-one-line", code == 0 and one, (code, said[-3:]))
+
+
 def test_no_pread() -> None:
     """Windows has no os.pread: an append to a file without its last newline must still work there."""
     f = case_dir("no-pread") / "w.jsonl"
@@ -779,7 +934,7 @@ def test_no_pread() -> None:
     if saved is not None:
         del os.pread
     try:
-        dl._write_line(f, '{"b":2}\n')
+        fl.write_line(f, '{"b":2}\n')
         got = f.read_bytes()
     except AttributeError as e:
         got = repr(e).encode()
@@ -793,11 +948,15 @@ for _t in (
     test_archive_name_that_is_taken,
     test_archive_move_that_fails,
     test_two_programs_rotate_together,
+    test_injection_log_with_two_programs,
+    test_injection_lock_is_taken_once,
+    test_injection_log_whose_lock_stays_held,
     test_no_pread,
     test_paths_and_writer,
     test_two_machines,
     test_two_processes,
     test_two_processes_on_windows,
+    test_flock_is_needed,
     test_windows_lock,
     test_windows_lock_that_stays_held,
     test_ensure_built_race,

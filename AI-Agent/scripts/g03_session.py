@@ -27,6 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _vaultlib import VAULT, force_utf8_stdio
 from g07_tokens import tokens_of
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "schema"))
+from file_lock import read_open, write_run_line
+
 STATE = Path(__file__).resolve().parent / "state.py"
 HANDOFF = VAULT / "AI-Agent" / "handoff.md"
 MEMLOG = VAULT / "AI-Agent" / "state" / "session-memory.jsonl"
@@ -100,10 +103,12 @@ def warmstart() -> dict:
 
 def _memlog_rows(session: str) -> list[dict]:
     """Rows of this session from the memory log; a missing file or a damaged line is skipped, never fatal."""
-    if not MEMLOG.is_file():
-        return []
+    return _rows_in(MEMLOG.read_bytes(), session) if MEMLOG.is_file() else []
+
+
+def _rows_in(data: bytes, session: str) -> list[dict]:
     rows = []
-    for line in MEMLOG.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         try:
             r = json.loads(line)
         except ValueError:
@@ -132,12 +137,15 @@ class SessionMem:
         self._loads: dict[str, int] = {}
 
     def mark(self, path: str, tokens: int = 0) -> None:
-        n = sum(1 for r in _memlog_rows(self.session) if r.get("file") == path) + 1   # the log is the cross-process count
-        self._loads[path] = n
-        MEMLOG.parent.mkdir(parents=True, exist_ok=True)
-        with open(MEMLOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"session": self.session, "file": path, "n": n,
-                                "tokens": tokens}) + "\n")
+        self._loads[path] = self._loads.get(path, 0) + 1   # stands when the log stays held and the line is left out
+
+        def counted(fd: int) -> str:
+            """The log is the count across programs, so it is read and written under one lock."""
+            n = sum(1 for r in _rows_in(read_open(fd), self.session) if r.get("file") == path) + 1
+            self._loads[path] = n
+            return json.dumps({"session": self.session, "file": path, "n": n, "tokens": tokens}) + "\n"
+
+        write_run_line(MEMLOG, counted)
 
     def check(self, path: str) -> bool:
         return path in self._loads

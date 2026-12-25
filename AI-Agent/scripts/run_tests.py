@@ -4,7 +4,7 @@
 
 Usage: python AI-Agent/scripts/run_tests.py [--set core|all] [--lane parallel|serial|all] [--jobs N] [--timeout S]
                                             [--only SUBSTRING] [--list] [--temp-check] [--allow-skip PATH ...]
-                                            [--text-defaults cp1252]
+                                            [--text-defaults cp1252] [--part K/N]
 
 The default set is `stratum_core`: the tests that ship with a release. A `parallel` lane runs concurrently, a `serial`
 lane runs one file at a time afterwards (tests that touch shared state). A `probe_cli` entry is a probe tool, not a test:
@@ -13,19 +13,21 @@ root, with the environment as it is (VAULT, TIKTOKEN_CACHE_DIR, ...) and a temp 
 what a test leaves there is counted on its line and removed. A test's line comes when it ends, with the output of one
 that failed; one that passes its time limit is ended together with the programs it started. Exit code 0 only when every
 selected test passes; a test that exits 77 reports SKIP (its inputs are not in this tree). A selection with no test in
-it exits 1.
+it exits 1. With --part only the K-th of N parts of the list runs, and an entry with `parts: M` runs as M programs.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -93,7 +95,69 @@ def load_plan(root: Path, which: str = "core", lane: str = "all", only: str = ""
             if only and only not in e["path"]:
                 continue
             plan.append({"path": e["path"], "runner": e.get("runner", "direct"), "lane": e.get("lane", "serial"), "set": key})
+            if "parts" in e:
+                plan[-1]["parts"] = e["parts"]
     return plan
+
+
+def bad_parts(plan: list[dict]) -> list[str]:
+    """A line for each entry whose `parts` is no whole number of 2 or more."""
+    return [f"parts: {e['parts']!r} is no whole number of 2 or more: {e['path']}" for e in plan
+            if "parts" in e and (type(e["parts"]) is not int or e["parts"] < 2)]
+
+
+def write_out(plan: list[dict]) -> list[dict]:
+    """The plan with an entry that has `parts: M` written out as its M shares, one after the other."""
+    out = []
+    for e in plan:
+        many = e.get("parts", 0)
+        out += [{**e, "share": f"{m}/{many}"} for m in range(1, many + 1)] or [e]
+    return out
+
+
+def deal(plan: list[dict], number: int) -> list[list[dict]]:
+    """The plan in `number` parts, each lane dealt out by place: a new test file lands in a part by itself."""
+    lanes: dict[bool, list[dict]] = {True: [], False: []}
+    for e in plan:
+        lanes[e["lane"] == "parallel"].append(e)
+    return [[e for lane in lanes.values() for e in lane[k::number]] for k in range(number)]
+
+
+def name_of(entry: dict) -> str:
+    """The path of an entry or a result, with its share when the file runs as several programs."""
+    return entry["path"] + (f" part {entry['share']}" if entry.get("share") else "")
+
+
+def lost_or_double(plan: list[dict], parts: list[list[dict]]) -> list[str]:
+    """What keeps the parts from being exactly the whole list, one line for each fault. `plan` is the list as the file
+    holds it: write_out is one of the steps that this check guards, so its result is no measure."""
+    shares = [f"{e['path']} part {m}/{e['parts']}" for e in plan if "parts" in e for m in range(1, e["parts"] + 1)]
+    want = Counter(shares + [e["path"] for e in plan if "parts" not in e])
+    have = Counter(name_of(e) for p in parts for e in p)
+    found = [f"listed {n} times: {name}" for name, n in want.items() if n > 1]
+    found += [f"in no part: {name}" for name in want if name not in have]
+    found += [f"in a part and not in the list: {name}" for name in have if name not in want]
+    found += [f"{n} times in the parts: {name}" for name, n in have.items() if n > 1 and want[name] == 1]
+    return found + [f"part {k} is empty" for k, p in enumerate(parts, 1) if not p]
+
+
+def part_of(text: str) -> tuple[int, int]:
+    """`2/3` as (2, 3)."""
+    m = re.fullmatch(r"([1-9][0-9]?)/([1-9][0-9]?)", text)
+    if not m or int(m[1]) > int(m[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a part such as 1/2")
+    return int(m[1]), int(m[2])
+
+
+def take_part(plan: list[dict], part: tuple[int, int], allowed: list[str]) -> tuple[list[dict], list[str]]:
+    """(the entries of this part, what forbids the run): all parts are built and checked before a test starts."""
+    whole, (mine, number) = write_out(plan), part
+    parts = deal(whole, number)
+    for k, p in enumerate(parts, 1):
+        print(f"PART {k}/{number}: {len(p)} of {len(whole)} entries{' (this run)' if k == mine else ''}")
+    listed = {e["path"] for e in plan}
+    unknown = [f"--allow-skip names a file that is not in the list: {p}" for p in allowed if p not in listed]
+    return parts[mine - 1], lost_or_double(plan, parts) + unknown
 
 
 def _tail(out: str) -> str:
@@ -176,7 +240,8 @@ def _run_file(command: list[str], root: Path, env: dict, timeout: float) -> tupl
 def run_one(root: Path, entry: dict, timeout: float, python: str | None = None, env: dict | None = None) -> dict:
     """PASS / FAIL / TIMEOUT / MISSING / SKIP for one entry. The mother-only set may be absent from a release tree."""
     path = root / entry["path"]
-    res = {"path": entry["path"], "lane": entry["lane"], "seconds": 0.0, "tail": ""}
+    share = entry.get("share", "")
+    res = {"path": entry["path"], "share": share, "lane": entry["lane"], "seconds": 0.0, "tail": ""}
     res.update(left=0, folder="", note="")
     if entry["runner"] not in RUNNABLE:
         return {**res, "status": "SKIP", "probe": True, "tail": f"runner {entry['runner']} is a probe, not a test"}
@@ -184,7 +249,8 @@ def run_one(root: Path, entry: dict, timeout: float, python: str | None = None, 
         return {**res, "status": "SKIP" if entry["set"] != "stratum_core" else "MISSING", "tail": "file not found"}
     t0 = time.perf_counter()
     env = env or dict(os.environ, VAULT=str(root))
-    code, out = _run_file([python or sys.executable, str(path)], root, env, timeout)
+    command = [python or sys.executable, str(path), *(["--part", share] if share else [])]
+    code, out = _run_file(command, root, env, timeout)
     status = {None: "TIMEOUT", 0: "PASS", 77: "SKIP"}.get(code, "FAIL")   # 77: the test says its inputs are not here
     res.update(status=status, seconds=round(time.perf_counter() - t0, 1), tail=_tail(out))
     return res
@@ -266,7 +332,8 @@ def run_plan(root: Path, plan: list[dict], jobs: int = 4, timeout: float = 280.0
 def result_line(r: dict) -> str:
     """One test file's line: status, path, seconds, and what it left in its temp folder."""
     left = f", left {r['left']} in its temp folder" if r["left"] else ""
-    return f"{r['status']:7} {r['path']} ({r['seconds']}s){left}" + (f", not removed: {r['note']}" if r["note"] else "")
+    stays = f", not removed: {r['note']}" if r["note"] else ""
+    return f"{r['status']:7} {name_of(r)} ({r['seconds']}s){left}{stays}"
 
 
 def skip_problems(results: list[dict], allowed: list[str]) -> list[str]:
@@ -292,21 +359,21 @@ def print_result(r: dict) -> None:
     """A test file's line, and its output when it failed; flushed, so the log of a run that is stopped holds it."""
     print(result_line(r), flush=True)
     if r["status"] in FAILED:
-        print(f"--- {r['status']} {r['path']}\n{r['tail']}\n---", flush=True)
+        print(f"--- {r['status']} {name_of(r)}\n{r['tail']}\n---", flush=True)
 
 
 def print_end(results: list[dict]) -> None:
     """The names of the files that failed once more, since their lines are far up, and what the files left behind."""
     for r in results:
         if r["status"] in FAILED:
-            print(f"NOT PASSED {r['path']}: {r['status']}")
+            print(f"NOT PASSED {name_of(r)}: {r['status']}")
     print(f"TEMP {sum(1 for r in results if r['left'])} test file(s) left something in their temp folder")
 
 
 def problems_of(args: argparse.Namespace, results: list[dict], before: set[str]) -> list[str]:
     """What fails the run beside a failed test: no test at all, a skip nobody named, a new name in the temp folder."""
     found = [] if any(not r.get("probe") for r in results) else ["this selection has no test in it"]
-    if args.allow_skip:
+    if args.judge_skips:
         found += skip_problems(results, args.allow_skip)
         if any(r.get("probe") for r in results):
             print("the SKIP of a probe tool is not a test file's: it does not count for --allow-skip")
@@ -335,12 +402,24 @@ def main(argv: list[str] | None = None) -> int:
                     help="a test file that has to skip, by its whole path (repeatable); any other skip then fails")
     ap.add_argument("--text-defaults", choices=["cp1252"], default="",
                     help="run the tests with the text defaults of a Windows console without UTF-8 mode")
+    ap.add_argument("--part", type=part_of, metavar="K/N",
+                    help="run the K-th of N parts of the list, dealt by place; checks the parts first")
     args = ap.parse_args(argv)
     root = Path(os.environ.get("VAULT") or VAULT)
     plan = load_plan(root, args.which, args.lane, args.only)
+    args.judge_skips = bool(args.allow_skip)   # also in a part that holds none of the named files
+    wrong = bad_parts(plan)
+    if args.part and not wrong:
+        plan, wrong = take_part(plan, args.part, args.allow_skip)
+    if wrong:
+        print("\n".join(f"PROBLEM {line}" for line in wrong))
+        return 1
+    if args.part:
+        here = {e["path"] for e in plan}
+        args.allow_skip = [p for p in args.allow_skip if p in here]   # the rest is for the other parts to judge
     if args.list:
         for e in plan:
-            print(f"{e['lane']:8} {e['runner']:17} {e['path']}")
+            print(f"{e['lane']:8} {e['runner']:17} {name_of(e)}")
         print(f"RUN-TESTS plan {len(plan)}")
         return 0
     before = _temp_names()

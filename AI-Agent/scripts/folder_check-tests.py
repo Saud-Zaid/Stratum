@@ -11,6 +11,7 @@ property check of the real audit), and every git call runs without GIT_*.
 script directly. The cases run side by side, each in its own repository.
 Usage: folder_check-tests"""
 
+import hashlib
 import json
 import os
 import re
@@ -37,41 +38,30 @@ from _vaultlib import (  # noqa: E402
 )
 
 scrub_git_env()  # a hook's GIT_DIR / GIT_INDEX_FILE must not reach the scratch repositories
+os.environ.pop("OBSIDIAN_GIT", None)  # the plugin's backup sets it, and the hook that runs this suite hands it on
 import folder_check as F  # noqa: E402
 import privacy_local as PRIVACY  # noqa: E402
 
 PY = Path(sys.executable).as_posix()
 WINDOWS = os.name == "nt"
-ENV = {k: v for k, v in os.environ.items() if k not in ("VAULT", "OBSIDIAN_GIT")}
+ENV = {k: v for k, v in os.environ.items() if k != "VAULT"}
 KEEP = "keep it if the project needs it; nothing needs to move"
 BACKUP = "Obsidian backup, not refused"
 OWNERS = "If the owner made this project, leave it as it is and tell the owner"
 TMP = Path(tempfile.mkdtemp(prefix="fc-")).resolve()
 
 
-def release_hooks(root: Path, scratch: Path) -> tuple:
-    """(the member hooks of this release, the names of those that are not here): the overlay in the mother vault, else
-    .githooks. Where a member edited the hook or its library, the release's file is the one the update put aside."""
-    overlay, own = root / "AI-Agent/release-overlay/.githooks", root / ".githooks"
-    if overlay.is_dir():
-        return overlay, []
-    hooks, absent = scratch / "release-hooks", []
-    shutil.copytree(own, hooks)
-    step = PRIVACY.CALLS % PRIVACY.HOOKS["pre-commit"]
-    for name in ("pre-commit", PRIVACY.LIBRARY):
-        file, parked = hooks / name, root / f".vault-release/conflicts/.githooks/{name}.upstream"
-        text = PRIVACY.raw_text(file) if file.is_file() else ""
-        if PRIVACY.LIBRARY_GUARD in text if name == PRIVACY.LIBRARY else PRIVACY.surely_reached(text, step):
-            continue
-        if parked.is_file():
-            shutil.copyfile(parked, file)
-            file.chmod(0o755)
-        else:
-            absent.append(name)
-    return hooks, absent
+HOOK_FILES = ("pre-commit", PRIVACY.LIBRARY)  # what the cases here run
 
 
-OVERLAY_HOOKS, ABSENT = release_hooks(HERE.parents[1], TMP)
+def release_hooks(root: Path, folder: Path) -> tuple:
+    """(the hooks of this release that the cases use and that are not here, those that are not of this release)."""
+    absent, in_place = PRIVACY.copy_release_hooks(root, folder)
+    return [n for n in absent if n in HOOK_FILES], [n for n in in_place if n in HOOK_FILES]
+
+
+OVERLAY_HOOKS = TMP / "release-hooks"
+ABSENT, IN_PLACE = release_hooks(HERE.parents[1], OVERLAY_HOOKS)
 
 
 def _U(s: str) -> str:
@@ -115,10 +105,10 @@ def git(root: Path, *a: str, **extra: str) -> str:
     return r.stdout
 
 
-def write(root: Path, files: dict) -> None:
+def write(root: Path, files: dict, newline: str | None = None) -> None:
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
+        (root / rel).write_text(text, encoding="utf-8", newline=newline)
 
 
 BASE = {
@@ -1691,20 +1681,33 @@ CASES += (m1_m6, m2_many, m2_spaces, m3, m4, m5, m8_places, m8_marks)
 def t_51_hooks() -> None:
     """An updated vault whose member edited the hook: the file that the update put aside is the one under test."""
     root = TMP / "t51"
+    now = {"pre-commit": "#!/bin/sh\n# put aside\n", PRIVACY.LIBRARY: "put_aside=1\n"}
+    listed = {f".githooks/{n}": {"sha256": hashlib.sha256(text.encode()).hexdigest()} for n, text in now.items()}
     write(root, {".githooks/pre-commit": "#!/bin/sh\nexit 0\n", f".githooks/{PRIVACY.LIBRARY}": "own=1\n"})
-    ok("T51-with-the-files-gone-both-are-named", release_hooks(root, root / "a")[1] == ["pre-commit", PRIVACY.LIBRARY])
-    texts = {"pre-commit": "#!/bin/sh\n# put aside\n", PRIVACY.LIBRARY: "put_aside=1\n"}
-    write(root, {f".vault-release/conflicts/.githooks/{name}.upstream": text for name, text in texts.items()})
-    hooks, absent = release_hooks(root, root / "b")
-    got = {name: (hooks / name).read_text(encoding="utf-8") for name in texts}
-    ok("T51-the-files-the-update-put-aside-are-tested", got == texts and absent == [], absent)
-    ok("T51-the-hook-can-run", os.access(hooks / "pre-commit", os.X_OK))
+    write(root, {"release_manifest.json": json.dumps({"files": listed})})
+    ok("T51-with-the-files-gone-both-are-named", release_hooks(root, root / "a") == (list(HOOK_FILES), []))
+    write(root, {f".vault-release/conflicts/.githooks/{name}.upstream": text for name, text in now.items()}, "\n")
+    absent = release_hooks(root, root / "b")
+    got = {name: (root / "b" / name).read_text(encoding="utf-8") for name in now}
+    ok("T51-the-files-the-update-put-aside-are-tested", got == now and absent == ([], []), (got, absent))
+    ok("T51-the-hook-can-run", os.access(root / "b/pre-commit", os.X_OK))
+    step = "python3 AI-Agent/scripts/privacy_local.py --staged || exit 1\n"
+    write(root, {".githooks/pre-commit": f"#!/bin/sh\n# an older release\n{step}"})  # T51's fourth case
+    release_hooks(root, root / "c")
+    ok(
+        "T61-a-hook-that-calls-the-step-is-not-taken-for-the-releases",
+        (root / "c/pre-commit").read_text(encoding="utf-8") == now["pre-commit"],
+    )
 
 
 CASES += (t_51_hooks,)
 SKIPPED = [c for c in CASES if ABSENT and not c.__name__.startswith("t_")]  # every case but these commits by the hook
 for skipped in SKIPPED:
     print(f"SKIP {skipped.__name__}: this vault has no copy of the release's {', '.join(ABSENT)}")
+
+
+if IN_PLACE:
+    print(PRIVACY.NOT_OF_RELEASE)
 
 
 def guarded(case: Callable) -> None:

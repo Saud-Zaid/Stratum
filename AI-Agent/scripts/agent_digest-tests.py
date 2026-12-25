@@ -233,7 +233,7 @@ vault = tmp / "vault"
 home2 = tmp / "home2"
 (home2 / ".claude" / "projects" / "s").mkdir(parents=True)
 shutil.copy(f1, home2 / ".claude" / "projects" / "s" / "s1.jsonl")
-env = dict(os.environ, HOME=str(home2), VAULT=str(vault))
+env = dict(os.environ, HOME=str(home2), USERPROFILE=str(home2), VAULT=str(vault))    # Windows reads USERPROFILE
 p = subprocess.run([sys.executable, str(HERE / "agent_digest.py"), "run"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120)
 files = sorted(x.name for x in (vault / "AI-Agent" / "state").rglob("*") if x.is_file())
 ok("CLI run: the run leaves one agent-digest line in last-runs.md", "agent-digest" in (vault / "AI-Agent" / "last-runs.md").read_text(encoding="utf-8"), (vault / "AI-Agent" / "last-runs.md").read_text(encoding="utf-8"))
@@ -245,7 +245,8 @@ for bad_args in (["digest", "--days", "x"], ["nope"], ["report", "--bogus"], ["d
 # --- the real logs: an independent count of Claude Code errors and calls (a plain loop, no shared code)
 real = [f for f in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))]
 if real:
-    f = sorted(real, key=os.path.getsize)[-1]
+    # a copy: a session that writes its transcript between the two counts would make them differ
+    f = shutil.copy(sorted(real, key=os.path.getsize)[-1], cl / "largest.jsonl")
     calls = errs = 0
     ids = {}
     for ln in open(f, encoding="utf-8", errors="replace"):
@@ -283,6 +284,136 @@ ok("weeks: a Claude Code session from Sunday to Monday is two rows that sum to t
 ok("weeks: digest_unit is the last week's row, and an error whose result lands next week keeps its call's label",
    A.digest_unit(A.AD.claude_unit(fx))["tool_calls"] == 1 and {(e["tool"], e["kind"]) for e in sx[-1]["errors"]} == {("Read", "missing-file"), ("Bash:git", "exit")}, sx[-1]["errors"])
 
+# --- the archive with two runs at once, and a save that cannot happen (SHW-T108)
+from collections.abc import Callable  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+sys.path.append(str(HERE.parent / "schema"))
+from file_lock import locked  # noqa: E402
+
+two = tmp / "two"
+two.mkdir()
+
+
+def units(*keys: str) -> Callable[..., list]:
+    """Sessions of the test's own in the place of the ones on this machine."""
+    return lambda *_: [SimpleNamespace(key=f"claude:{k}", fp=1, sid=k) for k in keys]
+
+
+def rows_of(u: SimpleNamespace) -> list[dict]:
+    return [{"v": A.SCHEMA, "harness": "claude", "sid": u.sid, "project": "p", "start": "2026-11-19", "src_size": 1}]
+
+
+def overlap(archive: Path, first: str, second: str) -> list[str]:
+    """The run that reads `first` is still reading when the run that reads `second` starts and ends: the rows left."""
+    saved = A._discover, A.digest_slices
+
+    def slow(u: SimpleNamespace) -> list[dict]:
+        A._discover, A.digest_slices = units(second), rows_of
+        A.run_digest(30, "all", archive)
+        return rows_of(u)
+
+    A._discover, A.digest_slices = units(first), slow
+    try:
+        A.run_digest(30, "all", archive)
+    finally:
+        A._discover, A.digest_slices = saved
+    return sorted(A.load(archive))
+
+
+got = overlap(two / "overlap.jsonl", "one", "two")
+ok("lock: two runs that overlap leave the rows of both", got == ["claude:one", "claude:two"], got)
+older = {"v": A.SCHEMA, "harness": "claude", "project": "p", "start": "2026-11-10", "src_size": 0}
+earlier = {**older, "sid": "one@2026-W46", "slice_of": "claude:one"}
+A.save(two / "slices.jsonl", {"claude:one": {**older, "sid": "one"}, "claude:one@2026-W46": earlier})
+got = overlap(two / "slices.jsonl", "one", "two")
+ok("lock: a session that had two slices and now has one leaves one row", got == ["claude:one", "claude:two"], got)
+
+MANY = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import agent_digest as A
+row = {"v": A.SCHEMA, "harness": "claude", "project": "p", "start": "2026-11-19", "src_size": 1}
+A.digest_slices = lambda u: [dict(row, sid=u.sid)]
+print("ready", flush=True)
+sys.stdin.readline()
+for i in range(40):
+    name = f"{sys.argv[3]}{i}"
+    A._discover = lambda *_: [SimpleNamespace(key=f"claude:{name}", fp=1, sid=name)]
+    A.run_digest(30, "all", Path(sys.argv[2]))
+"""
+pipes = {
+    "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+    "text": True, "encoding": "utf-8", "errors": "replace",
+}
+many = [sys.executable, "-c", MANY, str(HERE), str(two / "many.jsonl")]
+procs = [subprocess.Popen([*many, tag], **pipes) for tag in "pq"]
+for q in procs:
+    q.stdout.readline()
+for q in procs:
+    q.stdin.write("go\n")
+    q.stdin.flush()
+said = [e for q in procs if (e := q.communicate(timeout=300)[1])]
+got = len(A.load(two / "many.jsonl"))
+ok("lock: two programs that save 40 times each leave 80 rows", got == 80 and not said, (got, said[:1]))
+
+state_dir = tmp / "vault-lock" / "AI-Agent" / "state"
+state_dir.mkdir(parents=True)
+archive = state_dir / "session-digests.jsonl"
+WHOLE = json.dumps({"harness": "claude", "sid": "kept", "project": "p", "start": "2026-11-19"}) + "\n"
+archive.write_text(WHOLE, encoding="utf-8")
+DIGEST = """
+import builtins, errno, os, sys
+sys.path.insert(0, sys.argv[1])
+import agent_digest as A
+import file_lock
+def no_replace(*_):
+    raise PermissionError(errno.EACCES, "open in another program")
+def no_read(file, *more, **named):
+    if str(file).endswith("session-digests.jsonl"):
+        raise PermissionError(errno.EACCES, "open in another program")
+    return builtins.open(file, *more, **named)
+def no_locks(fd):
+    raise OSError(errno.ENOLCK, "no locks here")
+A.LOCK_LIMIT = 0.3
+if sys.argv[2] == "replace":
+    os.replace = no_replace
+if sys.argv[2] == "read":
+    A.open = no_read
+if sys.argv[2] == "locks":
+    file_lock._try_lock = no_locks
+sys.exit(A.main(["digest"]))
+"""
+
+
+def digest(fault: str) -> tuple[int, list[str]]:
+    """`agent_digest.py digest` on a vault of its own, with one fault: the exit code and the lines of stderr."""
+    r = subprocess.run([sys.executable, "-c", DIGEST, str(HERE), fault], check=False, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", env=dict(env, VAULT=str(tmp / "vault-lock")), timeout=120)
+    return r.returncode, r.stderr.strip().splitlines()
+
+
+def nothing_saved(code: int, lines: list[str]) -> bool:
+    """An error of one plain line, the archive as it was, and no temporary file."""
+    left = [x.name for x in state_dir.iterdir() if x.suffix != ".lock"]
+    plain = code == 1 and len(lines) == 1 and lines[0].startswith("ERROR: ")
+    return plain and archive.read_text(encoding="utf-8") == WHOLE and left == [archive.name]
+
+
+end = digest("replace")
+ok("lock: a save whose replace fails leaves the archive whole and says so in one line", nothing_saved(*end), end)
+end = digest("read")
+ok("lock: an archive that cannot be read is not saved over", nothing_saved(*end), end)
+with locked(state_dir / "session-digests.jsonl.lock"):
+    end = digest("held")
+named = "session-digests.jsonl is still locked" in "".join(end[1])
+ok("lock: a lock that stays held is an error that names the archive", nothing_saved(*end) and named, end)
+end = digest("locks")
+one = end[0] == 0 and len(end[1]) == 1 and "without a lock" in end[1][0]
+ok("lock: a drive that cannot lock gets the archive and one line", one and "claude:s1" in A.load(archive), end)
+
 # Step 4 fixes
 ok("S4a-home-slug-scrubs-the-windows-drive-prefix", A._HOME_SLUG.sub("~", "C--Users-dev-proj") == "~proj", A._HOME_SLUG.sub("~", "C--Users-dev-proj"))
 ok("S4b-home-slug-still-scrubs-posix", A._HOME_SLUG.sub("~", "-home-dev-proj") == "~proj")
@@ -299,6 +430,67 @@ subprocess.run(["git", "init", "-q"], cwd=_gr, check=True)
 _c, _msg = A.commit_outputs([_gr / "secret" / "r.md"], _gr)
 ok("S4e-commit-refuses-an-ignored-path-with-a-clear-message", (not _c) and "refused: .gitignore ignores" in _msg, _msg)
 shutil.rmtree(_gr, ignore_errors=True)
+
+# --- two programs at once, and a log that another program holds (SHW-T108)
+SCHEMA = HERE.parent / "schema"
+_ledger_tests = (SCHEMA / "ledger-tests.py").read_text(encoding="utf-8")
+SLOW = _ledger_tests.split('TWO_STEPS = """')[1].split('"""')[0]      # Windows' two steps of an append, made slow
+WRITER = """
+import json
+sys.path.insert(0, sys.argv[2])
+from pathlib import Path
+import agent_digest as A
+log = Path(sys.argv[3])
+import file_lock
+count, said = int(sys.argv[5]), []
+print("ready", flush=True)
+sys.stdin.readline()
+t0 = time.monotonic()
+for i in range(count):
+    said.append(A.record_last_run(f"{sys.argv[4]}{i}", True, log))
+print(json.dumps([time.monotonic() - t0, said]))
+"""
+
+
+def writers(log: Path, tags: str, count: int) -> list[tuple]:
+    """One program for each tag, all started together, each writing `count` lines: exit code, seconds and answers."""
+    pipes = {
+        "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "text": True, "encoding": "utf-8", "errors": "replace",
+    }
+    args = [sys.executable, "-c", SLOW + WRITER, str(SCHEMA), str(HERE), str(log)]
+    env2 = {k: v for k, v in os.environ.items() if k != "GATE_LOG"}
+    ps = [subprocess.Popen([*args, t, str(count)], env=env2, **pipes) for t in tags]
+    for q in ps:
+        q.stdout.readline()
+    for q in ps:
+        q.stdin.write("go\n")
+        q.stdin.flush()
+    out = [q.communicate(timeout=300) for q in ps]
+    return [(q.returncode, *(json.loads(o) if o.strip() else (0, e[-300:]))) for q, (o, e) in zip(ps, out, strict=True)]
+from file_lock import exclusive  # noqa: E402
+
+runs = tmp / "runs"
+runs.mkdir()
+for _n in ("two.md", "free.md", "held.md"):
+    (runs / _n).write_bytes(b"# Last runs\r\n")
+got = writers(runs / "two.md", "pq", 40)
+data = (runs / "two.md").read_bytes()
+ends = [x.rsplit(b" ", 1)[1].decode() for x in data.splitlines()[1:]]
+want = sorted(f"{t}{i}" for t in "pq" for i in range(40))
+ok("last_run: two programs of 40 lines each leave 80", sorted(ends) == want, (len(ends), got))
+ok("last_run: each line has the file's own line ending", data.count(b"\r\n") == data.count(b"\n") == 81, data[-80:])
+free = writers(runs / "free.md", "p", 5)[0]
+fd = os.open(runs / "held.md", os.O_RDWR)
+try:
+    with exclusive(fd, runs / "held.md"):
+        kept = writers(runs / "held.md", "p", 5)[0]
+finally:
+    os.close(fd)
+given_up = kept[0] == free[0] == 0 and kept[2] == [""] * 5
+ok("last_run: a held file is given up", given_up and (runs / "held.md").read_bytes() == b"# Last runs\r\n", kept)
+ok("last_run: five lines wait for one limit", kept[1] < free[1] + 4, (kept[1], free[1]))
+print(f"held {kept[1]:.2f} s, free {free[1]:.2f} s")
 
 shutil.rmtree(tmp, ignore_errors=True)
 bad = [n for n, c, _ in R if not c]

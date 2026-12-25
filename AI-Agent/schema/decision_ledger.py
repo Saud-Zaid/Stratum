@@ -15,7 +15,6 @@ One v1.0.0 unit serves insertion and checking together (the norm_v1 pattern — 
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import json
 import os
@@ -24,17 +23,12 @@ import socket
 import sqlite3
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
-try:
-    import fcntl
-except ImportError:  # Windows: _exclusive locks with msvcrt there
-    fcntl = None
-    import msvcrt
+from file_lock import append_line, locked, write_line
 
 LEDGER_VERSION = "1.0.0"
 VAULT = Path(__file__).resolve().parents[2]
@@ -53,11 +47,6 @@ _FP_KEY = "jsonl_fingerprint"  # meta keys of the cache; a ledger with neither i
 _MAX_LEGACY_KEY = "jsonl_max_legacy"
 _HEX = re.compile(r"[0-9a-f]{4,64}")
 _WRITER_CACHE: dict[str, str] = {}
-# The one byte that a Windows lock takes, close to 2 GB. Windows keeps every other program from reading locked bytes, so
-# it lies far behind the text of any ledger file; a byte past the end may be locked, and the file does not grow.
-_WINDOWS_LOCK_BYTE = 2**31 - 2
-_WINDOWS_LOCK_PAUSE = 0.01
-_WINDOWS_LOCK_LIMIT = 60.0  # seconds; a write or a rebuild holds the lock for far less
 
 
 class LedgerVersionError(RuntimeError):
@@ -217,56 +206,6 @@ def _lock_path(db: Path) -> Path:
     return db.with_name(db.name + ".lock")
 
 
-def _windows_lock(fd: int) -> None:
-    """Waits for the lock: msvcrt's own LK_LOCK gives up after ten tries. Only EACCES, a held lock, is waited out, and
-    not for ever: state.py, the first command of a session, must get an error that it can show. Any other error is
-    raised at once. Without the lock nothing is written."""
-    until = time.monotonic() + _WINDOWS_LOCK_LIMIT
-    os.lseek(fd, _WINDOWS_LOCK_BYTE, os.SEEK_SET)  # msvcrt locks from the current position
-    while True:
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            return
-        except OSError as e:
-            if e.errno != errno.EACCES:
-                raise
-            if time.monotonic() > until:
-                raise TimeoutError(
-                    f"the decision ledger is still locked after {_WINDOWS_LOCK_LIMIT:.0f} s, and nothing was written: "
-                    "close the other program that uses this vault and try again. If there is none, the drive or the "
-                    "network folder of the vault may not be able to lock files."
-                ) from e
-        time.sleep(_WINDOWS_LOCK_PAUSE)
-
-
-@contextmanager
-def _exclusive(fd: int) -> Iterator[None]:
-    """The exclusive lock of an open file: flock, or msvcrt on Windows. Closing the file releases a flock. Windows may
-    release a lock late after a close, so there it is given back first."""
-    if fcntl is not None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-        return
-    _windows_lock(fd)
-    try:
-        yield
-    finally:
-        os.lseek(fd, _WINDOWS_LOCK_BYTE, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-
-
-@contextmanager
-def _locked(path: Path) -> Iterator[None]:
-    """The exclusive lock of `path`, which is made when it is missing."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    try:
-        with _exclusive(fd):
-            yield
-    finally:
-        os.close(fd)
-
-
 def _jsonl_files(folder: Path) -> list[Path]:
     return sorted(folder.glob("*.jsonl")) if folder.is_dir() else []
 
@@ -277,33 +216,6 @@ def _fingerprint(folder: Path) -> str:
         st = p.stat()
         parts.append([p.name, st.st_size, st.st_mtime_ns])
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
-
-
-def _byte_at(fd: int, offset: int) -> bytes:
-    """One byte at offset. Windows has no os.pread; an O_APPEND write still goes to the end after a seek."""
-    if hasattr(os, "pread"):
-        return os.pread(fd, 1, offset)
-    os.lseek(fd, offset, os.SEEK_SET)
-    return os.read(fd, 1)
-
-
-def _write_line(path: Path, line: str) -> None:
-    """Appends one whole line under the exclusive lock, so parallel writers neither mix nor overwrite their lines.
-    O_APPEND alone is not enough: on Windows it moves to the end first and writes after that, in two steps."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
-    try:
-        with _exclusive(fd):
-            data = line.encode("utf-8")
-            size = os.fstat(fd).st_size
-            if size and _byte_at(fd, size - 1) != b"\n":  # a file edited by hand without its last newline
-                data = b"\n" + data
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view) :]
-            os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def _line(row: dict) -> str:
@@ -477,7 +389,7 @@ def migrate_legacy(db: Path = LEDGER_PATH) -> int:
     Refuses (FileExistsError) when legacy.jsonl exists. The SQLite file and its other tables stay as they are.
     """
     db = Path(db)
-    with _locked(_lock_path(db)):
+    with locked(_lock_path(db)):
         return _migrate_locked(db, ledger_dir(db))
 
 
@@ -486,7 +398,7 @@ def restore_old_cache(db: Path = LEDGER_PATH) -> int:
     introduced it: the rows of legacy.jsonl with their old ids, the total hash over them in id order, and none of the
     JSONL cache keys. Returns the row count. Only restore_pre_upgrade.py calls it, and only for that undo."""
     db = Path(db)
-    with _locked(_lock_path(db)):
+    with locked(_lock_path(db)):
         with (ledger_dir(db) / LEGACY_FILE).open(encoding="utf-8") as fh:
             rows = sorted((json.loads(ln) for ln in fh if ln.strip()), key=lambda r: int(r["legacy_id"]))
         total = hashlib.sha256(
@@ -523,7 +435,7 @@ def ensure_built(db: Path = LEDGER_PATH) -> None:
         return
     if meta is not None and meta.get(_FP_KEY) == _fingerprint(folder):
         return
-    with _locked(_lock_path(db)):
+    with locked(_lock_path(db)):
         meta = _read_meta(db)
         if _is_old_format(meta) and not (folder / LEGACY_FILE).exists():
             _migrate_locked(db, folder)
@@ -566,10 +478,10 @@ def _append(row: dict, db: Path) -> tuple[int, str]:
     if writer == LEGACY_WRITER:
         raise ValueError("legacy.jsonl is frozen: set another writer id")
     line = {"v": LINE_VERSION, **row, "writer": writer}
-    with _locked(_lock_path(db)):
+    with locked(_lock_path(db)):
         before = _fingerprint(folder)
         meta = _read_meta(db)
-        _write_line(folder / f"{writer}.jsonl", _line(line))
+        write_line(folder / f"{writer}.jsonl", _line(line))
         fingerprint = _fingerprint(folder)
         if meta is not None and meta.get(_FP_KEY) == before:
             _append_cached(db, line, fingerprint)
@@ -811,6 +723,14 @@ def verify_ledger(db: Path = LEDGER_PATH) -> tuple[bool, str]:
 
 
 # ---- the session injection log
+_INJECTION_LOCK_LIMIT = 60.0  # seconds; its rows are kept data, so a lock that stays held is an error, not a lost row
+
+
+@contextmanager
+def _injection_locked(path: Path) -> Iterator[None]:
+    """One lock for the row and the rotation. It lies on a file beside the log, because the rotation moves the log."""
+    with locked(_lock_path(path), _INJECTION_LOCK_LIMIT, lambda why: print(why, file=sys.stderr)):
+        yield
 
 
 def append_injection_log(session: str, kind: str, tokens: int, method: str,
@@ -824,10 +744,9 @@ def append_injection_log(session: str, kind: str, tokens: int, method: str,
     entry = {"ts": ts or _now(), "session": session, "kind": kind, "tokens": int(tokens),
              "method": method}
     entry.update(extra)
-    INJECTION_LOG.parent.mkdir(parents=True, exist_ok=True)
-    rotate_injection_log()
-    with INJECTION_LOG.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+    with _injection_locked(INJECTION_LOG):
+        _rotate(INJECTION_LOG, None)
+        append_line(INJECTION_LOG, json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n", fsync=False)
     return INJECTION_LOG
 
 
@@ -861,6 +780,12 @@ def rotate_injection_log(path: Path = INJECTION_LOG, cap: int | None = None) -> 
     cap is declared in the baseline, the move never touches the lines, and the archives keep the full history.
     A move that fails returns None and changes nothing: the caller's row goes into the live log, and the next append
     tries again."""
+    with _injection_locked(path):
+        return _rotate(path, cap)
+
+
+def _rotate(path: Path, cap: int | None) -> Path | None:
+    """The rotation for a caller that holds the lock of this log."""
     if cap is None:
         try:
             _b = json.loads((VAULT / "AI-Agent" / "g06_baseline.json").read_text(encoding="utf-8"))

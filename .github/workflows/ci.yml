@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -30,11 +30,7 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked --no-dev --no-editable
       - name: Run the setup script (macOS and Linux)
-        if: runner.os != 'Windows'
         run: ./setup.sh
-      - name: Run the setup script (Windows)
-        if: runner.os == 'Windows'
-        run: .\setup.ps1
       - name: Hide the environment folder (macOS)
         # the --no-editable install must keep working when the folder carries the hidden flag that breaks editable .pth files
         if: runner.os == 'macOS'
@@ -47,8 +43,7 @@ jobs:
         # --allow-skip names the files that have to skip here; any other skip fails, and so does a file left in the temp folder
         # --timeout: vault_doctor-tests.py takes three minutes on a busy Linux machine, too near the default of 280 seconds,
         # and the suite of the local files starts Python 2,000 times on a Mac and on Windows
-        # (on Windows 1,291 seconds at the worst; a machine 1.4 times slower needs 1,810, and 2,400 leaves room)
-        if: runner.os != 'Windows'
+        # (on Windows 1,578 seconds at the worst as one program; there it runs as two, see test-windows)
         env:
           TMPDIR: ${{ runner.temp }}/t
           TEMP: ${{ runner.temp }}/t
@@ -56,14 +51,52 @@ jobs:
         run: >-
           .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
+      - name: Run the pre-commit hook
+        if: ${{ !cancelled() }}   # a failed test must not hide what the next steps find
+        shell: bash
+        run: |
+          git config user.name ci
+          git config user.email ci@example.invalid
+          sh .githooks/pre-commit
+      - name: Check the README (blocking here; warn-only in the commit hook)
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python AI-Agent/scripts/readme_check.py
+      - name: Audit the dependencies
+        if: ${{ !cancelled() }}
+        run: uvx pip-audit
+
+  # A program starts several times slower on Windows, so its tests run in parts, side by side. run_tests.py stops when the
+  # parts together are not exactly the whole list. The number after the slash is the number of parts in the matrix.
+  test-windows:
+    if: github.repository == 'Saud-Zaid/Stratum'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      UV_NO_EDITABLE: "1"   # uv run would otherwise re-install the project editable (.pth)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install the locked environment
+        run: uv sync --locked --no-dev --no-editable
+      - name: Run the setup script (Windows)
+        run: .\setup.ps1
+      - name: Make an empty temp folder for the tests
+        # --temp-check looks for new names in it; the system's own folder is used by other programs of the runner too
+        shell: bash
+        run: mkdir "$RUNNER_TEMP/t"
       - name: Run the tests (Windows)
-        if: runner.os == 'Windows'
         env:
           TMPDIR: ${{ runner.temp }}/t
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 2400
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --part ${{ matrix.part }}/2
+          --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
       - name: Run the pre-commit hook
@@ -83,7 +116,11 @@ jobs:
   # A Windows console without UTF-8 mode, which is what a member has: text files and pipes default to cp1252 there.
   test-no-utf8:
     if: github.repository == 'Saud-Zaid/Stratum'
-    timeout-minutes: 60   # 31 minutes on Windows at the worst; a machine 1.4 times slower needs 43
+    timeout-minutes: 60   # 38 minutes at the worst when it was one job
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: windows-latest
     env:
       UV_NO_EDITABLE: "1"
@@ -104,7 +141,8 @@ jobs:
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 2400
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --part ${{ matrix.part }}/2
+          --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
 
@@ -173,7 +211,7 @@ jobs:
           python .github/scripts/member_trial.py new-user --source zip --install-tools
           --archive release-under-test/full.zip --expect release-under-test
 
-  # A member of either of the last two published releases updates to this checkout: private notes still go up, local ones stay.
+  # A member of any of the last three published releases updates to this checkout: private notes still go up, local ones stay.
   update-from-published:
     if: github.repository == 'Saud-Zaid/Stratum'
     timeout-minutes: 40
@@ -181,7 +219,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        from: [v1.0.0-beta.12, v1.0.0-beta.13]
+        from: [v1.0.0-beta.12, v1.0.0-beta.13, v1.0.0-beta.14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

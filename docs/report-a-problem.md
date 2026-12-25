@@ -24,10 +24,12 @@ It can miss something in your own words, so read the report. These can stay:
 
 - the web address of a private repository, when it does not end in `.git`
 - a key inside a web address, as in a webhook link
-- a password after a label in Arabic, or in a sentence with no `:` or `=` before it
-- a password with other words between it and the colon, as in «Password for the wifi: …»
-- a path behind `%TEMP%`, `$TMPDIR` or another person's `~name/`
-- a path in a rare form, such as one that is broken over two lines
+- a password after a label in Arabic
+- a password in a sentence with no `:` or `=` before it, with more than 40 characters between the word and the sign, or on the line after the sign
+- a password after "pin", "pass", "passcode" or "pwd" when other words stand before the sign, as in "pin for the door: …", and after "token" or "secret" in a sentence
+- a key when other words stand before the sign, as in "my key: …", "private key: …" or "API key for the site: …", unless the key has a form that the scanner knows
+- a path behind a variable that the tool does not know, or behind a variable in quotes, as in `"$HOME"/x`, and a home written as `~name` with no slash behind it
+- a path that is broken over two lines
 
 If something is private, take it out:
 

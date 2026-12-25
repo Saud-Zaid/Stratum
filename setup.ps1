@@ -87,6 +87,52 @@ function Find-Uv {
     return $false
 }
 
+# Say what this run downloads, before the first download. The texts are in one list; a part that is here already is left
+# out. Each look works without a network and prints nothing; one that cannot run counts as "not here". It stands after
+# the two folders of uv are set, or it would look for Python in another place. A fault in
+# here is said in one line and never ends setup.
+$list = "AI-Agent/config/setup-downloads.txt"
+$noList = "setup: $list is missing or not complete, so setup cannot list every download."
+function Show-Downloads {
+    $python = ".venv\Scripts\python.exe"
+    $parts = @()
+    if (Find-Uv) {
+        if (-not (Test-Quietly { uv -q --no-cache --no-python-downloads python find --system })) { $parts += "python" }
+        if ($repair -or -not (Test-Quietly { uv sync --locked --no-dev --no-editable --check --offline })) { $parts += "packages" }
+    }
+    elseif ($install) { $parts += @("uv", "python", "packages") }
+    else { return }   # setup stops below and downloads nothing
+    $before = @($env:PYTHONPATH, $env:PYTHONUTF8, $env:VAULT)
+    try {
+        $env:PYTHONPATH = "AI-Agent\scripts"
+        $env:PYTHONUTF8 = "1"
+        $env:VAULT = (Get-Location).Path
+        $look = "import sys; from _vaultlib import o200k_cached; sys.exit(not o200k_cached())"
+        if (-not (Test-Quietly { & $python -B -c $look })) { $parts += "tokenizer" }
+        if ((Test-Path -LiteralPath ".obsidian\plugins.lock.json") -and
+            -not (Test-Quietly { & $python -B "AI-Agent\scripts\install_plugins.py" --check })) { $parts += "plugins" }
+    } finally {
+        # nothing in a variable of the environment removes it, so each one is as it was
+        $env:PYTHONPATH = $before[0]; $env:PYTHONUTF8 = $before[1]; $env:VAULT = $before[2]
+    }
+    if ($parts.Count -eq 0) { return }
+    $rows = @()
+    try { $rows = @(Get-Content -LiteralPath $list) } catch { }
+    $found = @()
+    $keys = @("head", "uv", "python", "packages", "tokenizer", "plugins")
+    foreach ($row in $rows) {
+        $field = ([string]$row).Split([char[]]"|", 3)
+        if ($field.Count -ne 3 -or $keys -cnotcontains $field[0] -or -not $field[2].Trim()) { continue }
+        $found += $field[0]
+        if ($field[0] -ceq "head") { Write-Host $field[2] }
+        elseif ($parts -ccontains $field[0]) { Write-Host ("  " + $field[2]) }
+    }
+    if (@($keys | Where-Object { $found -cnotcontains $_ }).Count -gt 0) {
+        Write-Host $noList
+    }
+}
+if (-not $check) { try { Show-Downloads } catch { Write-Host $noList } }
+
 # uv's own installer at one fixed version. It changes no profile and no PATH, and needs no administrator.
 if (-not (Find-Uv) -and $install -and -not $check) {
     $env:UV_NO_MODIFY_PATH = "1"

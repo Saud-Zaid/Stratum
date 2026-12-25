@@ -8,6 +8,8 @@ this process stands in `ALONE` and runs after the others.
 Usage: team_mode-tests [--leak-check]  (the flag runs the suite with its own TMPDIR; fails if anything is left)"""
 
 import atexit
+import hashlib
+import json
 import os
 import re
 import shlex
@@ -42,16 +44,8 @@ from _vaultlib import scrub_git_env  # noqa: E402
 import privacy_local as PRIVACY  # noqa: E402
 
 
-def release_hook(name: str, root: Path = ROOT, hooks: Path = HOOKS) -> Path | None:
-    """This release's hook: where the member edited it, the file the update put aside. None when that is gone."""
-    file, step = hooks / name, PRIVACY.CALLS % PRIVACY.HOOKS[name]
-    if file.is_file() and PRIVACY.surely_reached(PRIVACY.raw_text(file), step):
-        return file
-    parked = root / f".vault-release/conflicts/.githooks/{name}.upstream"
-    return parked if parked.is_file() else None
-
-
 scrub_git_env()
+os.environ.pop("OBSIDIAN_GIT", None)  # the plugin's backup sets it, and the hook that runs this suite hands it on
 R = []
 SKIPPED: list = []
 CASE = threading.local()  # of the case that this thread runs: .results, .skipped, and .hook, which `needs` sets
@@ -71,10 +65,11 @@ def ok(name: str, cond: object, got: object = "") -> None:
         CASE.results.append((name, bool(cond), got))
 
 
-def needs(name: str) -> Path | None:
-    """The release's hook. Where this vault has no copy of it, the checks after this call are named as skipped."""
-    found = release_hook(name)
-    CASE.hook = "" if found else name
+def needs(*names: str) -> list:
+    """The release's files for these hooks. Where this vault has no copy of one, the checks after this call are named
+    as skipped."""
+    found = [PRIVACY.release_hook(ROOT, name).file for name in names]
+    CASE.hook = ", ".join(name for name, file in zip(names, found, strict=True) if file is None)
     return found
 
 
@@ -230,16 +225,23 @@ def t2_writer_id() -> None:
 # ---- T-3: the pre-push guard -----------------------------------------------------------------------------------------
 
 
+def put_hook(source: Path, target: Path) -> None:
+    """A hook in a scratch vault: a file that an update put aside has no run permission of its own."""
+    target.write_bytes(source.read_bytes() if source.is_file() else b"")
+    target.chmod(0o755)
+
+
 def hooked(mode: str, lead: str = "alice", user: str | None = "bob", extra_owner: str = "") -> tuple:
     """A work clone whose hooks are the overlay's three files, and its bare remote."""
-    source = needs("pre-push")
+    names = ("pre-push", PRIVACY.LIBRARY)
+    files = needs(*names)
     v = vault(mode, lead, user)
     if extra_owner:
         with open(v / "AI-Agent/owner.md", "a", encoding="utf-8") as f:
             f.write(extra_owner)
     (v / ".githooks").mkdir()
-    for n, file in (("pre-push", source or HOOKS / "pre-push"), ("stratum-hooklib.sh", HOOKS / "stratum-hooklib.sh")):
-        shutil.copy(file, v / ".githooks" / n)
+    for n, file in zip(names, files, strict=True):
+        put_hook(file or HOOKS / n, v / ".githooks" / n)
         (v / ".githooks" / n).chmod(0o755)
     git(v, "add", "-f", ".githooks")
     git(v, "commit", "-q", "-m", "hooks", "--no-verify")
@@ -359,20 +361,45 @@ def t3_before_the_marker() -> None:
 
 
 def t51() -> None:
-    edited = Path(mkd(prefix="tm-edited-"))
-    own, aside = edited / ".githooks", edited / ".vault-release/conflicts/.githooks/pre-push.upstream"
-    own.mkdir()
+    root = Path(mkd(prefix="tm-edited-"))
+    own, aside = root / ".githooks/pre-push", root / PRIVACY.PARKED.format("pre-push")
+    step = 'printf "%s" "$refs" | python3 AI-Agent/scripts/privacy_local.py push-check "$@" || exit 1\n'
+    own.parent.mkdir()
     aside.parent.mkdir(parents=True)
-    (own / "pre-push").write_text("#!/bin/sh\n# my own line\nexit 0\n", encoding="utf-8")
+    own.write_text(f"#!/bin/sh\n# an older release\n{step}", encoding="utf-8")  # it calls the step (SHW-T61)
     aside.write_text("the release's file\n", encoding="utf-8")
-    ok("T51-the-file-the-update-put-aside-is-tested", release_hook("pre-push", edited, own) == aside)
+    listed = {".githooks/pre-push": {"sha256": hashlib.sha256(aside.read_bytes()).hexdigest()}}
+    (root / "release_manifest.json").write_text(json.dumps({"files": listed}), encoding="utf-8")
+    ok("T51-the-file-the-update-put-aside-is-tested", PRIVACY.release_hook(root, "pre-push").file == aside)
     aside.unlink()
-    ok("T51-with-that-file-gone-there-is-none", release_hook("pre-push", edited, own) is None)
+    own.write_text("#!/bin/sh\n# my own line\nexit 0\n", encoding="utf-8")
+    ok("T51-with-that-file-gone-there-is-none", PRIVACY.release_hook(root, "pre-push").file is None)
+    put_hook(own, root / "copy")
+    ok("T61-a-copied-hook-can-run", os.access(root / "copy", os.X_OK))
     CASE.hook = "pre-push"
     ok("a-case-that-would-fail", False)
     CASE.hook = ""
     said = CASE.skipped.pop() if CASE.skipped else ""
     ok("T51-its-cases-are-named-as-skipped-and-do-not-fail", said.startswith("SKIP a-case-that-would-fail: "), said)
+
+
+def t61_a_backup_of_the_plugin() -> None:
+    """The hook of such a backup starts this suite with OBSIDIAN_GIT=1; no case may get that variable (SHW-T61)."""
+    load = "import runpy, sys; m = runpy.run_path(sys.argv[1])"
+    ask = f"{load}\nfor e in m['os'].environ, m['ENV']: print(e.get('OBSIDIAN_GIT'))"
+    r = subprocess.run(
+        [sys.executable, "-c", ask, str(Path(__file__).resolve())],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**ENV, "OBSIDIAN_GIT": "1"},
+        check=False,
+    )
+    ok(
+        "T61-the-plugin-s-variable-reaches-no-case",
+        (r.returncode, r.stdout.split()) == (0, ["None"] * 2),
+        r.stdout + r.stderr,
+    )
 
 
 # ---- a plain push and the founding of main (SHW-T06 steps 4 and 5) ------------------------------------------------
@@ -669,15 +696,17 @@ def g9() -> None:
     git(lead_clone, "add", ".gitignore", "AI-Agent/owner.md", **MAPPED)
     git(lead_clone, "commit", "-q", "-m", "team mode: on", **MAPPED)
     founding = git(lead_clone, "push", "-q", "origin", "HEAD:main", **MAPPED)
+    # the line is made to be pasted: PowerShell gets the path in quotes, sh only where it needs them
+    typed = f"'{lead_clone}'" if os.name == "nt" else shlex.quote(str(lead_clone))
     ok(
         "G9a-the-founding-push-after-enable-is-accepted",
         pointed.returncode == 0
-        and "The first upload is one git push" in pointed.stdout
+        and f"git -C {typed} push origin main" in pointed.stdout
         and turned.returncode == 0
         and founding.returncode == 0
         and tip(private, "main") == git(lead_clone, "rev-parse", "HEAD").stdout.strip()
         and git(public, "for-each-ref", **MAPPED).stdout == before,
-        (pointed.stdout, pointed.stderr, turned.stdout, founding.stderr),
+        (pointed.returncode, turned.returncode, founding.returncode, founding.stderr, pointed.stderr, pointed.stdout),
     )
     member_clone = installed(str(private), "member")
     state = run([sys.executable, str(HERE / "team_mode.py"), "--vault", str(member_clone), "status"], **MAPPED).stdout
@@ -1036,7 +1065,7 @@ def t5_audit_solo() -> None:
 # ---- T-6: the pre-commit warning on a rule file staged by someone who is not the lead --------------------------------
 
 
-PRE_COMMIT = release_hook("pre-commit") or HOOKS / "pre-commit"
+PRE_COMMIT = PRIVACY.release_hook(ROOT, "pre-commit").file or HOOKS / "pre-commit"
 
 
 def commit_line() -> str:
@@ -1426,6 +1455,7 @@ CASES = (
         t3_project_remote,
         t3_before_the_marker,
         t51,
+        t61_a_backup_of_the_plugin,
         c17,
         c18,
         c19_other_value,
@@ -1522,6 +1552,8 @@ def main() -> int:
     failed = [r for r in R if not r[1]]
     for name, _, got in failed:
         print(f"FAIL {name}: {str(got)[:400]}")
+    if any(PRIVACY.release_hook(ROOT, n).how == "unlisted" for n in ("pre-commit", "pre-push", PRIVACY.LIBRARY)):
+        print(PRIVACY.NOT_OF_RELEASE)
     print("".join(f"{line}\n" for line in SKIPPED) + f"TEAM-MODE-TESTS {len(R) - len(failed)}/{len(R)}")
     return 1 if failed else 0
 

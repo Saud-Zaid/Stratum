@@ -36,7 +36,7 @@ The agent lists where each note would go: a plan in `01-Projects` (work with an 
 
 > What did you change, note by note?
 
-In the project's own test, an agent was given 14 messy notes to sort this way, twice. Each time it filed 13 of them and left one in `my-notes`. Every word of their text was kept and no link broke. In one of the two runs it removed two properties that a note already had and said so only afterwards, so check its answer for that.
+In the project's own test on 2026-12-23, an agent was given 14 messy notes to sort this way, twice. Each time it filed 13 of them and left one in `my-notes`. Every word of their text was kept and no link broke. In one of the two runs it removed two properties that a note already had and said so only afterwards, so check its answer for that.
 
 **4. Undo, if you do not like it.** Say:
 
@@ -50,7 +50,7 @@ After that, keep asking in plain words: «Add a note: …», «What am I working
 
 **Good to know.**
 
-- **Privacy.** Stratum itself sends none of your notes anywhere. The notes you ask your agent to work on are sent to its AI provider, as with any file you open with that agent, and that counts toward your agent's usage like any other task.
+- **Privacy.** Stratum's own scripts send your notes nowhere unless you ask for it, for example with a backup on GitHub. The notes you ask your agent to work on are sent to its AI provider, as with any file you open with that agent, and that counts toward your agent's usage like any other task.
 - **Leaving.** Your notes are plain Markdown files. To move them into another vault or app, copy them out, or ask «Copy all my notes into one folder». To remove Stratum, copy your notes out and delete the `stratum` folder; [Remove Stratum](docs/remove-stratum.md) has the steps.
 - **What it sorts.** This beta is built for Markdown (`.md`) notes. If you copy in images or other files, ask the agent to keep them next to the notes that use them. Plain-text (`.txt`) notes are planned for a later release.
 
@@ -90,19 +90,23 @@ Run setup with `sh setup.sh`, not `./setup.sh`: an unzip tool that drops file mo
 
 Offline, run the tests through the wrapper, which points them at the tokenizer vocabulary setup fetched: `AI-Agent/vault-python AI-Agent/scripts/run_tests.py` (or set `TIKTOKEN_CACHE_DIR` yourself). The first setup downloads Python and the packages, so it needs the network; later runs work offline.
 
-### Your own private repository
+### A backup of your notes
+
+You can use the vault without a GitHub account and without a backup. Your notes and their saved versions are then only on this computer. When you want a copy elsewhere, tell your agent «Set up a backup on GitHub» or «Set up a backup on my disk».
 
 If you cloned Stratum, setup has already renamed the public project to `upstream`, which takes no push. Until you name a repository of your own, a plain `git push` has nowhere to go.
 
-Make an empty private repository on your git host, with no README, licence or `.gitignore`. Then:
+The rule for a good backup is three copies, on two kinds of storage, one of them away from home.
 
-```sh
-sh setup.sh --backup-remote git@github.com:you/your-vault.git            # Windows: .\setup.cmd, same argument
-```
+- **A private repository on GitHub or another git host.** This is the copy away from home. Your agent shows you what it would make and upload, and does it after your yes. By hand it takes two steps: make an empty private repository with no README, licence or `.gitignore`, then run `sh setup.sh --backup-remote <its address>` (Windows: `.\setup.cmd`, same argument). That command uploads nothing; it prints the two commands that finish the backup. Run them in a terminal or ask your agent: Obsidian cannot make the first upload, because its Git plugin pulls first and that pull stops while your repository is empty. From then on a plain `git push` goes to your repository, and the public project stays as `upstream`, which takes no push.
+- **A second disk.** Your agent makes the copy in an empty folder of the disk. The copy is renewed only while the disk is plugged in. If you also have a host, a plain `git push` goes to the host, so plug the disk in now and then and say «Update my disk backup». Git may refuse a disk formatted as exFAT with the words «dubious ownership». If you want no account, keep a second disk in another place: that is your copy away from home.
+- **A cloud folder.** Do not put the vault, or a backup made here, in a folder that Dropbox, iCloud or OneDrive syncs: two programs would then write the same files. `sh setup.sh --check` tells you when the vault lies in one.
 
-Every file of the vault goes to that repository except the notes marked `privacy: local` («Notes that stay on this machine», in section 6), so check that it is private before the first upload.
+A backup counts once it was read back. Your agent does that at the end of the setup, and again whenever you say «Check my backup»: it copies the backup into a temporary folder, compares it with your last saved version, and tells you how many notes it holds and from when.
 
-A plain `git push` now goes there, and the public project is kept as `upstream`, which takes no push. The first upload is one `git push`: run it in a terminal, or ask your agent. Obsidian cannot make it: its Git plugin pulls before it pushes, and that pull stops while your repository is still empty.
+**To get your notes back,** make a copy with `git clone <address or folder> my-vault`, run `sh setup.sh` in it, open a note, and set the backup up again from there.
+
+**No backup holds** a note marked `privacy: local`, a file that `.gitignore` leaves out, a project folder with a git history of its own, a change that was not saved as a version, or the store under `stratum-data/`, which has a backup command of its own.
 
 ### Checking, repairing and moving the vault
 
@@ -148,7 +152,7 @@ The first time an agent opens the vault, it reads `AI-Agent/owner.md` and asks t
 | `humanizer` | The agent checks what it writes for you, so that it reads as written by a person and in plain words. No fact changes. | `no` | `yes` |
 | `file language` | The language of the notes written for you. File names are English either way. | `English` | `the reply language` |
 | `push without asking` | Whether the agent uploads each saved version to your online copy without asking. Without an online copy there is nothing to upload, and it does not ask. | `yes` | `no` |
-| `backup remote` | The address of your private online copy. Every file goes there except notes marked `privacy: local`, so keep it private. | `git@github.com:sam/my-notes.git` | `none` |
+| `backup remote` | The address of your private online copy, or the folder of your disk backup. Every file goes there except notes marked `privacy: local`, so keep it private. | `git@github.com:sam/my-notes.git` | `none` |
 | `employer systems` | Systems of your work or school. The agent prepares a change there and you carry it out. While none is named, every such system counts, and the agent writes to one only when you ask for that very change. | `Jira, the HR portal` | `none` |
 | `update check` | Once a day Stratum looks on GitHub for a new version. It sends nothing about your notes, and asks before it updates. | `no` | `yes` |
 | `web fetcher` | The command that reads a web page for the agent. | `python3 my-fetcher.py <url>` | `none` |
@@ -180,15 +184,25 @@ This is for a vault with an online copy; if you answered «none», Stratum uploa
 - **Attachments.** An image or a PDF has no top lines, so use `privacy_local.py add <file>`. Marking a note does not mark the files it shows.
 - **Moving or renaming.** The mark follows a file that you move or rename. If you also changed the file, save first (a commit, no upload needed) and then move it, or the changed file can be uploaded. If the next save cannot tell whether a new file is a local one, it leaves that file out, saves the rest and asks you. Answer with `privacy_local.py set <note>` or `add <file>` to keep it here, or `unset <file>` to back it up. A copy that you edit is a new file, so mark it too. A local file that is gone stays on the list until you run `unset` for it, and a new file under its old name may then stay here too.
 
-### Local files: plugin keys, other clones and uploads
+### A key in a plugin's settings
 
-- **A key in a plugin's settings.** The save check does not read `.obsidian/plugins/<name>/data.json`, where an Obsidian plugin keeps its settings, so a key you type there is uploaded. Before you type it, add that path to `.gitignore`. Git goes on saving a file it already holds, such as the settings of the plugins that come with Stratum, so for those also run `git rm --cached .obsidian/plugins/<name>/data.json` and commit. When your other devices and your teammates pull that commit, git deletes the file there and the plugin starts with its defaults. Copy it first and put it back after the pull. If git reports a conflict on it, run the same `git rm --cached` there and commit; do not add the file again, or the key can go up. If a key was uploaded, replace it at its provider.
+An Obsidian plugin keeps its settings in `.obsidian/plugins/<plugin>/data.json`, and many plugins keep an API key or a password there as plain text. The settings of a plugin that you install are not backed up: they stay on this machine, so set the plugin up again on another device.
+
+- **What is backed up all the same.** Git holds the settings of the plugins that come with Stratum, so that they reach your other devices, and every settings file that it held before you updated. Excalidraw can keep a key in its settings, so a new vault from the zip leaves that one file out. When the save finds something in one of them that looks like a key, it names the file and the field, and goes on.
+- **To keep such a file here.** Run `AI-Agent/vault-python AI-Agent/scripts/privacy_local.py add <file>`. Your other devices lose the file at their next pull, so copy it there first. The choice is yours, and an agent asks you before it runs the command.
+- **To back it up again.** Run `privacy_local.py unset <file>` and then `git add -f <file>`. A key in the file may then be uploaded, and the file replaces the one on your other devices. This too is your choice, and an agent asks first.
+- **A pull that stops on this file.** Copy the file to another folder, run `git rm --cached <file>`, commit, and put your copy back.
+- **A key that was uploaded.** Make a new one at its provider and delete the old one there. The old key stays in the history of your backup.
+- **What this does not cover.** A settings folder whose name does not start with `.obsidian` is backed up with everything in it. A phone and a clone where setup did not run have no save check, so nothing names a key there; the settings of a new plugin still stay out.
+
+### Local files: other clones, uploads and copies
+
 - **A clone where setup did not run.** The hooks are off there, so nothing holds the note back. Run setup in every clone before you write in it.
 - **A phone.** Git apps on a phone, and the GitHub website, run no hooks. Do not write a local note there.
 - **The first upload and a refused push.** The first push sends every note but the local ones, with all its saved versions, so make sure the repository is private. A push is refused when a commit that was never pushed still holds a local note. Run `privacy_local.py clean-unpushed`: it asks first, then puts one new commit in place of the commits that were never pushed. The old commits stay on a branch on this machine, and it prints the branch's name; do not push that branch. A push can also be refused once after git itself merged two versions of a note at a path where a local note used to be; the same command clears it.
 - **Project folders.** A folder with its own repository has its own backup, so `set` and `add` refuse a file in it. Move local notes out of a folder before `project_repo.py adopt`, which refuses a folder that holds one.
 - **Where the name can still go up.** The hooks look at the note itself and at commit messages. A link to the note in another note, a sentence that names it, or a branch named after it goes up like any other text.
-- **The copies.** At each commit the hook keeps a dated copy of a local note that changed, ten for each note, in `.git/stratum-local/copies/`. `privacy_local.py restore-copy <note>` puts the newest one back. What you wrote since the last commit has no copy, and deleting that folder deletes them all.
+- **The copies.** At each commit the hook keeps a dated copy of a local file that changed, ten for each file, in `.git/stratum-local/copies/`; a file over 5 MB that is not a note has none. A copy of a plugin's settings holds the key too. `privacy_local.py restore-copy <file>` puts the newest one back. What you wrote since the last commit has no copy, and deleting that folder deletes them all.
 - **How your agent finds it.** Some search tools skip files that git ignores. When a search finds nothing, the agent reads the files that `privacy_local.py list` prints. To make a note ordinary again, use `privacy_local.py unset <note>`.
 
 ## 7. Syncing the vault between devices
@@ -325,7 +339,7 @@ A team shares one vault in one private GitHub repository. Each member works on t
 ### Setting up the team vault
 
 1. **The lead turns team mode on, then creates `main`.** Do this once, in this order:
-   - Make an empty private repository on GitHub, without a README, and run `sh setup.sh --backup-remote <address>` in your vault (Windows: `.\setup.cmd`, same argument). Setup then says that the first upload is one `git push`. For a team, wait with it: the push of `main` below is the first upload.
+   - Make an empty private repository on GitHub, without a README, and run `sh setup.sh --backup-remote <address>` in your vault (Windows: `.\setup.cmd`, same argument). Setup then prints two commands that finish the backup. For a team, do not run them: the push of `main` below is the first upload.
    - Run `AI-Agent/vault-python AI-Agent/scripts/team_mode.py enable --lead <your GitHub user>`. It edits `AI-Agent/owner.md`, which is a rule file, so only the lead runs it. It sets `team mode: yes`, takes `AI-Agent/last-runs.md` and `AI-Agent/state/injection-log.jsonl` out of git (they describe one machine; the files stay on disk), and creates your `AI-Agent/owner.local.md`. It also writes your GitHub user into that file, so the hook knows you are the lead.
    - Commit the change with the line that `enable` prints.
    - Push that commit as `main` with `git push origin HEAD:main`, before anyone pushes a member branch, so that GitHub makes `main` the default branch. The push hook lets the lead create `main` once. If a member branch reached the repository first, also set `main` as the default branch in the repository's settings on GitHub.

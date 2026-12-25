@@ -4,8 +4,8 @@
   "method": "tiktoken o200k_base first-party measurement",
   "metrics": {
     "operations_md_tokens": 152,
-    "rules_md_tokens": 2173,
-    "handoff_md_tokens": 407,
+    "rules_md_tokens": 2430,
+    "handoff_md_tokens": 520,
     "hit_rate_pct": 100,
     "usage_rate_pct": null,
     "token_ratio_out_in": null,
@@ -25,5 +25,5 @@
   "notes": "Release baseline: measured on the shipped files. The detached signature of a vault owner is not part of a release.",
   "version": "1.0.0",
   "last_measured": "2026-12-25",
-  "content_hash": "9b825836dbd6d911e9c602c3df17113505af647bcfcce6ff7ad26a5a9292fe0d"
+  "content_hash": "415454d14a2c48fa817be9f12a8feb591babf46abaef38b0d6e43dff59965fe7"
 }

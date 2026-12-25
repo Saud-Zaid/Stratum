@@ -35,7 +35,7 @@ def ok(name: str, condition: bool, details: str = "") -> None:
 
 
 def test_small_file_admitted():
-    with tempfile.NamedTemporaryFile("w", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
         tf.write("\n".join(f"Line {i}" for i in range(1, 100)))
         tf_path = Path(tf.name)
     try:
@@ -47,7 +47,7 @@ def test_small_file_admitted():
 
 
 def test_large_file_rejected_with_surgical_guidance():
-    with tempfile.NamedTemporaryFile("w", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
         tf.write("# Heading One\n\n")
         tf.write("\n".join(f"Paragraph line {i}" for i in range(1, 150)) + "\n\n")
         tf.write("## Heading Two\n\n")
@@ -67,7 +67,7 @@ def test_large_file_rejected_with_surgical_guidance():
 
 
 def test_system_override_admitted():
-    with tempfile.NamedTemporaryFile("w", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".md", dir=VAULT_DIR, delete=False) as tf:
         tf.write("\n".join(f"Line {i}" for i in range(1, 250)))
         tf_path = Path(tf.name)
     try:

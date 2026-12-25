@@ -1,0 +1,9 @@
+# What setup downloads. setup.sh and setup.ps1 print these texts before the first download, in this order.
+# One row for each part: key|short name|text. ASCII only: Windows PowerShell reads this file in the system's encoding.
+# The README's sentence "setup downloads ..." has the short names, and SECURITY.md's row on setup has the same hosts.
+head||setup: this run downloads the following, unless it is already here:
+uv|uv|uv, the tool that installs Python and the packages: its installer from astral.sh, uv itself from releases.astral.sh or GitHub
+python|Python|Python, in the version that Stratum's scripts need, from releases.astral.sh or GitHub
+packages|packages|the Python packages that uv.lock lists, from the servers uv uses for packages
+tokenizer|a tokenizer file|a tokenizer file, for counting how long a note is, from openaipublic.blob.core.windows.net
+plugins|plugins|the Obsidian plugins that .obsidian/plugins.lock.json lists, from GitHub

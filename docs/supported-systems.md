@@ -24,7 +24,7 @@ Two test files were skipped on Linux and macOS, and three on Windows. Python's U
 | Windows on ARM | Does not work | The library `tiktoken` has no ready build for it. |
 | Phones | Does not work | Setup and the check at each save do not run there. You can read notes on a phone. |
 
-An update to 1.0.0-beta.14 is Tested on the same three systems, from 1.0.0-beta.12 and from 1.0.0-beta.13, and back again with its undo. An update from an older version: expected.
+An update to 1.0.0-beta.15 from 1.0.0-beta.12, 1.0.0-beta.13 or 1.0.0-beta.14, and back again with its undo, is Tested on Linux; on macOS and Windows it is expected. An update from an older version: expected.
 
 ## Tools
 
@@ -48,7 +48,7 @@ An update to 1.0.0-beta.14 is Tested on the same three systems, from 1.0.0-beta.
 | An agent in the cloud, on its own clone | as above | nothing | Expected, once setup has run in that clone |
 | A chat page with no access to the folder | | | Does not work |
 
-**Claude Code** was tried on Linux on 2026-12-23 with one small model. It sorted 14 notes and undid the sort; one file kept its new name. The first session with its questions was tried on Linux only, by a simulated person. Not tried: macOS and Windows.
+**Claude Code** was tried on Linux on 2026-12-23 with one small model. It sorted 14 notes and undid the sort; one file kept its new name. The first session with its questions was tried on Linux only, for 1.0.0-beta.14, by a simulated person. Not tried: macOS and Windows.
 
 **The check at each save** is a different thing. It runs for every agent that saves with Git in a folder where setup has run. A new clone has no check until you run setup in it. A save through the GitHub website or an agent's GitHub connection skips the check, and so does `--no-verify`.
 

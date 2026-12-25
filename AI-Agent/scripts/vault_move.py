@@ -541,7 +541,6 @@ def check_ack(root: Path, ack: str | None) -> str:
 
 # ---------------------------------------------------------------------------------------- local files (privacy: local)
 PRIVACY = "AI-Agent/vault-python AI-Agent/scripts/privacy_local.py"
-STATE_KINDS = {"attachments": dict, "former": dict, "marks": list, "leftover": list}
 
 
 class Seen:
@@ -597,9 +596,6 @@ def open_list(root: Path) -> Any:
         local.listed(root)
         name = "stratum-local/state.json"
         store = local.open_store(root)
-        bad = [k for k, kind in STATE_KINDS.items() if not isinstance(store.state.get(k), kind)]
-        if bad:
-            raise ValueError(f"{bad[0]} has another form")
     except (local.Refused, OSError, ValueError, TypeError, AttributeError) as e:
         raise Refused(
             f"the list of local files cannot be read, {name} in the git folder: {e}; nothing was moved. "
@@ -694,27 +690,38 @@ def look(plan: Plan, commit: bool = False, ack: str = "") -> Seen:
 class Follow:
     """The list goes with the files: `begin` adds the new paths before the move, `end` drops the old ones after it, so a
     stop between the two leaves a file listed. `undo` takes back what `begin` changed and nothing else. What belongs to
-    a path is known to `Store.rename` alone. A save or a session start may run in between: it finds no file at a path
-    and drops it, so `end` and `undo` go by the entries that `begin` saw and wrote."""
+    a path is known to `Store.rename` alone. A file that `unset` made ordinary takes that word along. A save or a
+    session start may run in between: it finds no file at a path and drops it, so `end` and `undo` go by the entries
+    that `begin` saw and wrote."""
 
     def __init__(self, plan: Plan, seen: Seen) -> None:
         m = mapper(plan.old, plan.new)
-        self.root, self.old = plan.root, plan.old
+        self.root, self.old, self.map, self.has_list = plan.root, plan.old, m, seen.store is not None
+        self.freed: list = []
+        self.unused: list = []
         self.moves = [(p, m(disk)) for disk, p in seen.listed.items() if under(disk, plan.old)]
         self.before: dict = {}
         self.after: dict = {}
 
     def begin(self) -> None:
         """List the new paths beside the old ones. An attachment's content of today is taken along."""
-        if not self.moves:
+        if not self.has_list:  # no git repository holds this tree
             return
         local, store = _privacy(), open_list(self.root)
+        freed = store.state["freed"]
+        self.freed = [(path, self.map(path)) for path in freed if under(path, self.old)]
+        if not self.moves and not self.freed:
+            return
         self.before = self._entries(store)
+        exclude = store.common / "info" / "exclude"
+        there = local.beside_lines(local.raw_text(exclude)) if exclude.exists() else []
+        self.unused = [x for _was, now in self.moves for x in local.leftover_lines(now) if x not in there]
         try:
             for was, now in self.moves:
                 if was in store.attachments():
                     local.refresh_id(store, was)
                 store.rename(was, now, keep_old=True)
+            freed.update({now: copy.deepcopy(freed[was]) for was, now in self.freed})  # the commit's hook asks for it
             self.after = self._entries(store)
             store.save()
         except (local.Refused, OSError) as e:
@@ -747,7 +754,7 @@ class Follow:
         for key, after in self.after.items():
             _take_back(self.before[key], after, now[key])
         self._put_back(store, self.before, {path for pair in self.moves for path in pair})
-        store.save()
+        store.save(self.unused)
 
     @staticmethod
     def _put_back(store: Any, then: dict, paths: set) -> None:

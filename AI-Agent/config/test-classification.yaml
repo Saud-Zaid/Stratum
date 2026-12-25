@@ -43,6 +43,11 @@ stratum_core:
   lane: serial
   t05_actions: []
   note: S19a T-1 - the decision ledger as per-writer JSONL files and its local SQLite cache, all in temp folders.
+- path: AI-Agent/schema/file_lock-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T108 - the lock that the decision ledger and the logs share, all in temp folders.
 - path: AI-Agent/schema/validate-tests.py
   runner: direct
   lane: serial
@@ -231,6 +236,11 @@ stratum_core:
   t05_actions:
   - u46_upgrade_alerts_readonly
   - u40_zero_arabic_ast
+- path: AI-Agent/scripts/state_local-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T121 - what state.py says about local files and an old hook, T97 to T101 of state-tests.py; no network.
 - path: AI-Agent/scripts/tool_gate-tests.py
   runner: direct
   lane: serial
@@ -293,6 +303,11 @@ stratum_core:
   lane: parallel
   t05_actions:
   - u40_zero_arabic_ast
+- path: AI-Agent/scripts/git_rules-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T44 - what git_rules.py refuses in a commit message and what it lets pass, on message files in a scratch repository; no network, and OBSIDIAN_GIT is dropped at the start.
 - path: AI-Agent/scripts/update_check-tests.py
   runner: direct
   lane: parallel
@@ -356,14 +371,25 @@ stratum_core:
   lane: serial
   t05_actions: []
   note: S19c T-4 - the lead's check of main on a bare remote, member clones and a stub gh; the state.py hook; no GIT_*, no real GitHub call.
+- path: AI-Agent/scripts/vault_backup-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T27 - the backup actions on the doctor's release fixture; a stub gh, a web server on 127.0.0.1, local bare remotes.
 - path: AI-Agent/scripts/vault_doctor-tests.py
   runner: direct
   lane: parallel
   t05_actions: []
   note: SHW-T04 - setup and its diagnostic tool on a release fixture; stub uv, temporary git config, local bare remotes.
+- path: AI-Agent/scripts/setup_downloads-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T123 - what setup says before its first download, with stand-ins for uv, curl and wget in temporary folders; no network.
 - path: AI-Agent/scripts/privacy_local-tests.py
   runner: direct
   lane: parallel
+  parts: 2
   t05_actions: []
   note: SHW-T05 - local notes and files through the real member hooks, in temporary vaults with bare remotes; no network.
 - path: AI-Agent/scripts/large_attachments-tests.py

@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import yaml
@@ -232,6 +232,42 @@ def _variant_and_key_problems(root: Path, core: dict) -> list[tuple[str, str, st
                 only = f"owner only {sorted(set(a) - set(b))}, overlay only {sorted(set(b) - set(a))}"
                 out.append(("CORE-KEYS", p, f"keys differ: {only}"))
     return out
+
+
+RULE = re.compile(r"\bRL-\d{4}\b")
+RULES, RULES_HISTORY = "AI-Agent/rules.md", "AI-Agent/rules-changelog.md"  # the history names rules that were removed
+SCRIPT_NAME = re.compile(r"(?<![\w.~/-])(?:[\w.-]+/)*[\w.-]+\.(?:py|sh)\b")
+
+
+def registry_rows(text: str) -> dict[str, str]:
+    """{rule number: its «Enforced by» cell} of a rules registry."""
+    rows, place = {}, 0
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if "Enforced by" in cells:
+            place = cells.index("Enforced by")
+        elif cells and place and RULE.fullmatch(cells[0]):
+            rows[cells[0]] = cells[place] if len(cells) > place else ""
+    return rows
+
+
+def rule_problems(root: Path, files: Iterable[str]) -> list[tuple[str, str, str]]:
+    """Does the rules registry tell the truth (SHW-T44)? A file cites a rule number that has no row, or a row names a
+    script that is not there. [] for a tree with no registry. Whether a named script really refuses is a person's
+    reading."""
+    if not (root / RULES).is_file():
+        return []
+    rows, found = registry_rows((root / RULES).read_text(encoding="utf-8")), []
+    for path in files:
+        if path == RULES_HISTORY:
+            continue
+        cited = set(RULE.findall((root / path).read_text(encoding="utf-8", errors="replace")))
+        found += [("rules", path, f"cites {n}, which has no row in {RULES}") for n in sorted(cited - set(rows))]
+    for number, cell in rows.items():
+        for name in dict.fromkeys(SCRIPT_NAME.findall(cell)):
+            if not (root / (name if "/" in name else f"AI-Agent/scripts/{name}")).is_file():
+                found.append(("rules", RULES, f"{number} says it is enforced by {name}, which is not there"))
+    return found
 
 
 def readme_problems(root: Path) -> list[tuple[str, str, str]]:
@@ -647,9 +683,10 @@ def mode_of(rel: str) -> str:
     return "755" if rel in EXECUTABLE_FILES or rel.startswith((".githooks/", "AI-Agent/agent-shims/")) else "644"
 
 
-# The project's own limit, no service asks for it. 1.25 MiB for beta.13: base.zip carries the 73 test files and was
-# about to pass 1 MiB. SHW-T45 takes them out in beta.14 and brings the number down again.
-BASE_ZIP_MAX_BYTES = 1_310_720
+# The project's own limit, no service asks for it: a member's update takes up to 256 MB (MAX_ZIP in upgrade_core.py).
+# 1.5 MiB for beta.15: the backup, the locks and the private notes, each with its tests, took base.zip over 1.25 MiB.
+# The test files are still in it; SHW-T45, which would take them out, is not built.
+BASE_ZIP_MAX_BYTES = 1_572_864
 STATE_RAW_MAX_BYTES = 256 * 1024
 
 
@@ -734,7 +771,8 @@ def check_tree(
     guarded: tuple[str, ...],
 ) -> list[tuple[str, str, str]]:
     """The acceptance gates that can run on a built tree alone: Zero-Arabic (names, texts, and Python by token and AST), secrets
-    and Zero-Bidi, privacy denylist, orphan sweep, NTFS compatibility, and files that must never ship. [(gate, path, why)]"""
+    and Zero-Bidi, privacy denylist, orphan sweep, NTFS compatibility, the rules registry,
+    and files that must never ship. [(gate, path, why)]"""
     findings: list[tuple[str, str, str]] = []
     files = sorted(f.relative_to(out).as_posix() for f in out.rglob("*") if f.is_file() and ".git/" not in f.relative_to(out).as_posix() + "/")
     low_pats = [(pat, pat.lower()) for pat in privacy_patterns if pat]
@@ -786,6 +824,7 @@ def check_tree(
             findings.append(("orphan", "AI-Agent", (sw.stdout + sw.stderr).strip()[:200]))
     findings += [("ntfs-compat", "", m) for m in ntfs_problems(files)]
     findings += [("agentskills", p, why) for p, why in skill_problems(out)]
+    findings += rule_problems(out, files)
     return findings + unnamed_work_files(files, work_allow, guarded)
 
 
@@ -880,6 +919,8 @@ def seed_tree(root: Path, out: Path, date: str) -> list[str]:
         (agent / "g06_baseline.json").write_text(json.dumps(base, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         for cache in (agent / "state").glob("*.sqlite3*"):   # S19a (T-1): local caches, rebuilt on first use
             cache.unlink()
+        for lock in (agent / "state").glob("*.jsonl.lock"):  # the seeds above made it; no install needs one
+            lock.unlink()
         (agent / "audit_baseline.json").write_text(json.dumps({"version": 3, "description": "Baseline technical debt and legacy warnings snapshot (Ratchet pattern)", "created": date, "total_baseline_warnings": 0, "findings": []}, indent=2) + "\n", encoding="utf-8")
     finally:
         sys.path.remove(str(out / "AI-Agent/scripts"))
@@ -895,7 +936,14 @@ def release_date(root: Path) -> str:
     return m.group(1)
 
 
-CRITICAL_FILES = ["AI-Agent/scripts/audit.py", "AI-Agent/scripts/_vaultlib.py", "AI-Agent/scripts/upgrade_core.py", "AI-Agent/schema/frontmatter.yaml", "AI-Agent/schema/decision_ledger.py"]
+CRITICAL_FILES = [
+    "AI-Agent/scripts/audit.py",
+    "AI-Agent/scripts/_vaultlib.py",
+    "AI-Agent/scripts/upgrade_core.py",
+    "AI-Agent/schema/frontmatter.yaml",
+    "AI-Agent/schema/decision_ledger.py",
+    "AI-Agent/schema/file_lock.py",  # the ledger does not start without it
+]
 BASE_PREFIXES = ("AI-Agent/", ".githooks/", ".github/", ".cursor/", ".agents/", "LICENSES/")
 BASE_FILES = {"LICENSE", "VERSION", "AGENTS.md", "CLAUDE.md", "THIRD-PARTY-NOTICES.md", "CITATION.cff", "release_manifest.json", ".gitignore"}
 ADD_ONLY_FILES = {
@@ -1105,7 +1153,9 @@ def init_repo(out: Path) -> None:
         if r.returncode != 0:
             raise ExportError(f"git update-index failed: {r.stderr.strip()[:200]}")
     seeded = [p for p in (".vault-release/installed.json", ".vault-release/base") if (out / p).exists()]
-    if seeded:  # the tree's .gitignore ignores both; tracked here so a clone install keeps its merge base (S14 M42)
+    seeded += sorted(p.relative_to(out).as_posix() for p in out.glob(".obsidian/plugins/*/data.json"))
+    if seeded:  # the tree's .gitignore ignores these; tracked here so a clone install keeps its merge base (S14 M42)
+        # and the plugin settings that the release ships (SHW-T75)
         r = subprocess.run(["git", "-c", "core.quotepath=off", "add", "-f", "--", *seeded], cwd=out,
                            capture_output=True,
                            text=True, encoding="utf-8", errors="replace", env=_tree_env(), check=False)

@@ -150,6 +150,64 @@ ok("T23-unknown-flag-rc2", _cli("--bogus").returncode == 2)
 ok("T24-mem-bad-subcommand-rc2", _cli("mem", "nonsense").returncode == 2)
 ok("T25-mem-check-without-file-rc2", _cli("mem", "check").returncode == 2)
 
+# --- two programs at once, and a log that another program holds (SHW-T108)
+SCHEMA = Path(G.__file__).resolve().parents[1] / "schema"
+_ledger_tests = (SCHEMA / "ledger-tests.py").read_text(encoding="utf-8")
+SLOW = _ledger_tests.split('TWO_STEPS = """')[1].split('"""')[0]      # Windows' two steps of an append, made slow
+WRITER = """
+import json
+sys.path.insert(0, sys.argv[2])
+from pathlib import Path
+import g03_session as G
+G.MEMLOG = Path(sys.argv[3])
+import file_lock
+count, said = int(sys.argv[5]), []
+print("ready", flush=True)
+sys.stdin.readline()
+t0 = time.monotonic()
+for i in range(count):
+    said.append(G.SessionMem("two").mark("x.md", tokens=1))
+print(json.dumps([time.monotonic() - t0, said]))
+"""
+
+
+def writers(log: Path, tags: str, count: int) -> list[tuple]:
+    """One program for each tag, all started together, each writing `count` lines: exit code, seconds and answers."""
+    pipes = {
+        "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+        "text": True, "encoding": "utf-8", "errors": "replace",
+    }
+    args = [sys.executable, "-c", SLOW + WRITER, str(SCHEMA), str(Path(G.__file__).resolve().parent), str(log)]
+    env2 = {k: v for k, v in os.environ.items() if k != "GATE_LOG"}
+    ps = [subprocess.Popen([*args, t, str(count)], env=env2, **pipes) for t in tags]
+    for q in ps:
+        q.stdout.readline()
+    for q in ps:
+        q.stdin.write("go\n")
+        q.stdin.flush()
+    out = [q.communicate(timeout=300) for q in ps]
+    return [(q.returncode, *(json.loads(o) if o.strip() else (0, e[-300:]))) for q, (o, e) in zip(ps, out, strict=True)]
+
+sys.path.append(str(SCHEMA))
+from file_lock import exclusive  # noqa: E402
+
+G.MEMLOG = TMP / "two.jsonl"
+got = writers(G.MEMLOG, "pq", 40)
+ns = sorted(r["n"] for r in G._memlog_rows("two"))
+ok("T26-two-programs-leave-80-lines-each-with-its-own-count", ns == list(range(1, 81)), (len(ns), got))
+free = writers(TMP / "free.jsonl", "p", 5)[0]
+held = TMP / "held.jsonl"
+held.write_bytes(b"")
+fd = os.open(held, os.O_RDWR)
+try:
+    with exclusive(fd, held):
+        kept = writers(held, "p", 5)[0]
+finally:
+    os.close(fd)
+ok("T27-a-held-log-is-given-up", kept[0] == free[0] == 0 and held.read_bytes() == b"", kept)
+ok("T28-five-lines-wait-for-one-limit", kept[1] < free[1] + 4, (kept[1], free[1]))
+print(f"held {kept[1]:.2f} s, free {free[1]:.2f} s")
+
 if GUARD:
     ok("guard: a connection of a started program is counted", GUARD.catches_child())
     ok("guard: nothing connected while the vocabulary is missing", not GUARD.requests, GUARD.requests)
