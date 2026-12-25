@@ -18,3 +18,4 @@ The change history of `AI-Agent/rules.md`, kept apart from it so the registry st
 - 2026-12-16 — the owner's settings live in `AI-Agent/owner.md`; RL-0023, RL-0031 and RL-0033 joined with the mother registry's text (maintainer)
 - 2026-12-23 — RL-0036 is new: a note or a file that the owner wants to keep off GitHub is marked with `privacy_local.py`, and the hooks keep its text and its name out of every commit and push (maintainer)
 - 2026-12-24 — RL-0033 is now checked by the pre-commit hook: `AI-Agent/scripts/folder_check.py` warns about a new file or folder name with a non-English character, and refuses it under `AI-Agent/`; `- folder_check: block` in `AI-Agent/owner.md` refuses it everywhere. The rule's text did not change (maintainer)
+- 2026-12-24 — RL-0023 says what holds while the owner has named no employer system: every system of work or school counts as one (maintainer)

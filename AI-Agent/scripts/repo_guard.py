@@ -330,12 +330,19 @@ def run_hook(stdin: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """check, argv or hook (see the module text)."""
+    # a finding that cannot be printed must not end the guard before its refusal
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ("-h", "--help"):
         print(__doc__)
         return 0 if a else 2
     if a[0] == "hook":
-        return run_hook(sys.stdin.read())
+        # the bytes, not the text: on Windows a pipe is read as cp1252, and an Arabic name would stop the guard. A mark
+        # at the start is dropped, and a byte that is no UTF-8 is kept as it is, so that its folder is still found
+        return run_hook(sys.stdin.buffer.read().decode("utf-8-sig", "surrogateescape"))
     if a[0] not in ("check", "argv") or "--" not in a:
         print(__doc__, file=sys.stderr)
         return 2

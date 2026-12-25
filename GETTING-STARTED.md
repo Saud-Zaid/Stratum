@@ -6,13 +6,25 @@ A first-run walkthrough. The first part, «Your first ten minutes», is what you
 
 You talk to your agent; it does the rest. Below is a short first session, from your side of the chat. Your agent's words will differ; what it does should not.
 
-**0. Install.** If you have not yet, paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart». It makes a new folder named `stratum`, outside any vault you already have, and tells you where. Stratum calls this folder the vault. It needs Git, the free tool that keeps the saved versions; ask the agent to tell you before it installs anything. Git is widely used free software; saying yes is safe. Linux and macOS are supported; Windows is experimental in this beta.
+**0. Install.** Get the folder in one of three ways; the result is the same.
 
-**1. Open your agent in the Stratum folder.** Start a new session of Claude Code, Cursor or Gemini CLI in the `stratum` folder. If you use Obsidian, also open the folder there as a new vault (*Open folder as vault*); your old vault, its plugins and settings stay as they were. Say:
+- Paste this to your agent: «Install Stratum from https://github.com/Saud-Zaid/Stratum by following its Quickstart».
+- Download `full.zip` from the release page and unpack it.
+- Use GitHub's green *Code* button, *Download ZIP*, and unpack it.
+
+Put the folder where it will stay: outside any vault you already have, and not in a synced folder such as OneDrive, Dropbox or iCloud. Stratum calls this folder the vault. You need no GitHub account. Linux and macOS are supported; Windows is experimental in this beta.
+
+**1. Open the folder in your agent.** Start a new session of Claude Code, Cursor or another agent in the folder, and say:
 
 > Read AGENTS.md and get started.
 
-`AGENTS.md` is the rule file for your agent inside the folder; you never need to open it. The agent checks the folder, then asks a few questions before anything else, among them what to call you, which language to reply in, and where to back up. For the backup, answer «none» and your notes and their saved versions stay only on your computer, as safe as any other file there: if the computer is lost, so are they. Or name a private online repository (for example a private GitHub repository) if you want a copy elsewhere. It writes your answers into `AI-Agent/owner.md`, so it asks once.
+`AGENTS.md` is the rule file for your agent; you never need to open it. The first time, the agent tells you what it downloads and sets the folder up, which takes a few minutes. Then it asks two questions: what to call you, and which language to answer in. You can answer «default» to both, or skip them and ask for something. Nothing else is asked before your first note.
+
+Your notes and their saved versions are only on this computer: if it is lost, so are they. When you want a copy elsewhere, say «Set up a backup». Say «Show my settings» to see every setting, and change one by saying so.
+
+If you use Obsidian, also open the folder there as a new vault (*Open folder as vault*); your old vault, its plugins and settings stay as they were.
+
+**If git is missing.** Git is the free program that keeps the saved versions, and it is the one thing you may have to install yourself. Your agent gives you the line for your system. Paste it into a terminal, press Enter, type your computer's password if it asks, and tell your agent «done».
 
 **2. Bring in some notes.** Copy a few Markdown (`.md`) notes into the folder, for example into a new folder `my-notes`. Copy, do not move: your originals stay where they were. Start with a few; with hundreds, sort one folder at a time. Say:
 
@@ -39,7 +51,7 @@ After that, keep asking in plain words: «Add a note: …», «What am I working
 **Good to know.**
 
 - **Privacy.** Stratum itself sends none of your notes anywhere. The notes you ask your agent to work on are sent to its AI provider, as with any file you open with that agent, and that counts toward your agent's usage like any other task.
-- **Leaving.** Your notes are plain Markdown files. To move them into another vault or app, copy them out, or ask «Copy all my notes into one folder». To remove Stratum, copy your notes out and delete the `stratum` folder.
+- **Leaving.** Your notes are plain Markdown files. To move them into another vault or app, copy them out, or ask «Copy all my notes into one folder». To remove Stratum, copy your notes out and delete the `stratum` folder; [Remove Stratum](docs/remove-stratum.md) has the steps.
 - **What it sorts.** This beta is built for Markdown (`.md`) notes. If you copy in images or other files, ask the agent to keep them next to the notes that use them. Plain-text (`.txt`) notes are planned for a later release.
 
 ## The details
@@ -58,23 +70,29 @@ The repository **is** the vault; there is nothing to import. Without Obsidian, s
 
 Your existing notes are not touched. To bring them in, copy them into a folder of your own, such as `my-notes`, or into `00-Inbox/`, and ask your agent to sort them.
 
-Windows support is experimental in this beta. On Windows, the project's CI installs the release, saves a first note, pushes a backup and updates from an earlier release. The tests pass there too, but some do not apply to Windows and are skipped. Nobody has tried it by hand on Windows hardware yet. Linux and macOS are the supported systems for now. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
+Windows support is experimental in this beta. On Windows, the project's CI installs the release, saves a first note, pushes a backup and updates from an earlier release. The tests pass there too, but some do not apply to Windows and are skipped. Nobody has tried it by hand on Windows hardware yet. Linux and macOS are the supported systems for now; [Supported systems](docs/supported-systems.md) says what was tested. On Windows replace `.venv/bin/python` with `.venv\Scripts\python.exe` and `.venv/bin/stratum-state` with `.venv\Scripts\stratum-state.exe` in the commands of this guide. Windows on ARM (`win_arm64`) is not supported yet: the pinned `tiktoken` release has no wheel for it, so the install would try to build it from source.
 
 ### Installing from the release zip
 
 Download `full.zip` from the project's release page. It unpacks into one folder, `stratum-<version>/`; that folder is the vault. Put it where it will stay: outside any other vault (the outer vault's audit would check every note of the new one and block its commits), not in a temporary folder and not in a synced one (OneDrive, Dropbox, iCloud). From a terminal in it:
 
 ```sh
-sh setup.sh            # Windows: .\setup.cmd
+sh setup.sh --install-tools                # Linux and macOS
+.\setup.cmd --install-tools                # Windows, in PowerShell
+./setup.cmd --install-tools                # Windows, in Git Bash
 ```
 
-Setup makes the git repository and the first commit, which holds the release's files and none of your notes. If git has no name and email for you, setup asks for them, or takes them as `--git-name "Your Name" --git-email you@example.com`, and saves them for this vault only.
+Setup makes the git repository and the first commit, which holds the release's files and none of your notes. It asks nothing. If git has no name or no email for you, setup fills in a neutral one («Stratum user», and an address that belongs to nobody) for this vault only; your agent replaces the name with yours. To set them yourself, use `--git-name "Your Name" --git-email you@example.com`.
+
+The ZIP of GitHub's *Download ZIP* button works the same way; its folder is named `Stratum-main`.
 
 Run setup with `sh setup.sh`, not `./setup.sh`: an unzip tool that drops file modes leaves the scripts without their executable bit. Setup gives the bits back; without its bit, git skips a hook and says nothing.
 
 Offline, run the tests through the wrapper, which points them at the tokenizer vocabulary setup fetched: `AI-Agent/vault-python AI-Agent/scripts/run_tests.py` (or set `TIKTOKEN_CACHE_DIR` yourself). The first setup downloads Python and the packages, so it needs the network; later runs work offline.
 
 ### Your own private repository
+
+If you cloned Stratum, setup has already renamed the public project to `upstream`, which takes no push. Until you name a repository of your own, a plain `git push` has nowhere to go.
 
 Make an empty private repository on your git host, with no README, licence or `.gitignore`. Then:
 
@@ -88,7 +106,7 @@ A plain `git push` now goes there, and the public project is kept as `upstream`,
 
 ### Checking, repairing and moving the vault
 
-`sh setup.sh --check` (Windows: `.\setup.cmd --check`) looks only: it says what is wrong and how to fix each fault, and changes and downloads nothing. After you move or rename the vault folder, run `sh setup.sh --repair` (Windows: `.\setup.cmd --repair`): it builds `.venv` again, and keeps the old one if that fails. `--install-tools` installs uv with its official installer; setup never installs git.
+`sh setup.sh --check` (Windows: `.\setup.cmd --check`) looks only: it says what is wrong and how to fix each fault, and changes and downloads nothing. After you move or rename the vault folder, run `sh setup.sh --repair` (Windows: `.\setup.cmd --repair`): it builds `.venv` again, and keeps the old one if that fails. `--install-tools` installs uv with its official installer; setup never installs git. If a fault stays, say «Report this problem to Stratum»: [Report a problem](docs/report-a-problem.md) says what is sent.
 
 If you unpacked the zip inside another git repository, setup stops. Move the folder out, or run `git init -b main` in the vault folder and run setup again.
 
@@ -121,19 +139,23 @@ Open the repository with your agent and tell it to read `AGENTS.md`. Ask it to r
 
 ### Your first session with an agent
 
-The first time an agent opens the vault, it reads `AI-Agent/owner.md`. Each setting there that says `(ask)` is a question for you. The agent asks all of them before it does anything else, writes your answers in place of `(ask)`, and commits the file through the hook. To change an answer later, edit its line and commit.
+The first time an agent opens the vault, it reads `AI-Agent/owner.md` and asks the two settings there that say `(ask)`: `name` and `reply language`. It writes your answers in their place and saves a version. If you answer «default» or ask for something else first, it uses the default and does not ask again. Every other setting comes with a safe value. To change one, tell your agent, for example «Set push without asking to yes», or edit its line and commit.
 
-| Question | Why it matters |
-| :--- | :--- |
-| `name` | What the agent calls you. Nothing else depends on it. |
-| `reply language`, with its dialect | Every reply comes in this language, even a short technical one. Add a dialect if you want one, for example «Arabic, Najdi dialect». Agent files stay in English. |
-| `humanizer` (yes or no) | With `yes`, agents check what they write for you against `AI-Agent/skills/humanizer/SKILL.md`, in your reply language and dialect, so it reads as written by a person and keeps every fact. With `no`, or without the line, they do not load it. |
-| `file language` | The language of notes written for you. Files written for agents stay in English, and new file names are English either way. |
-| `push without asking` (yes or no) | With `yes`, the agent commits and pushes after each task that changed a file, without asking. With `no`, it commits and asks before it pushes. Work that is not pushed has no copy outside this computer. |
-| `backup remote` | The private repository your vault pushes to, or `none`. Every file of the vault goes there except the notes marked `privacy: local`, so keep it private. While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, add the remote (`git remote add origin <url>`) or answer `no`. |
-| `employer systems` | Systems that hold your employer's data, or `none`. No agent writes to them on its own: it prepares the change and how to undo it, and you carry it out. |
+| Setting | What it means | Example | Comes as |
+| :--- | :--- | :--- | :--- |
+| `name` | What the agent calls you. | `Sam` | asked; on «default» `none`: no name |
+| `reply language` | The language of every reply, with a dialect if you want one. | `Arabic, Najdi dialect` | asked; on «default» the language you write in |
+| `humanizer` | The agent checks what it writes for you, so that it reads as written by a person and in plain words. No fact changes. | `no` | `yes` |
+| `file language` | The language of the notes written for you. File names are English either way. | `English` | `the reply language` |
+| `push without asking` | Whether the agent uploads each saved version to your online copy without asking. Without an online copy there is nothing to upload, and it does not ask. | `yes` | `no` |
+| `backup remote` | The address of your private online copy. Every file goes there except notes marked `privacy: local`, so keep it private. | `git@github.com:sam/my-notes.git` | `none` |
+| `employer systems` | Systems of your work or school. The agent prepares a change there and you carry it out. While none is named, every such system counts, and the agent writes to one only when you ask for that very change. | `Jira, the HR portal` | `none` |
+| `update check` | Once a day Stratum looks on GitHub for a new version. It sends nothing about your notes, and asks before it updates. | `no` | `yes` |
+| `web fetcher` | The command that reads a web page for the agent. | `python3 my-fetcher.py <url>` | `none` |
+| `team mode` | Whether a team shares this vault. | `yes` | `no` |
+| `team lead` | The GitHub user name of the team's lead. | `sam` | `none` |
 
-Two settings come answered: `update check` is `yes` (see «The update check» in section 8) and `web fetcher` is `none`. Change them the same way.
+While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, say «Set up a backup», or answer `no`.
 
 ## 6. Commit
 
@@ -193,7 +215,7 @@ An update replaces the framework files you have not changed, merges the ones you
 5. Run setup once more: `sh setup.sh` (Windows: `.\setup.cmd`; `setup.ps1` alone needs `powershell -ExecutionPolicy Bypass -File .\setup.ps1`). It brings `.venv` in step with the new lock and gives the hook its executable bit back if an earlier unzip left it at 0644; an update does not rewrite a hook that did not change.
 6. To check later whether notes still have a migration to apply (for example after an update made by an older copy of `upgrade_core.py`): `.venv/bin/python AI-Agent/scripts/note_migrate.py --check`. Run the new release's `upgrade_core.py` again to apply them.
 
-**The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 2 of `AGENTS.md`). At most once a day it reads the project's releases feed on GitHub; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
+**The update check.** At the start of a session your agent runs `.venv/bin/python AI-Agent/scripts/update_check.py` (step 2 of `AGENTS.md`). It reads the project's releases feed on GitHub once a day, and it tries again at the next session when GitHub did not answer; when a newer release is published it prints an `UPDATE` block, and the agent asks you whether to update. It offers only the newest release. It sends nothing about your vault, and when the network is down it stays silent.
 
 - **No:** the agent runs `update_check.py --refuse <version>`. That version is not offered again; a newer one will be.
 - **Yes:** do steps 1 and 2 above first. The agent runs `update_check.py --update <version> --dry-run` to show you the plan, then `update_check.py --update <version>`: it reads the release's `SHA256SUMS` and runs this vault's `upgrade_core.py` on the release's `full.zip` with that checksum. Then run setup once more (step 5).
@@ -203,7 +225,7 @@ An update replaces the framework files you have not changed, merges the ones you
 
 **Updating from 1.0.0-beta.6.** Run beta.6's update with the vault's own Python, exactly as above: `.venv/bin/python AI-Agent/scripts/upgrade_core.py --from <full.zip> --yes` (Windows: `.venv\Scripts\python.exe`). Run with a bare `python3`, beta.6's check after the update cannot load its libraries and prints «verify FAILED» although the update was applied. If you saw that line, run `.venv/bin/stratum-audit --ratchet`: `GATE CLEAR` means there is nothing to restore.
 
-**Local notes and the undo.** The release before this one does not know `privacy: local`. After an undo, a note you marked stays out of the backup only while it keeps its name and its place. A note that you rename, move or mark after the undo goes up with the next backup, and that cannot be taken back. Until the next update, leave those notes as they are, or do not push. The undo prints the same warning when the vault has a local note.
+**Local notes and the undo.** Version 1.0.0-beta.12 does not know `privacy: local`. After an undo to it, a note you marked stays out of the backup only while it keeps its name and its place. A note that you rename, move or mark after the undo goes up with the next backup, and that cannot be taken back. Until the next update, leave those notes as they are, or do not push. An undo to beta.12 prints the same warning when the vault has a local note. Version 1.0.0-beta.13 knows the mark. After an undo to it, a note that was already kept here stays here. But beta.13 does not read the mark in a note saved as UTF-16, as some Windows programs do: one that you write after the undo goes up with the next backup, and the undo does not warn you. Run `privacy_local.py set <note>` on it first.
 
 **Undoing an update.** An update that changes notes makes two backups: one of the framework files, then one of the notes. It prints the two restore commands with the real backup names. Run them from the vault folder, each once, in this order:
 

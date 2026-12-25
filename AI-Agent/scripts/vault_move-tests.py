@@ -510,6 +510,22 @@ def l07_a_local_note_moved_by_itself() -> None:
 
 
 @local_case
+def l07_a_local_note_in_utf16() -> None:
+    """SHW-T83: one that is on the list, and one that no save has seen yet."""
+    v = local_vault("l07-wide", listed=False)
+    text = PT.note("local", f"{SECRET}, written in {WORK}")
+    notes = {"listed.md": PT.in_utf16(text)["le"], "fresh.md": PT.in_utf16(text)["be-no-mark"]}
+    v.write(f"{WORK}/listed.md", notes["listed.md"])
+    v.save("wide")
+    v.write(f"{WORK}/fresh.md", notes["fresh.md"])
+    rc, rep = move(v, WORK, JOB)
+    same = all(v.read(f"{JOB}/{name}") == data for name, data in notes.items())
+    ok("L07-utf16-moved-and-unchanged", rc == 0 and same and f"{JOB}/listed.md" in v.entries(), (rep, v.entries()))
+    both(v, "L07-utf16", *notes)
+    ok("L07-utf16-both-are-listed", {f"{JOB}/{name}" for name in notes} <= set(v.entries()), v.entries())
+
+
+@local_case
 def l08_a_folder_with_only_local_files() -> None:
     v = local_vault("l08")
     v.write("02-Areas/Clinic/visit.md", PT.note("local", SECRET))

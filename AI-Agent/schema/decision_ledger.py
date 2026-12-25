@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -841,25 +841,48 @@ def read_injection_log(path: Path = INJECTION_LOG) -> list[dict]:
     return out
 
 
+def _reserve_archive(path: Path) -> Path:
+    """An empty archive for today that this program has just made: injection-log.<day>.jsonl, then -2, -3 and so on.
+    An open that fails when the file exists gives two programs two names, on every system and without a lock."""
+    day, n = _now()[:10], 1
+    while True:
+        archive = path.with_name(f"injection-log.{day}{'' if n == 1 else f'-{n}'}.jsonl")
+        try:
+            os.close(os.open(archive, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+            return archive
+        except FileExistsError:
+            n += 1
+
+
 def rotate_injection_log(path: Path = INJECTION_LOG, cap: int | None = None) -> Path | None:
     """C4 D3 (deferred decision #19, C4 critique): injection-log rotation — when the log reaches the line cap
     declared in the baseline (metrics.s16_max_log_lines), it moves to a dated archive
-    (injection-log.YYYY-MM-DD.jsonl) and a new log starts. No magic: the cap is declared in the
-    baseline, the move never touches the lines, and the archive keeps the full history."""
+    (injection-log.YYYY-MM-DD.jsonl, with -2, -3 for the next ones of that day) and a new log starts. No magic: the
+    cap is declared in the baseline, the move never touches the lines, and the archives keep the full history.
+    A move that fails returns None and changes nothing: the caller's row goes into the live log, and the next append
+    tries again."""
     if cap is None:
         try:
             _b = json.loads((VAULT / "AI-Agent" / "g06_baseline.json").read_text(encoding="utf-8"))
             cap = int(_b.get("metrics", {}).get("s16_max_log_lines") or 200)
         except Exception:
             cap = 200
-    if not path.exists():
+    try:
+        lines = [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    except FileNotFoundError:   # no log yet, or another program has just moved it
         return None
-    lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
     if len(lines) < cap:
         return None
-    archive = path.with_name(f"injection-log.{_now()[:10]}.jsonl")
     first = lines[0]
-    path.replace(archive)   # rename refuses an existing target on Windows; replace behaves the same everywhere
+    archive = None
+    try:
+        archive = _reserve_archive(path)
+        path.replace(archive)   # rename refuses an existing target on Windows; replace behaves the same everywhere
+    except OSError:   # the log is open in another program (Windows), or another program has just moved it
+        if archive is not None:
+            with suppress(OSError):
+                archive.unlink()   # the empty file made above, which no other program uses
+        return None
     try:
         if json.loads(first).get("kind") == STATIC_CHILDHOOD_KIND:   # self_check() needs it first in the live log: copy it, the archive keeps its own
             path.write_text(first + "\n", encoding="utf-8")

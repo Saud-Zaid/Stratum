@@ -29,7 +29,8 @@ Rules:
   C12 a folder that exists is used and never removed · C15 .obsidian/types.json keys are added, then sorted
   C16 a pack file the member deleted stays deleted · C17 an update that overlaps a member edit stops; --keep <path>
       keeps the member's file and the pack lets it go
-  C18 a removal keeps a file member notes link to (KEPT-LINKED) and keys member notes use (KEPT-KEYS)
+  C18 a removal keeps a file member notes link to (KEPT-LINKED) and keys member notes use (KEPT-KEYS). A release file
+      or a file of the pack that nobody changed is no member note. LEFT names what still lies in the skill's folder
   C19 a pack path inside a folder holding .stratum-project refuses the pack · `requires` newer than the vault refuses it
 
 Usage: blueprint.py list | status | show <name>
@@ -77,12 +78,14 @@ import re
 import shutil
 import stat
 import time
+import unicodedata
 import uuid
 import sys
 import zipfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import upgrade_core as U
@@ -110,6 +113,7 @@ CLASSES = ("para", "archive")
 NOTE_TYPES = ("project", "note", "area")  # format 1: a pack uses the core's types; a new type needs a core release
 LINK = re.compile(r"\[\[([^\]|#^]+)")
 MDLINK = re.compile(r"\]\(([^)\s]+)\)")
+MDTARGET = re.compile(r"\]\(\s*(?:<([^>\n#]+)|((?:[^()\s#<>]|\([^()\s]*\))+))")  # with a heading, a title or <...>
 QUOTED = re.compile(r"\"([^\"\n]+)\"")
 FM_KEY = re.compile(r"^([A-Za-z_][\w-]*):", re.M)
 Out = Callable[[str], object]
@@ -899,38 +903,70 @@ def update(
 
 
 # ---- removal --------------------------------------------------------------------------------------------------------
-def member_files(root: Path, skip: set) -> list[str]:
-    """Notes, views and canvases outside the given pack files (marked project folders and system folders skipped)."""
+def member_files(root: Path) -> list[str]:
+    """The vault's notes, views and canvases (marked project folders and system folders skipped)."""
     out = []
     for dirpath, _, names in walk_vault(root):
         for n in names:
             rel = (Path(dirpath) / n).relative_to(root).as_posix()
-            if n.endswith((".md", ".base", ".canvas")) and rel not in skip and not rel.startswith(SOURCE + "/"):
+            if n.endswith((".md", ".base", ".canvas")) and not rel.startswith(SOURCE + "/"):
                 out.append(rel)
     return out
 
 
 def link_targets(text: str) -> set:
-    """Link targets in a text: wikilinks and embeds (in Dataview and Bases text too), Markdown links, quoted paths."""
-    return {t.strip() for t in LINK.findall(text)} | set(MDLINK.findall(text)) | set(QUOTED.findall(text))
+    """Link targets in a text, each in one form: wikilinks and embeds (in Dataview and Bases text too), Markdown links,
+    quoted paths."""
+    found = {a or b for a, b in MDTARGET.findall(text)}
+    found |= set(LINK.findall(text)) | set(MDLINK.findall(text)) | set(QUOTED.findall(text))
+    return {one_form(t) for t in found} - {""}
 
 
-def usage(root: Path, skip: set) -> tuple[set, set]:
-    """(link targets, frontmatter keys) of the member's files, the files in `skip` (the pack's own) left out."""
+def one_form(path: str) -> str:
+    """A link target or a path in the form in which the two are compared: percent codes decoded, no backslash at the
+    end (an alias in a table leaves one), no `.`, `..` or empty part, letter case and Unicode form made equal."""
+    plain = unicodedata.normalize("NFC", unquote(path).strip().rstrip("\\").strip())
+    parts: list[str] = []
+    for part in unicodedata.normalize("NFC", plain.casefold()).split("/"):
+        if part == "..":
+            parts[-1:] = []
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/".join(parts)
+
+
+def release_hashes(root: Path) -> dict[str, str]:
+    """{path: sha256} of the release's own files, from release_manifest.json; {} when there is none to read."""
+    try:
+        files = json.loads((root / "release_manifest.json").read_text(encoding="utf-8"))["files"]
+        return {rel: e["sha256"] for rel, e in files.items()}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return {}
+
+
+def usage(root: Path, old: dict) -> tuple[set, set]:
+    """(link targets, frontmatter keys) of the files that a member wrote or changed. A file that still has the hash of
+    the release's list or of the pack's record is nobody's note. Of a changed pack note the keys count, and the links
+    when its body differs too: a note migration changes the frontmatter alone."""
     links, keys = set(), set()
-    for rel in member_files(root, skip):
-        text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        links |= link_targets(text)
+    core, own = release_hashes(root), old["files"]
+    for rel in member_files(root):
+        data = (root / rel).read_bytes()
+        if (rel in core or rel in own) and sha256(data) in (core.get(rel), own.get(rel)):
+            continue
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        if rel not in own or not only_frontmatter_differs(root, old["name"], rel):
+            links |= link_targets(text)
         if rel.endswith(".md") and text.startswith("---\n") and "\n---" in text[3:]:
             keys |= set(FM_KEY.findall(text[4 : text.index("\n---", 3)]))
     return links, keys
 
 
 def linked(rel: str, links: set) -> bool:
-    """True when a link names the file: by name, by name without the extension, by path with or without it."""
-    p = PurePosixPath(rel)
-    names = {p.stem, p.name, rel, rel[: -len(p.suffix)] if p.suffix else rel}
-    return any(t.removeprefix("./") in names or t.split("/")[-1] in (p.stem, p.name) for t in links)
+    """True when the last part of a link (from link_targets) is the file's name, with or without its extension. It is
+    loose on purpose: one yes too many leaves a file behind, one no too many deletes a file that a note needs."""
+    p = PurePosixPath(one_form(rel))
+    return any(t.split("/")[-1] in (p.stem, p.name) for t in links)
 
 
 def kept_links(root: Path, old: dict, links: set) -> set:
@@ -960,6 +996,33 @@ def prune(root: Path, rel: str) -> None:
         except OSError:
             return
         d = d.parent
+
+
+def stays(f: Path, gone: set) -> bool:
+    """True when something of `f` is still there after the files in `gone` and the folders they empty are away."""
+    if f in gone:
+        return False
+    if f.is_symlink() or not f.is_dir():
+        return True
+    inside = list(f.iterdir())
+    return not inside or any(stays(x, gone) for x in inside)
+
+
+def plan_left(root: Path, old: dict, ctx: dict, out: Out) -> None:
+    """Name a skill folder that the removal cannot take away, because it holds what the pack did not record."""
+    rel = skill_rel(old["name"])
+    folder = (root / rel).parent
+    if rel not in old["files"] or not folder.is_dir() or ((root / rel).is_file() and rel not in ctx["delete"]):
+        return
+    gone = {root / r for r in ctx["delete"]}
+    names = sorted(x.name for x in folder.iterdir() if stays(x, gone))
+    if not names:
+        return
+    from privacy_local import shown  # only where something is left: the import is not free
+
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    held = ", ".join(shown(n) for n in names[:3])
+    out(f"  LEFT {PurePosixPath(rel).parent.as_posix()}/  (it still holds: {held}{more})")
 
 
 def only_frontmatter_differs(root: Path, name: str, rel: str) -> bool:
@@ -1046,7 +1109,7 @@ def remove(root: Path, name: str, dry_run: bool = False, out: Out = print) -> in
     if needed:
         out(f"BP {name} REFUSED, nothing removed:\n  {', '.join(needed)} depends on {name}: remove {needed[0]} first")
         return 1
-    links, used = usage(root, set(old["files"]))
+    links, used = usage(root, old)
     links = kept_links(root, old, links)
     others_keys = {k for n, s in installed(root).items() if n != name for k in s.get("schema", {}).get("keys", {})}
     keep_keys = {k for k in old.get("schema", {}).get("keys", {}) if k in used and k not in others_keys}
@@ -1058,6 +1121,7 @@ def remove(root: Path, name: str, dry_run: bool = False, out: Out = print) -> in
     if types is not None:
         ctx["write"][TYPES] = types
     plan_remove_register(root, old, ctx, out)
+    plan_left(root, old, ctx, out)
     if dry_run:
         return 0
     st = root / STATE / name  # the pack's state: installed.json and base/<path> of the files it records (no walk)

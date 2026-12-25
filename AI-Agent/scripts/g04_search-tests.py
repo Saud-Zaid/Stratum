@@ -145,7 +145,8 @@ try:
     _jo = _json.loads(_pj.stdout)
 except ValueError:
     _jo = {}
-ok("json: one parsable object with the documented keys", _pj.returncode == 0 and set(_jo) == {"query", "scope", "relaxed", "hits", "files", "files_total"} and _jo["query"] == "ratchet commit", _pj.stdout[:200])
+ok("json: one parsable object with the documented keys", _pj.returncode == 0 and _jo.get("query") == "ratchet commit"
+   and {"query", "scope", "relaxed", "hits", "files", "files_total"} <= set(_jo), _pj.stdout[:200])
 ok("json: hits carry file, title, 1-based line, lines, scores in descending order, at most --top",
    0 < len(_jo.get("hits", [])) <= 3 and all({"file", "title", "line", "lines", "bytes", "file_bytes", "score", "snippet"} <= set(h) and h["line"] >= 1 for h in _jo["hits"])
    and [h["score"] for h in _jo["hits"]] == sorted((h["score"] for h in _jo["hits"]), reverse=True), _jo.get("hits", [])[:1])
@@ -160,6 +161,243 @@ ok("json: a query with no hit is an empty list, not an error", _pr.returncode ==
 _pa = _run("--json", "--scope", "agent", "--top", "5", "ratchet", "zzqxunmatchable")
 _ja = _json.loads(_pa.stdout)
 ok("json: the relaxed fallback is reported as matched and total", _ja["relaxed"] == {"matched": 1, "total": 2} and _ja["hits"], _pa.stdout[:200])
+
+# SHW-T73: a member's vault, asked through the command. The scripts are copied without `_locale_ar`, as a release has
+# them, so the same checks run in the mother vault and in a release.
+import shutil as _sh
+import tempfile as _tmp
+from pathlib import Path as _P
+
+from _vaultlib import scrub_git_env
+
+scrub_git_env()  # a hook's GIT_* must not reach the temporary repository
+
+_HERE = _P(__file__).resolve().parent
+_BOX = _P(_tmp.mkdtemp(prefix="g04-"))
+_BIN = _BOX / "bin" / "AI-Agent" / "scripts"
+_BIN.mkdir(parents=True)
+for _n in ("g04_search", "_vaultlib", "privacy_local", "owner_settings", "release_files"):
+    _sh.copy(_HERE / f"{_n}.py", _BIN)
+_W = _BOX / "state" / "scratch" / "v"          # condition 3: the vault itself lies in folders with these names
+
+
+def put(name: str, text: "str | bytes", root: _P = _W) -> _P:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    return path
+
+
+def cmd(*args: str, root: _P = _W, scripts: _P = _BIN) -> str:
+    env = {**os.environ, "VAULT": str(root), "PYTHONDONTWRITEBYTECODE": "1"}
+    done = _sp.run([_sys.executable, str(scripts / "g04_search.py"), *args], capture_output=True, text=True,
+                   encoding="utf-8", env=env, check=False)
+    return done.stdout + done.stderr
+
+
+def js(*args: str, root: _P = _W) -> dict:
+    try:
+        return _json.loads(cmd("--json", *args, root=root))
+    except ValueError:
+        return {}
+
+
+def top_hit(word: str) -> dict:
+    return next(iter(js(word).get("hits", [])), {})
+
+
+def files_of(out: dict) -> list:
+    return [h["file"] for h in out.get("hits", [])]
+
+
+_sp.run(["git", "init", "-q", str(_W)], check=True)
+FOUND = {
+    "zqtagb": ("02-Areas/tagb.md", "---\ntags:\n  - zqtagb\n---\n\n# T\n\ntext\n"),
+    "zqtagi": ("02-Areas/tagi.md", "---\ntags: [one, zqtagi]\n---\n\n# T\n\ntext\n"),
+    "zqauthor": ("02-Areas/auth.md", "---\nauthor: Zqauthor\n---\n\n# T\n\ntext\n"),
+    "zqalias": ("02-Areas/al.md", "---\naliases:\n  - zqalias\n---\n\n# T\n\ntext\n"),
+    "zqtitle": ("02-Areas/ti.md", "---\ntitle: The zqtitle\n---\ntext\n"),
+    "zqown": ("my-notes/a.md", "# Trip\n\nzqown stands here.\n"),
+    "zqdeep": ("my-notes/deep/er/d.md", "# Trip\n\nzqdeep stands here.\n"),
+    "zqnohead": ("02-Areas/plain.md", "zqnohead stands in a note without a heading.\n"),
+    "zqpre": ("02-Areas/pre.md", "zqpre stands before it.\n\n# Later\n\ntext\n"),
+    "zqheading": ("02-Areas/head.md", "# Zqheading\n\ntext\n"),
+    "zqempty": ("02-Areas/empty.md", "# One\n\ntext\n\n## Zqempty\n"),
+    "zqfilename": ("02-Areas/zqfilename.md", "# T\n\ntext\n"),
+    "zqstate": ("my-notes/state/s.md", "# T\n\nzqstate\n"),
+    "zqarea": ("02-Areas/scratch/s.md", "# T\n\nzqarea\n"),
+    "zqroot": ("quick.md", "# T\n\nzqroot\n"),
+    "zqupper": ("my-notes/U.MD", "# T\n\nzqupper\n"),
+    "zqcrlf": ("my-notes/crlf.md", "---\r\ntags: [zqcrlf]\r\n---\r\n\r\n# T\r\n\r\ntext\r\n"),
+    "zqbom": ("my-notes/bom.md", b"\xef\xbb\xbf---\ntags: [zqbom]\n---\n\n# T\n\ntext\n"),
+}
+for _word, (_name, _text) in FOUND.items():
+    put(_name, _text)
+for _word, (_name, _text) in FOUND.items():
+    ok(f"T73-found-{_word}", files_of(js(_word)) == [_name], files_of(js(_word)))
+_e = top_hit("zqempty")
+ok("T73-a-part-without-text-shows-its-heading", (_e.get("line"), _e.get("snippet")) == (5, ["## Zqempty"]), _e)
+_e = top_hit("zqpre")
+ok("T73-the-line-of-the-first-part-is-true", _e.get("line") == 1, _e)
+
+HIDDEN = [".hidden/h.md", ".venv/h.md", ".obsidian/h.md", ".trash/h.md", "node_modules/h.md", ".vault-release/h.md",
+          "LICENSES/h.md", "AI-Agent/scratch/h.md", "AI-Agent/scripts/fixtures/h.md", "AI-Agent/state/h.md",
+          "01-Projects/app/h.md"]
+put("01-Projects/app/.stratum-project", "")
+for _name in HIDDEN:
+    put(_name, "# T\n\nzqhidden plan\n")
+_e = js("zqhidden")
+ok("T73-the-folders-that-stay-out", _e.get("hits") == [] and _e.get("files_total") == 0, files_of(_e))
+ok("T73-a-miss-names-the-project-folder", "project folders, not searched: 01-Projects/app" in cmd("zqhidden"))
+put("my-notes/plan.md", "# Plan\n\nplan of the week\n")
+_e = cmd("zqhidden", "plan")
+ok("T73-so-does-a-half-hit", "# no unit holds all 2 terms" in _e and "searched: 01-Projects/app" in _e, _e)
+_e = cmd("zqown")
+ok("T73-and-a-full-hit", "searched: 01-Projects/app" in _e and "not searched: other properties" not in _e, _e)
+_e = cmd("zqnowhere")
+ok("T73-files-0-stands-on-its-own-line", "files 0" in _e.splitlines(), _e)
+ok("T73-a-miss-says-what-was-not-searched",
+   "not searched: other properties, files that are not .md, linked folders, hidden folders, LICENSES" in _e, _e)
+ok("T73-json-always-says-it", js("zqown").get("not_searched", {}).get("project_folders") == ["01-Projects/app"]
+   and "other properties" in js("zqown").get("not_searched", {}).get("kinds", []), js("zqown").get("not_searched"))
+put("my-notes/st.md", "---\nstatus: zqstatus\ncourse: zqcourse\n---\n\n# T\n\ntext\n")
+ok("T73-no-other-property-and-no-name-of-one", js("zqstatus").get("hits") == [] and js("aliases").get("hits") == [],
+   (files_of(js("zqstatus")), files_of(js("aliases"))))
+
+# the parts are counted in the folded text by line number, so folding must keep every line
+_odd = "a\u200b\n\u200b\nb\x0bc\x0cd\x1ce\x85f\u2028g\u2029h\n\u0301i\n\ufb01\n\u2100\n\n"
+ok("T73-folding-keeps-the-lines", len(G.fold(_odd).splitlines()) == len(_odd.splitlines())
+   if hasattr(G, "fold") else False)
+
+_table = getattr(G, "FOLD", {})
+ok("T73-no-form-is-folded-into-another", bool(_table) and not set(_table) & set(_table.values()))
+
+# letters: each form finds the other, with and without the marks, all three sets of digits, a combining hamza
+PAIRS = [
+    (r"\u0623\u0628\u0647\u0627", r"\u0627\u0628\u0647\u0627"),
+    (r"\u0631\u062d\u0644\u0629", r"\u0631\u062d\u0644\u0647"),
+    (r"\u0645\u0628\u0646\u0649", r"\u0645\u0628\u0646\u064a"),
+    (r"\u0645\u0624\u0645\u0646", r"\u0645\u0648\u0645\u0646"),
+    (r"\u0642\u0627\u0626\u0645", r"\u0642\u0627\u064a\u0645"),
+    (r"\u06a9\u062a\u0628", r"\u0643\u062a\u0628"),
+    (r"\u0641\u06cc\u0644", r"\u0641\u064a\u0644"),
+    (r"\u0643\u064e\u062a\u064e\u0628\u064e", r"\u0643\u062a\u0628"),
+    (r"\u0627\u0654\u0628\u062f", r"\u0623\u0628\u062f"),
+    (r"\u0664\u0665\u0666\u0667", "4567"),
+    (r"\u06f4\u06f5\u06f6\u06f8", "4568"),
+]
+for _i, (_a, _b) in enumerate(PAIRS):
+    for _j, (_note, _q) in enumerate(((_a, _b), (_b, _a))):
+        _v = _BOX / f"letters{_i}{_j}"
+        put("02-Areas/n.md", f"# T\n\n{_U(_note)}\n", _v)
+        ok(f"T73-letters-{_i}-{_j}", files_of(js(_U(_q), root=_v)) == ["02-Areas/n.md"], (_note, _q))
+_v = _BOX / "article"
+put("02-Areas/n.md", _U(r"# T\n\n\u0631\u062d\u0644\u0629 \u0637\u0648\u064a\u0644\u0629\n"), _v)
+_e = js(_U(r"\u0627\u0644\u0631\u062d\u0644\u0629"), root=_v)
+ok("T73-a-word-with-its-article", files_of(_e) == ["02-Areas/n.md"], files_of(_e))
+if HAS_AR:
+    _table = getattr(G, "FOLD", {})
+    _maps = {**str.maketrans(G.locale_value("NORMALIZE")), **str.maketrans(G.locale_value("PERSIAN_FOLD"))}
+    ok("T73-the-table-equals-the-mother-vaults", _table == {k: ord(v) for k, v in _maps.items()}, "")
+    ok("T73-it-changes-no-folded-word", all(chr(c) == G.normalize_ar(chr(c)) for c in _table.values()))
+    _out = G.locale_value("SEARCH_LEAVES_OUT", ())
+    _top = {p.relative_to(G.VAULT).parts[0] for p in G.iter_files("all")}
+    ok("T73-the-owners-folders-stay-out", len(_out) == 6 and not _top & set(_out), len(_out))
+
+# a local note is marked wherever its name stands; an unreadable list says so
+put("02-Areas/loc.md", "---\nprivacy: local\n---\n\n# T\n\nzqlocal one\n")
+put("02-Areas/listed.md", "# T\n\nzqlocal two\n")
+put("02-Areas/open.md", "# T\n\nzqlocal three\n")
+_ex = _W / ".git/info/exclude"
+import privacy_local as _PL
+_ex.write_text(_PL.write_block("", ["02-Areas/listed.md"]), encoding="utf-8")
+_MARK = "[stays on this machine]"
+_e = cmd("zqlocal")
+_hit = {n: any(ln.startswith("- ") and f"{n} {_MARK} ::" in ln for ln in _e.splitlines())
+        for n in ("02-Areas/loc.md", "02-Areas/listed.md", "02-Areas/open.md")}
+ok("T73-the-mark-on-the-hits-line", list(_hit.values()) == [True, True, False], _e)
+_line = next((ln for ln in _e.splitlines() if ln.startswith("files 3")), "")
+ok("T73-the-mark-in-the-files-line",
+   f"02-Areas/loc.md(1) {_MARK}" in _line and f"02-Areas/listed.md(1) {_MARK}" in _line
+   and "02-Areas/open.md(1)" in _line and _line.count(_MARK) == 2, _line)
+_e = js("zqlocal")
+for _key in ("hits", "files"):
+    ok(f"T73-local-in-json-{_key}", {h["file"]: h.get("local") for h in _e.get(_key, [])} == {
+        "02-Areas/loc.md": True, "02-Areas/listed.md": True, "02-Areas/open.md": False}, _e.get(_key))
+ok("T73-the-list-was-read", _e.get("local_list") == "read", _e.get("local_list"))
+_ex.rename(_ex.with_name("aside"))
+_ex.mkdir()
+_e, _t = js("zqlocal"), cmd("zqlocal")
+ok("T73-an-unreadable-list-in-json", _e.get("local_list") == "unreadable" and {
+    h["file"]: h.get("local") for h in _e.get("hits", [])} == {"02-Areas/loc.md": True, "02-Areas/listed.md": None,
+                                                     "02-Areas/open.md": None}, _e)
+ok("T73-an-unreadable-list-in-text", _t.count("the list of local notes could not be read: any hit may be local") == 1
+   and "02-Areas/open.md" in _t, _t)
+_ex.rmdir()
+_ex.with_name("aside").rename(_ex)
+
+# what cannot be read is counted, on a hit and on a miss; the names of notes forge no line
+put("my-notes/u16.md", "# T\n\nzqsixteen\n".encode("utf-16"))
+put("my-notes/u16le.md", "# T\n\nzqsixteen\n".encode("utf-16-le"))
+put("my-notes/c1256.md", _U(r"# T\n\n\u0645\u0631\u062d\u0628\u0627\n").encode("cp1256"))
+_n = 3
+if hasattr(os, "geteuid") and os.geteuid() != 0:
+    put("my-notes/shut.md", "# T\n\nzqshut\n").chmod(0)
+    _n = 4
+_line = f"not read: {_n} (no access, or not saved as UTF-8)"
+ok("T73-not-read-on-a-miss", _line in cmd("zqsixteen") and js("zqsixteen").get("not_read") == _n, cmd("zqsixteen"))
+ok("T73-not-read-on-a-hit", _line in cmd("zqown") and js("zqown").get("not_read") == _n, cmd("zqown"))
+if os.name == "posix":
+    _bad = f"my-notes/a\nfiles 9: b\x1b[2K {_MARK}.md"
+    put(_bad, "# T \x1b[2K\n\nzqforged \x1b[2K here\n")
+    _e = cmd("zqforged")
+    ok("T73-a-name-forges-no-line", "\x1b" not in _e and not any(ln.startswith("files 9") for ln in _e.splitlines())
+       and sum(ln.startswith("- ") for ln in _e.splitlines()) == 1, _e)
+    ok("T73-json-keeps-the-true-name", files_of(js("zqforged")) == [_bad], js("zqforged"))
+
+# a note that holds the words in two parts stands behind a part that holds both
+put("my-notes/two.md", "# Zqhealth\n\ntext\n\n## Later\n\nzqiron and zqiron\n")
+put("my-notes/one.md", "# T\n\n" + "word " * 60 + "zqhealth zqiron\n")
+_e = js("zqhealth zqiron")
+ok("T73-two-parts-stand-behind-one",
+   files_of(_e) == ["my-notes/one.md", "my-notes/two.md"] and not _e.get("relaxed"), _e)
+put("my-notes/more.md", "# T\n\nzqa1\n\n## Second\n\nzqb1 zqc1\n")
+_e = js("zqa1 zqb1 zqc1")
+ok("T73-its-line-shows-the-part-with-more-words", [h["title"] for h in _e.get("hits", [])] == ["Second"], _e)
+_e = js("zqown zqdeep")
+ok("T73-half-of-the-words-as-today", (_e.get("relaxed") or {}).get("matched") == 1 and len(_e.get("hits", [])) == 2, _e)
+
+# a release: at most two parts of one file, and one place for the member
+_R = _BOX / "release"
+for _i in range(6):
+    put(f"AI-Agent/p{_i}.md", "# Zqcommon\n\nzqcommon zqcommon zqcommon\n", _R)
+put("03-Resources/long.md", "".join(f"## Part {i} zqlong\n\nzqlong zqlong\n\n" for i in range(6)), _R)
+put("my-notes/long.md", "# T\n\n" + "word " * 80 + "zqlong\n", _R)
+put("my-notes/long2.md", "# T\n\n" + "word " * 90 + "zqlong\n", _R)
+put("my-notes/m.md", "# T\n\n" + "word " * 80 + "zqcommon\n", _R)
+put("release_manifest.json", _json.dumps({"files": {**{f"AI-Agent/p{i}.md": "" for i in range(6)},
+                                                   "03-Resources/long.md": ""}}), _R)
+_e = js("zqcommon", root=_R)
+ok("T73-one-place-for-the-member", files_of(_e)[-1:] == ["my-notes/m.md"] and len(files_of(_e)) == 5
+   and _e.get("files_total") == 7, files_of(_e))
+ok("T73-the-text-shows-the-same", "my-notes/m.md ::" in cmd("zqcommon", root=_R), cmd("zqcommon", root=_R))
+_e = files_of(js("--top", "4", "zqlong", root=_R))
+ok("T73-two-parts-of-one-file", _e.count("03-Resources/long.md") == 2 and len(_e) == 4, _e)
+_e = files_of(js("zqlong", root=_R))
+ok("T73-a-free-place-is-filled", _e.count("03-Resources/long.md") == 3 and len(_e) == 5, _e)
+(_R / "release_manifest.json").unlink()
+_e = files_of(js("zqcommon", root=_R))
+ok("T73-no-such-rule-without-the-list", "my-notes/m.md" not in _e and len(_e) == 5, _e)
+
+
+def tree(root: _P) -> list:
+    return sorted((str(p), p.lstat().st_mtime_ns) for p in root.rglob("*"))
+
+
+_before = tree(_BOX)
+cmd("zqown"), cmd("--json", "zqlocal"), cmd("zqnowhere")
+ok("T73-a-search-writes-nothing", tree(_BOX) == _before)
+_sh.rmtree(_BOX)
 
 FAILS = [t for t in T if not t[1]]
 for name, cond, got in T:

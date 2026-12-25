@@ -1,22 +1,34 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # SPDX-FileCopyrightText: 2026 Saud Zaid
-"""restore_pre_upgrade.py — put back what upgrade_core.py changed, from the backup it made first.
+"""restore_pre_upgrade.py — put back what an update, a blueprint pack or a note migration changed, from the backup it
+made first.
 
 Usage: python AI-Agent/scripts/restore_pre_upgrade.py [--list] [--from BACKUP.zip] [--yes]
 
 Without --from the newest backup in .vault-release/backups/ is used. Every file in the backup is checked against the hash the
-backup recorded before it is written back; files the upgrade added are removed; `installed.json` goes back too. When
-an update's backup holds no `.vault-release/installed.json` (a vault installed from a zip has none before its first
-update), the one the update wrote is removed before the first file is written back. So the tree is again exactly the
-release it was. An update's backup is one that holds `release_manifest.json`; a blueprint's does not, and restoring it
-leaves the record alone.
-Exit code: 0 restored, 1 refused (damaged backup, nothing to restore, or git could not take the ledger back), 2 bad
-arguments. Standard library only.
+backup recorded before it is written back, and files that the run added are removed, with the folders that this leaves
+empty. Three kinds of backup are told apart by their own sign:
+  a pack's            `version_before` in its backup.json starts with `bp-`
+  a note migration's  it lists `.vault-release/note-migrations.json`, as a file or as added
+  an update's         every other backup
+An update's backup brings the release back: `.vault-release/installed.json`, the record of the installed release, goes
+back too. When the backup holds none (a vault installed from a zip has none before its first update), the one the
+update wrote is removed before the first file is written back. So the tree is again exactly the release it was.
+A pack's backup and a note migration's leave the release as it is: the record stays, and so does the ledger. A pack's
+backup never puts `AI-Agent/config/instruction-files.yaml` or `.obsidian/types.json` back whole: only the row of the
+pack's skill and the pack's keys change in them, so what an update, another pack or you added stays. The undo of an
+install also removes the pack's record under `.vault-release/blueprints/`.
+Exit code: 0 restored, 1 refused or stopped (damaged backup, nothing to restore, git could not take the ledger
+back, or the undo of a pack did not end), 2 bad arguments. Standard library only, with one exception: the undo of a
+pack asks blueprint.py, which needs the vault's installed libraries. Without them it changes nothing and names the
+command to run: this script through AI-Agent/vault-python. When the undo of a pack stops halfway, it says what is
+undone and what is not, and exits with 1.
 
-A backup made by this engine also holds the SQLite files of AI-Agent/state. When the vault had no JSONL ledger
-folder before the upgrade, the restore moves the folder aside to .vault-release/undone-ledger/ (the rows written
-since stay there) and removes the ledger lock. A backup from an engine before that holds no SQLite file: the ledger
-cache is then rebuilt in its old format from legacy.jsonl, which keeps every old row with its id.
+The rest is about an update's backup. One made by this engine also holds the SQLite files of AI-Agent/state. When the
+vault had no JSONL ledger folder before the upgrade, the restore moves the folder aside to
+.vault-release/undone-ledger/ (the rows written since stay there) and removes the ledger lock. A backup from an engine
+before that holds no SQLite file: the ledger cache is then rebuilt in its old format from legacy.jsonl, which keeps
+every old row with its id.
 
 If `ledger_migrate.py --untrack` took the SQLite files out of git, the same call puts them back, with one commit that
 holds only those files and runs no hook. It is made before any other file is written, so when git cannot make it,
@@ -32,6 +44,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -39,10 +53,12 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_files import INSTALLED, LEDGER_DIR, STATE_DIR  # noqa: E402
+from note_migrate import LEDGER as NOTE_MIGRATIONS  # noqa: E402
+from release_files import INSTALLED, LEDGER_DIR, STATE_DIR, read_installed  # noqa: E402
 from upgrade_core import EXECUTABLE_FILES, MANIFEST_NAME, RELEASE_DIR, UpgradeError, safe_rel, write_atomic  # noqa: E402
 
 LEDGER_DB = STATE_DIR + "/decision-ledger.sqlite3"
@@ -53,12 +69,22 @@ LOCAL_FILES = (
     "a note that you rename, move or mark after this goes up with the next backup. Or do not push until you update "
     "again."
 )
+UPDATE, PACK, NOTES = "update", "pack", "notes"   # the kinds of a backup
+PACK_SIGN, NO_VERSION = "bp-", "-none"   # blueprint.py names a backup bp-<pack>-<the version before, or none>
 LEDGER_COMMIT = "restore: the ledger files back in git (undo of ledger_migrate.py --untrack)"
 
 
 def backups(root: Path) -> list[Path]:
     d = root / RELEASE_DIR / "backups"
     return sorted(d.glob("*.zip"), key=lambda p: (p.stat().st_mtime, p.name)) if d.is_dir() else []
+
+
+def kind_of(meta: dict) -> str:
+    """What made the backup, by the backup's own sign (SHW-T43). `release_manifest.json` is none: an update backs it up
+    only when the vault has it. What is not known goes the way of an update."""
+    if str(meta["version_before"]).startswith(PACK_SIGN):
+        return PACK
+    return NOTES if NOTE_MIGRATIONS in meta["files"] or NOTE_MIGRATIONS in meta["added"] else UPDATE
 
 
 def executables(root: Path, payload: dict) -> set:
@@ -70,20 +96,20 @@ def executables(root: Path, payload: dict) -> set:
 
 def manifest_files(root: Path, payload: dict) -> dict:
     """The files that the manifest being restored names, or else the tree's."""
-    raw = payload.get("release_manifest.json")
-    f = root / "release_manifest.json"
+    raw = payload.get(MANIFEST_NAME)
+    f = root / MANIFEST_NAME
     try:
         return json.loads(raw if raw is not None else f.read_bytes()).get("files", {})
     except (OSError, ValueError):
         return {}
 
 
-def local_files_line(root: Path, payload: dict) -> str:
+def local_files_line(root: Path, kind: str, payload: dict) -> str:
     """The warning on local files (SHW-T05), or nothing. Read before the first change: the restore may remove the tool
     that reads the list. Only an update's backup goes back to another release, and a release that has the tool knows the
     value. A list that cannot be read gives the line without a number: one line too many is better than a note that
     goes up."""
-    if MANIFEST_NAME not in payload or PRIVACY_TOOL in payload or PRIVACY_TOOL in manifest_files(root, payload):
+    if kind != UPDATE or PRIVACY_TOOL in payload or PRIVACY_TOOL in manifest_files(root, payload):
         return ""
     count = local_file_count(root)
     if count is None:
@@ -229,8 +255,8 @@ def rebuild_old_cache(root: Path, meta: dict, payload: dict, out: Callable[[str]
 
 
 def before_the_first_file(root: Path, meta: dict, payload: dict, out: Callable[[str], object]) -> bool:
-    """What comes before the first file is written back: the ledger's checks and rebuild, its commit, and the install
-    record the update wrote. False, with the reason printed, stops the restore."""
+    """What comes before the first file of an update is written back: the ledger's checks and rebuild, its commit, and
+    the install record the update wrote. False, with the reason printed, stops the restore."""
     committed, untracked = untracked_ledger(root) if ledger_is_new(meta) else (False, {})
     if untracked and not git_can_commit(root, out):
         return False
@@ -243,11 +269,10 @@ def before_the_first_file(root: Path, meta: dict, payload: dict, out: Callable[[
 
 
 def drop_update_record(root: Path, payload: dict, out: Callable[[str], object]) -> None:
-    """Remove the install record the update wrote, when an update's backup holds none: every update changes
-    release_manifest.json, so its backup holds that file, and a blueprint's does not. Before the first file is written
-    back: a restore that stops later may be run again by the older release's copy of this script, without this step."""
+    """Remove the install record the update wrote, when its backup holds none. Before the first file is written back: a
+    restore that stops later may be run again by the older release's copy of this script, without this step."""
     record = root / INSTALLED
-    if INSTALLED not in payload and MANIFEST_NAME in payload and record.is_file():
+    if INSTALLED not in payload and record.is_file():
         record.unlink()
         out(f"  REMOVED  {INSTALLED}  (written by the upgrade)")
 
@@ -297,7 +322,15 @@ def restore(root: Path, zpath: Path, out: Callable[[str], object] = print) -> in
     except (OSError, KeyError, ValueError, AssertionError, zipfile.BadZipFile, UpgradeError) as e:
         out(f"RESTORE refused: unreadable backup {zpath.name}: {e.__class__.__name__}: {e}")
         return 1
-    warning = local_files_line(root, payload)
+    kind = kind_of(meta)
+    if kind == PACK:
+        return restore_pack(root, zpath, meta["version_before"], payload, added, out)
+    if kind == NOTES:
+        keep_record(root, payload, out)
+        write_back(root, payload, added, out)
+        out(f"RESTORE done: the note migration is undone from {zpath.name}; {release_stays(root)}")
+        return 0
+    warning = local_files_line(root, kind, payload)
     say_if(warning, out)
     if not before_the_first_file(root, meta, payload, out):
         return 1
@@ -308,6 +341,150 @@ def restore(root: Path, zpath: Path, out: Callable[[str], object] = print) -> in
     return 0
 
 
+def keep_record(root: Path, payload: dict, out: Callable[[str], object]) -> None:
+    """Take the release's install record out of what is written back: only an update's backup holds the files that fit
+    it. Any other backup has it because make_backup puts it into every one."""
+    if payload.pop(INSTALLED, None) is not None and (root / INSTALLED).is_file():
+        out(f"  KEPT {INSTALLED} (the record of the release stays)")
+
+
+def release_stays(root: Path) -> str:
+    """The end of the last line, for a backup that is not an update's."""
+    try:
+        record = read_installed(root)
+    except UpgradeError:
+        record = None
+    return f"the release stays at {record['version']}" if record else "the release stays as it is"
+
+
+class PackToolError(Exception):
+    """blueprint.py could not answer; the message is the last line that it printed."""
+
+
+# The pack tool needs the vault's installed libraries and this script must run without them, so the tool gets its own
+# interpreter, as the ledger module does in rebuild_old_cache. The expressions are the fixed ones below.
+ASK_PACK_TOOL = (
+    "import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import blueprint; "
+    "data = {'root': Path(sys.argv[2]), **json.load(sys.stdin)}; "
+    "print(json.dumps(eval(sys.argv[3], {**vars(blueprint), **data}), default=bytes.decode))"
+)
+
+
+def ask_pack_tool(root: Path, expression: str, **data: object) -> Any:
+    """The value of `expression` in blueprint.py, with `root` and `data` as names; bytes come back as text."""
+    cmd = [sys.executable, "-c", ASK_PACK_TOOL, str(Path(__file__).resolve().parent), str(root), expression]
+    done = subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=False)
+    try:
+        if done.returncode == 0:
+            return json.loads(done.stdout.splitlines()[-1])
+    except (IndexError, ValueError):
+        pass
+    raise PackToolError((done.stderr.strip().splitlines() or ["blueprint.py gave no answer"])[-1])
+
+
+def pack_name(state: str, pattern: str, before: str, payload: dict) -> str:
+    """The pack of a backup: from the path of its record, or for an install, which had none, from `version_before`.
+    '' when neither gives a pack's name."""
+    head, tail = state + "/", "/installed.json"
+    names = [r[len(head):-len(tail)] for r in payload if r.startswith(head) and r.endswith(tail)]
+    names = [n for n in names if "/" not in n]   # a base file may be called installed.json too
+    if not names and before.endswith(NO_VERSION):
+        names = [before[len(PACK_SIGN):-len(NO_VERSION)]]
+    return names[0] if len(names) == 1 and re.match(pattern, names[0]) else ""
+
+
+def restore_pack(
+    root: Path, zpath: Path, before: str, payload: dict, added: list, out: Callable[[str], object]
+) -> int:
+    """Undo the last run of a pack and nothing of the release. Everything that can refuse is asked before the first
+    file is written."""
+    source = zpath.relative_to(root).as_posix() if zpath.is_relative_to(root) else str(zpath)
+    try:
+        state, pattern, register, types = ask_pack_tool(root, "STATE, NAME.pattern, REGISTER, TYPES")
+    except PackToolError as e:
+        out(f"RESTORE refused: the undo of a pack needs the vault's installed libraries ({e}); nothing was changed."
+            f" Run:\n  AI-Agent/vault-python AI-Agent/scripts/restore_pre_upgrade.py --from {shlex.quote(source)}")
+        return 1
+    name = pack_name(state, pattern, before, payload)
+    if not name:
+        out(f"RESTORE refused: {zpath.name} names no pack; nothing was changed")
+        return 1
+    record = f"{state}/{name}/installed.json"
+    try:
+        then = json.loads(payload[record]) if record in payload else {}
+        now = ask_pack_tool(root, "state(root, name)", name=name) or {}
+    except (ValueError, PackToolError) as e:
+        out(f"RESTORE refused: the record of pack {name} cannot be read ({e}); nothing was changed")
+        return 1
+    keep_record(root, payload, out)
+    own = {rel: data for rel, data in payload.items() if rel not in (register, types, record)}
+    steps = (   # the pack's record goes last: an undo that stops halfway still finds the record of the run
+        ("its files", lambda: write_back(root, own, [a for a in added if a not in (register, types)], out)),
+        (f"its row in {register}", lambda: pack_row(root, register, name, out)),
+        (f"its keys in {types}", lambda: pack_keys(root, types, now, then, out)),
+        ("its record", lambda: pack_record(root, record, payload, out)),
+    )
+    for n, (_, step) in enumerate(steps):
+        try:
+            step()
+        except (PackToolError, OSError) as e:
+            done, left = ([what for what, _ in part] for part in (steps[:n], steps[n:]))
+            out(f"RESTORE stopped: the undo of pack {name} is not finished ({e}).\n  Undone: {listed(done)}\n"
+                f"  Not undone, or not whole: {listed(left)}\n  When the cause is gone, run the same command again.")
+            return 1
+    out(f"RESTORE done: the last run of pack {name} is undone from {zpath.name}; {release_stays(root)}")
+    return 0
+
+
+def listed(parts: list) -> str:
+    """The parts of an undo in one line."""
+    return ", ".join(parts) or "nothing"
+
+
+def pack_row(root: Path, register: str, name: str, out: Callable[[str], object]) -> None:
+    """The register has a row for the pack's skill exactly when the skill is there. Every other row stays."""
+    skill = ask_pack_tool(root, "skill_rel(name)", name=name)
+    there = (root / skill).is_file()
+    text = ask_pack_tool(root, "register_text(root, skill, there)", skill=skill, there=there)
+    if text is not None:
+        write_atomic(root / register, text.encode("utf-8"))
+        out(f"  REGISTER {register}  ({'+' if there else '-'}{skill})")
+
+
+def pack_keys(root: Path, types: str, now: dict, then: dict, out: Callable[[str], object]) -> None:
+    """types.json without the keys that only the undone run of the pack declared, and with those of the pack that is
+    installed afterwards. `now` and `then` are the pack's records before and after the undo, {} for none. A key that the
+    pack found there, that another pack declares or that has another type by now stays. Without the file there is
+    nothing to do, and none is made."""
+    if not (root / types).is_file():
+        return
+    old, new = now.get("obsidian_types", {}), then.get("obsidian_types", {})
+    gone = [k for k in now.get("types_added", []) if k in old and k not in new]
+    if gone:
+        text = ask_pack_tool(root, "plan_remove_types(root, old, ())", old={**now, "types_added": gone})
+        if text is not None:
+            write_atomic(root / types, text.encode("utf-8"))
+            out(f"  TYPES {types}  (without the keys of the undone run)")
+    if new:
+        plan = {"types_added": [], "write": {}, "lines": []}
+        plan = ask_pack_tool(root, "plan_types(root, then, plan) or plan", then=then, plan=plan)
+        if types in plan["write"]:
+            write_atomic(root / types, plan["write"][types].encode("utf-8"))
+            out(*plan["lines"])
+
+
+def pack_record(root: Path, record: str, payload: dict, out: Callable[[str], object]) -> None:
+    """The pack's own record goes back. A backup without one was made by an install: the pack's folder goes."""
+    if record in payload:
+        write_back(root, {record: payload[record]}, [], out)
+        return
+    folder = Path(record).parent
+    if (root / folder).is_dir():
+        shutil.rmtree(root / folder)
+        out(f"  REMOVED  {folder.as_posix()}  (the record of the pack)")
+
+
 def say_if(line: str, out: Callable[[str], object]) -> None:
     """Print the line when there is one."""
     if line:
@@ -315,7 +492,7 @@ def say_if(line: str, out: Callable[[str], object]) -> None:
 
 
 def write_back(root: Path, payload: dict, added: list, out: Callable[[str], object]) -> None:
-    """The files of the backup go back, and the files that the upgrade added go."""
+    """The files of the backup go back, and the files that the upgrade added go, with the folders they leave empty."""
     execs = executables(root, payload)
     for rel, data in payload.items():
         write_atomic(root / rel, data, executable=rel in execs)
@@ -328,6 +505,21 @@ def write_back(root: Path, payload: dict, added: list, out: Callable[[str], obje
         if f.is_file():
             f.unlink()
             out(f"  REMOVED  {rel}  (added by the upgrade)")
+        drop_empty(root, rel)   # also when the file is gone already: an undo that was cut may have left its folder
+
+
+def drop_empty(root: Path, rel: str) -> None:
+    """Remove the folders above `rel` that hold nothing, up to a top-level folder, AI-Agent/skills or AI-Agent/schema.
+    The same as `prune` in blueprint.py, which cannot be imported here: it needs the installed libraries."""
+    for folder in PurePosixPath(rel).parents:
+        if len(folder.parts) < 2 or folder.as_posix() in ("AI-Agent/skills", "AI-Agent/schema"):
+            return
+        try:
+            (root / folder).rmdir()   # refuses a folder that holds anything
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return
 
 
 def main(argv=None) -> int:

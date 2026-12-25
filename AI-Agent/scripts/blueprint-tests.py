@@ -1156,6 +1156,136 @@ def t_exampleschool_packs() -> None:
         ok(f"HB-{name}-removes", rc == 0 and not (v / f".vault-release/blueprints/{name}").exists(), out)
 
 
+# ---- SHW-T86: whose links count, every form of a link, what is left in the skill's folder ----------------------------
+START_REL, VIEW_REL, PAPER_REL, EXT_REL = (
+    "02-Areas/Research/Research.md",
+    "02-Areas/Research/Researchs.base",
+    "Templates/Research/Paper.md",
+    "AI-Agent/schema/blueprints/research.yaml",
+)
+OTHER_SKILL = "# Rules\n\n| RL-0030 | [[AI-Agent/skills/agent-launch/SKILL.md]] |\n"
+LINK_FORMS = {  # what a member writes in 00-Inbox/mine.md: the file it keeps
+    "whole-path": (f"[[{SKILL}]]", SKILL),
+    "relative-markdown": ("[s](../AI-Agent/skills/bp-research/SKILL.md)", SKILL),
+    "from-the-root": ("[[/02-Areas/Research/Research]]", START_REL),
+    "from-the-root-markdown": ("[s](/02-Areas/Research/Research.md)", START_REL),
+    "vault-folder-in-front": ("[[Vault/02-Areas/Research/Research]]", START_REL),
+    "dots-in-the-middle": ("[s](../02-Areas/Travel/../Research/Research.md)", START_REL),
+    "table-alias-bare": ("| a |\n|---|\n| [[Research\\|R]] |", START_REL),
+    "table-alias-path": ("| a |\n|---|\n| [[02-Areas/Research/Research\\|R]] |", START_REL),
+    "small-letters-bare": ("[[research]]", START_REL),
+    "small-letters-path": ("[[02-areas/research/research]]", START_REL),
+    "markdown-heading": ("[s](../02-Areas/Research/Research.md#Start)", START_REL),
+    "markdown-angle": ("[s](<../02-Areas/Research/Research.md>)", START_REL),
+    "markdown-title": ('[s](../02-Areas/Research/Research.md "my start")', START_REL),
+    "markdown-percent": ("[s](../Templates/Research/Paper%2Emd)", PAPER_REL),
+    "folder-view": ('LIST FROM "02-Areas/Research"', START_REL),
+    "folder-view-slash": ('LIST FROM "02-Areas/Research/"', START_REL),
+    # beyond the plan's list: a folder above the vault with a space or a bracket in its name
+    "angle-with-a-space": ("[s](<../../My Vault/02-Areas/Research/Research.md>)", START_REL),
+    "brackets-in-a-folder": ("[s](../../Vault(2)/02-Areas/Research/Research.md)", START_REL),
+}
+
+
+def with_pack(name: str) -> Path:
+    """A vault with a register, a release file that links another skill, and the research pack with its skill."""
+    v = reg_vault(name)
+    (v / "AI-Agent/rules.md").write_text(OTHER_SKILL, encoding="utf-8", newline="")
+    man = json.loads((v / "release_manifest.json").read_text(encoding="utf-8"))
+    man["files"]["AI-Agent/rules.md"] = {
+        "sha256": hashlib.sha256(OTHER_SKILL.encode()).hexdigest(),
+        "policy": "replace",
+    }
+    (v / "release_manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    run(B.install, v, str(skill_pack()))
+    return v
+
+
+def member_note(v: Path, body: str) -> None:
+    (v / "00-Inbox/mine.md").write_text(f"---\ntype: note\n---\n# Mine\n\n{body}\n", encoding="utf-8")
+
+
+def t_t86_release_links() -> None:
+    v = with_pack("t86-goes")
+    rc, out = run(B.remove, v, "research")
+    ok("T86-1-skill-deleted", rc == 0 and f"DELETE {SKILL}" in out, out)
+    ok("T86-1-folder-and-row-gone", not (v / SKILL).parent.exists() and text(v, REG) == REG_TEXT, text(v, REG))
+    for name, change in (
+        ("member-note", lambda w: member_note(w, "[[AI-Agent/skills/agent-launch/SKILL.md]]")),
+        ("changed-release-file", lambda w: append(w / "AI-Agent/rules.md", "\nA line of mine.\n")),
+        ("bare-name", lambda w: member_note(w, "[[SKILL]]")),
+    ):
+        w = with_pack(f"t86-{name}")
+        change(w)
+        rc, out = run(B.remove, w, "research")
+        kept = rc == 0 and f"KEPT-LINKED {SKILL}" in out and (w / SKILL).is_file()
+        ok(f"T86-2-{name}-keeps-the-skill-and-its-row", kept and len(skill_rows(w)) == 1, out)
+
+
+def t_t86_link_forms() -> None:
+    for name, (body, rel) in LINK_FORMS.items():
+        v = with_pack(f"t86-form-{name}")
+        member_note(v, body)
+        rc, out = run(B.remove, v, "research")
+        ok(f"T86-4-{name}", rc == 0 and f"KEPT-LINKED {rel}" in out and (v / rel).is_file(), out)
+    v = with_pack("t86-form-top-folder")
+    member_note(v, 'LIST FROM "02-Areas"')
+    rc, out = run(B.remove, v, "research")
+    ok("T86-4-top-folder-view-keeps-nothing", rc == 0 and "KEPT" not in out, out)
+
+
+def t_t86_changed_pack_note() -> None:
+    def prop(line: str) -> object:
+        def change(f: Path) -> None:
+            f.write_text(f.read_text(encoding="utf-8").replace("---\n\n# ", f"{line}\n---\n\n# ", 1), encoding="utf-8")
+
+        return change
+
+    every = {START_REL, PAPER_REL, VIEW_REL, EXT_REL}
+    for name, change, kept, says in (
+        (
+            "a-line-with-a-link",
+            lambda f: append(f, "\nMade with [[Templates/Research/Paper]].\n"),
+            {START_REL, PAPER_REL, VIEW_REL},
+            "",
+        ),
+        ("the-packs-key", prop("research_key: x"), {START_REL, EXT_REL}, "KEPT-KEYS"),
+        ("another-property", prop("schema_fill: 2"), {START_REL}, "only its frontmatter differs"),
+        ("nothing", lambda f: None, set(), ""),
+    ):
+        v = with_pack(f"t86-changed-{name}")
+        change(v / START_REL)
+        rc, out = run(B.remove, v, "research")
+        left = {r for r in every if (v / r).is_file()}
+        ok(f"T86-5-{name}", rc == 0 and left == kept and says in out, (sorted(left), out))
+        if says == "KEPT-KEYS":
+            ok("T86-5-the-schema-keeps-the-key", "research_key" in text(v, EXT_REL), text(v, EXT_REL))
+
+
+def t_t86_left_in_the_folder() -> None:
+    folder = "AI-Agent/skills/bp-research"
+    for name, inside in (("ds-store", ".DS_Store"), ("member-file", "notes.md")):
+        v = with_pack(f"t86-left-{name}")
+        (v / folder / inside).write_text("x\n", encoding="utf-8")
+        line = f"  LEFT {folder}/  (it still holds: {inside})"
+        before = snap(v)
+        rc, out = run(B.remove, v, "research", dry_run=True)
+        ok(f"T86-6-{name}-dry-run", rc == 0 and out.splitlines().count(line) == 1 and snap(v) == before, out)
+        rc, out = run(B.remove, v, "research")
+        good = rc == 0 and out.splitlines().count(line) == 1 and not (v / SKILL).exists()
+        ok(f"T86-6-{name}-stays-and-is-named", good and (v / folder / inside).is_file(), out)
+    v = with_pack("t86-left-many")
+    windows = os.name == "nt"  # it refuses a line break in a file's name
+    first, printed = ("a b.txt", "a b.txt") if windows else ("a\nb.txt", "a\\x0ab.txt")
+    for n in (first, "c.txt", "d.txt", "e.txt"):
+        (v / folder / n).write_text("x\n", encoding="utf-8")
+    rc, out = run(B.remove, v, "research")
+    ok("T86-6-three-names-and-the-rest-counted", f"holds: {printed}, c.txt, d.txt and 1 more)" in out, out)
+    v = with_pack("t86-left-none")
+    rc, out = run(B.remove, v, "research")
+    ok("T86-6-an-empty-folder-has-no-line", rc == 0 and "LEFT" not in out, out)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("t_")]
 for t in TESTS:
     try:

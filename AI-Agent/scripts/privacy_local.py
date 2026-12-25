@@ -25,13 +25,15 @@ new place by its content. Where a new file only could be it (the same file numbe
 that file stays out of the backup until `set`, `add` or `unset` answers for it, and everything else is saved.
 
 Everything it keeps is inside this clone's git folder and is never shared: the list is a block in info/exclude, which
-is what git reads; the rest is in stratum-local/ (state.json and the dated copies, ten for each note). git may overwrite
-or clean an ignored file without asking, so the copies are the only way back, and text written since the last commit has
-none. Exit code: 0 done, 1 an error or a refusal to act, 2 bad arguments, 3 a refused commit or push.
+is what git reads; the rest is in stratum-local/ (state.json, searched.json and the dated copies, ten for each note).
+git may overwrite or clean an ignored file without asking, so the copies are the only way back, and text written since
+the last commit has none. Exit code: 0 done, 1 an error or a refusal to act, 2 bad arguments, 3 a refused commit or
+push.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -55,6 +57,7 @@ BEGIN = "# stratum: local files (privacy: local), written by privacy_local.py; c
 END = "# stratum: end of the local files"
 EXACT = "#= "  # the line above an entry whose name holds a control character: the exact name, as JSON
 STORE = "stratum-local"
+SEARCHED = "searched.json"  # the notes that need no second look for UTF-16
 COMMAND = "AI-Agent/vault-python AI-Agent/scripts/privacy_local.py"
 NOTE_EXT = (".md", ".markdown")
 NOTE_FOLDERS = ("00-Inbox", "01-Projects", "02-Areas", "03-Resources", "04-Archive")
@@ -88,10 +91,8 @@ BY_LIST = (
     "{0} is kept on this machine by the list. No mark was written into it, because it is not saved as UTF-8. "
     "To add the mark, save it as UTF-8, for example in Notepad or VS Code, and run `{1}` again."
 )
-SAYS_LOCAL = (
-    "{0} says `privacy: local` in its own text, and it is not saved as UTF-8, so the line cannot be changed here. "
-    "Nothing was changed. Take that line out in your editor first, then run `unset` again."
-)
+WIDE = "{0} is saved as UTF-16, so the vault's other tools cannot read its properties. Save it as UTF-8 in an editor "
+WIDE += "where the encoding can be chosen, such as Notepad or VS Code."
 FORGOTTEN = "{0} is no longer on the list of local files, and its file is gone. A file that comes back there is an "
 FORGOTTEN += "ordinary one and goes up with the next backup."
 OLDER = "{0} is kept off GitHub: a note that is local now was at this path, and this may be an older version of it. "
@@ -104,6 +105,7 @@ UNPUSHED = (
 # Extensions that one file can change between when a program saves it (SHW-T70). Every other one stands for itself.
 KINDS = (("csv", "tsv", "xls", "xlsx", "ods"), ("doc", "docx", "odt", "rtf", "txt", "pdf"))
 KINDS += (("jpg", "jpeg", "png", "heic", "webp", "gif"),)
+UTF16 = (("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff"))  # each byte order and the mark that shows it
 FS_IOC_GETVERSION = 0x80087601  # Linux: the call that reads the generation of a file
 EMPTY = ("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",)  # git's id of an empty file, with SHA-1 and with SHA-256
 EMPTY += ("473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813",)
@@ -258,10 +260,26 @@ def write_file(path: Path, data: bytes) -> None:
 
 
 # ---- the value -----------------------------------------------------------------------------------------------------
+def encoding_of(data: bytes) -> str:
+    """UTF-16 when the note begins with one of its marks, or with `---` written in it; else UTF-8 (SHW-T83). Nothing is
+    guessed from the bytes further on."""
+    return next((code for code, mark in UTF16 if data.startswith((mark, "---".encode(code)))), "utf-8")
+
+
+def odd_end(data: bytes) -> int:
+    """1 when a UTF-16 note has half a letter at its end, as after a line that a program added in UTF-8; else 0."""
+    return len(data) % 2 if encoding_of(data) != "utf-8" else 0
+
+
+def decoded(data: bytes) -> str:
+    """The text of a note, without a mark at its start. What cannot be read becomes a replacement sign."""
+    return data[: len(data) - odd_end(data)].decode(encoding_of(data), "replace").lstrip("\ufeff")
+
+
 def header_lines(data: bytes) -> tuple[list, bool] | None:
     """(the lines between the first two --- lines, closed); None when the file does not start with one. A block that is
     never closed is read up to its first empty line."""
-    lines = BREAK.split(data.decode("utf-8", "replace").lstrip("\ufeff"))
+    lines = BREAK.split(decoded(data))
     if lines[0].rstrip() != "---":
         return None
     for i, line in enumerate(lines[1:], 1):
@@ -317,7 +335,7 @@ def judge_words(words: list) -> Header:
 
 def body_lines(data: bytes) -> set:
     """The lines of a note's text that can tell it from another note."""
-    lines = BREAK.split(data.decode("utf-8", "replace").lstrip("\ufeff"))
+    lines = BREAK.split(decoded(data))
     found = header_lines(data)
     if found and found[1]:
         lines = lines[len(found[0]) + 2 :]
@@ -335,26 +353,23 @@ def line_hashes(data: bytes) -> frozenset:
 
 
 def unreadable(data: bytes) -> bool:
-    """No properties can be read, and the file is no UTF-8 text: it has the mark of UTF-16, or a zero byte. Nothing is
-    ever written into such a file."""
-    return header_lines(data) is None and (data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in data)
-
-
-def says_local_in_utf16(data: bytes) -> bool:
-    """The note says `privacy: local` when it is read as UTF-16."""
-    texts = (data.decode(code, "replace") for code in ("utf-16-le", "utf-16-be"))
-    return any(read_header(text.encode("utf-8")).state == "local" for text in texts)
+    """No properties can be read, and the text holds a zero character, as a picture, UTF-32 or UTF-16 without a mark
+    does. Nothing is ever written into such a file."""
+    return header_lines(data) is None and "\0" in decoded(data)
 
 
 def with_value(data: bytes, value: str) -> bytes:
-    """The note with `privacy: <value>`; every other byte stays. A list under the old value goes with it."""
-    found = header_lines(data)
-    text = data.decode("utf-8", "surrogateescape")
+    """The note with `privacy: <value>`; every other byte stays. A list under the old value goes with it.
+    The line is written in the note's own encoding."""
+    found, code = header_lines(data), encoding_of(data)
+    how = "surrogateescape" if code == "utf-8" else "surrogatepass"  # each gives every byte back as it was
+    whole = len(data) - odd_end(data)
+    text, odd = data[:whole].decode(code, how), data[whole:]
     mark = "\ufeff" if text.startswith("\ufeff") else ""
     text = text[len(mark) :]
     end = (BREAK.search(text) or [os.linesep])[0]
     if found is None or not found[1]:
-        return raw(f"{mark}---{end}privacy: {value}{end}---{end}{text}")
+        return f"{mark}---{end}privacy: {value}{end}---{end}{text}".encode(code, how) + odd
     rows = re.findall(r"[^\r\n]*(?:\r\n|\n|\r)|[^\r\n]+", text)
     head, rest = rows[1 : len(found[0]) + 1], rows[len(found[0]) + 1 :]
     kept, done, skipping = [], False, False
@@ -366,7 +381,7 @@ def with_value(data: bytes, value: str) -> bytes:
             skipping = False
             kept.append(row)
     kept += [] if done else [f"privacy: {value}{end}"]
-    return raw(mark + rows[0] + "".join(kept) + "".join(rest))
+    return "".join([mark, rows[0], *kept, *rest]).encode(code, how) + odd
 
 
 # ---- what the tool keeps -------------------------------------------------------------------------------------------
@@ -904,9 +919,12 @@ def stopped(root: Path, paths: list, hook: str) -> list:
 
 
 # ---- the commit step -----------------------------------------------------------------------------------------------
-def warnings(path: str, tracked: bool) -> list:
+def warnings(root: Path, path: str, tracked: bool) -> list:
     """What the owner has to know about a file that has just left the backup."""
-    return [say(NO_COPY, path), *([say(HISTORY, path), say(DEVICES, path)] if tracked else [])]
+    data = (on_disk(root, path) or b"") if is_note(path) else b""
+    wide = encoding_of(data) != "utf-8" and not unreadable(data)
+    lines = [say(NO_COPY, path), *([say(HISTORY, path), say(DEVICES, path)] if tracked else [])]
+    return [*lines, say(WIDE, path)] if wide else lines
 
 
 def came_back(store: Store, path: str, said: list) -> None:
@@ -915,7 +933,7 @@ def came_back(store: Store, path: str, said: list) -> None:
     data = on_disk(store.root, path)
     if data is None:
         return
-    said += warnings(path, bool(in_head(store.root, [path])))
+    said += warnings(store.root, path, bool(in_head(store.root, [path])))
     if path in store.attachments():
         return
     store.mark(path)
@@ -972,11 +990,36 @@ def check_list(store: Store, saving: bool = False, fresh: Iterable = ()) -> list
     return said
 
 
+def notes_in_utf16(store: Store, notes: list) -> list:
+    """The notes of the index in UTF-16. To read every note takes a while in a big vault, and a save asks twice, here
+    and in the audit. So the git folder keeps the ids of the notes that were read and are not in UTF-16, and only
+    another content is read. Another version of this script reads them all again: it may know more forms."""
+    held = {}
+    for row in git_text(store.root, "ls-files", "-s", "-z", "--", *notes).split("\0"):
+        meta, _tab, path = row.partition("\t")
+        if path and not meta.startswith("160000"):
+            held[path] = meta.split()[1]
+    file, script = store.common / STORE / SEARCHED, hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    try:
+        answer = json.loads(file.read_bytes())
+        known = set(answer["not in utf-16"]) if answer["script"] == script else set()
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        known = set()  # no answer yet, or a broken one: read them all
+    plain = {oid for oid, data in blobs(store.root, set(held.values()) - known) if encoding_of(data) == "utf-8"}
+    if plain:
+        known = (known | plain) & set(held.values())
+        with contextlib.suppress(OSError):  # a git folder that cannot be written: the next one reads them again
+            write_file(file, json.dumps({"script": script, "not in utf-16": sorted(known)}).encode())
+    return [path for path, oid in held.items() if oid not in known]
+
+
 def notes_that_say_local(store: Store, changes: list, said: list) -> set:
-    """The notes of the index whose header says local: a tracked one (it may have come with a pull) and a staged one."""
+    """The notes of the index whose header says local: a tracked one (it may have come with a pull) and a staged one.
+    git grep finds no word in UTF-16, so each tracked note in it is read too."""
     find = ["grep", "--cached", "-l", "-z", "-i", "-F", "--all-match", "-e", "privacy", "-e", "local"]
-    out = git_text(store.root, *find, "--", *(f":(icase)*{ext}" for ext in NOTE_EXT), may=1)
-    oids = in_index(store.root, [p for p in out.split("\0") if p])
+    notes = [f":(icase)*{ext}" for ext in NOTE_EXT]
+    paths = git_text(store.root, *find, "--", *notes, may=1).split("\0")
+    oids = in_index(store.root, sorted({p for p in [*paths, *notes_in_utf16(store, notes)] if p}))
     new = {r.path: r.oid for r in changes if is_note(r.path)}
     found = headers(store.root, [*oids.values(), *new.values()])
     for path, oid in sorted(new.items()):
@@ -1288,7 +1331,7 @@ def take_out(store: Store, found: set, changes: list, said: list) -> None:
         names = {path} if path in tracked else names_in_index(store.root, path, new.get(path, ""))
         store.had_names((names | names_in_history(store.root, names)) - {path})
         store.enter(path)
-        said += warnings(path, path in tracked)
+        said += warnings(store.root, path, path in tracked)
     drop(store, found)
 
 
@@ -1459,7 +1502,7 @@ def run_staged(root: Path) -> int:
     changes = added_or_changed(root)
     found = notes_that_say_local(store, changes, said) | {r.path for r in changes if r.path in store.paths}
     found -= moved.held
-    said += [line for path in sorted(moved.sure - found) for line in warnings(path, False)]
+    said += [line for path in sorted(moved.sure - found) for line in warnings(root, path, False)]
     new = {r.path: r.oid for r in changes if r.path not in {*found, *moved.held}}
     texts = dict(blobs(root, (new[p] for p in at_former(store, new))))
     older = older_versions(store, {p: texts[new[p]] for p in at_former(store, new)})
@@ -1891,7 +1934,7 @@ def keep_here(store: Store, path: str) -> None:
     store.had_names(old)
     enter_by_command(store, path)
     out_of_index(store.root, list(in_index(store.root, [path])))
-    for line in [*warnings(path, head), say(OWN_COPY, path)]:
+    for line in [*warnings(store.root, path, head), say(OWN_COPY, path)]:
         print(line)
     if unpushed(store.root, [path, *old]):
         print(say(UNPUSHED, path))
@@ -1945,8 +1988,8 @@ def run_add(root: Path, given: str) -> int:
 
 def ordinary_text(store: Store, path: str, freed: list) -> bytes | None:
     """The text that `unset` writes into the note, or None when it writes nothing: an attachment, a file that waits for
-    an answer, a file that is gone, a note that cannot be read. Refused when the path is not local, when files still
-    wait for it, or when it says in UTF-16 that it is local."""
+    an answer, a file that is gone, a note that cannot be read. Refused when the path is not local, or when files
+    still wait for it."""
     data = on_disk(store.root, path)
     note = data is not None and is_note(path)
     if path not in store.paths and (not note or read_header(data or b"").state != "local"):
@@ -1958,8 +2001,6 @@ def ordinary_text(store: Store, path: str, freed: list) -> bytes | None:
     if not note or path in store.state["waits"]:
         return None
     if unreadable(data or b""):
-        if says_local_in_utf16(data or b""):
-            raise Refused(SAYS_LOCAL.format(shown(path)))
         return None
     new = with_value(data or b"", "private")
     if read_header(new).state != "ordinary":

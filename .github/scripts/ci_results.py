@@ -78,7 +78,7 @@ def _main_steps(job_id: str, leg: dict) -> list[str]:
     if job_id not in MAIN_STEPS:
         raise ResultError(f"job {job_id}: MAIN_STEPS does not say which of its steps does its work")
     system = "Windows" if str(leg.get("os", "")).startswith("windows") else "macOS and Linux"
-    source = {"clone": "a clone", "zip": "the ZIP"}.get(str(leg.get("source")), "")
+    source = "the ZIP" if leg.get("source") == "zip" else "a clone or from GitHub's ZIP"
     return [name.format(system=system, source=source) for name in MAIN_STEPS[job_id]]
 
 

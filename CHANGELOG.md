@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.14] - 2026-12-25
+
+### Added
+- `report_issue.py` writes a problem report for you: say «Report this problem to Stratum» to your agent, or run `AI-Agent/vault-python AI-Agent/scripts/report_issue.py --what "The save stopped"`. It takes out the names of your notes, your name, email addresses, paths outside Stratum and anything that looks like a key, and shows you the whole report. It can miss something in your own words, so read it before you say yes. A sent report is a public issue under your GitHub account. `docs/report-a-problem.md` explains it.
+- `docs/remove-stratum.md` says how to stop using Stratum and keep your notes, and `docs/supported-systems.md` lists the systems it was tested on.
+- A person note can carry `aliases` for the person's name in another language or spelling, so that search and Obsidian's link picker find the note by it. The agent's writing skill tells it to put the other names there and to look for them before it makes a new note.
+
+### Changed
+- You no longer set Stratum up in a terminal. Open the folder in your agent and say «Read AGENTS.md and get started»: the agent sets the folder up and asks two questions, what to call you and which language to answer in; «default» answers both. If git is missing, the agent gives you one line to paste into a terminal. The other settings in `AI-Agent/owner.md` come with a value, and an update keeps the answers you gave. Where git has no name or email for you, setup fills in a neutral one for this folder only. The daily look for a new version waits until both questions are answered.
+- GitHub's *Download ZIP* works as well as `full.zip` and a clone. In a clone, setup renames the public repository to `upstream`, which takes no push. On Windows, `setup.sh` in Git Bash stops and names `./setup.cmd`.
+- The vault's search, `AI-Agent/scripts/g04_search.py`, which your agent uses to find notes, now covers the folders you made yourself, such as `my-notes`. It looks in the text, the headings, the file's name and the properties `tags`, `aliases`, `title` and `author`, and finds Arabic words in their different spellings. A note marked `privacy: local` is found too and is shown with `[stays on this machine]`. The result names what was not searched, such as hidden folders and code projects.
+- The README is written for a person who does not use a terminal. The commands are in a folded part for the agent.
+
+### Fixed
+- After you undo a pack with `restore_pre_upgrade.py`, the next update of Stratum no longer ends with conflicts in the release's files, and the undo leaves the rows and properties of your other packs alone. It also removes the empty skill folder that made the next save fail.
+- `blueprint.py remove` also removes the pack's skill, unless a note of yours links to it. When a skill's `SKILL.md` is missing or cannot be read, the save names the skill and what is wrong; for a deleted skill of the release it gives the command that brings it back, or says that the next update does.
+- Windows: the optional agent guard (`repo_guard.py` as an agent's hook, with `repo_guard: block`) no longer lets a command through when it holds certain non-Latin letters, such as the Arabic letter fa. You no longer need `PYTHONUTF8=1` for it.
+- The list of what connects to the network was not complete in beta.12 and beta.13. It is now, with a table in `SECURITY.md`.
+
+### Security
+- A note saved as UTF-16 with `privacy: local` typed into it now stays on this machine. In beta.13 it went up with your next push, unless you had marked it with `privacy_local.py set`. Windows PowerShell 5 writes such files with `>` and `Out-File`. If you typed the mark into such a note, look for the note on GitHub: the next save takes it out of the backup, but its earlier versions stay in the history. If you use the vault on a second device, copy the note there before you update, because the next pull removes it from that device. `privacy_local.py set` and `unset` now write into such a note, and one line asks you to save it as UTF-8.
+
 ## [1.0.0-beta.13] - 2026-12-24
 
 ### Added
@@ -271,7 +293,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...HEAD
+[1.0.0-beta.14]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...v1.0.0-beta.14
 [1.0.0-beta.13]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.11...v1.0.0-beta.12
 [1.0.0-beta.11]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.10...v1.0.0-beta.11

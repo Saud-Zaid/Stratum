@@ -1,11 +1,11 @@
 {
-  "created": "2026-12-24",
+  "created": "2026-12-25",
   "project": "Stratum",
   "method": "tiktoken o200k_base first-party measurement",
   "metrics": {
     "operations_md_tokens": 152,
-    "rules_md_tokens": 2136,
-    "handoff_md_tokens": 387,
+    "rules_md_tokens": 2173,
+    "handoff_md_tokens": 407,
     "hit_rate_pct": 100,
     "usage_rate_pct": null,
     "token_ratio_out_in": null,
@@ -19,11 +19,11 @@
     "session_ceiling_scope": "live payload of a standard session: dynamic injection plus session context",
     "s13_max_seconds": 5,
     "hit_rate_cadence_days": 14,
-    "schedule_established": "2026-12-24",
+    "schedule_established": "2026-12-25",
     "s16_max_log_lines": 200
   },
   "notes": "Release baseline: measured on the shipped files. The detached signature of a vault owner is not part of a release.",
   "version": "1.0.0",
-  "last_measured": "2026-12-24",
-  "content_hash": "fe61902559036b55e75c43de37e93dd26771468a078d13dcca72ec9e66aba331"
+  "last_measured": "2026-12-25",
+  "content_hash": "9b825836dbd6d911e9c602c3df17113505af647bcfcce6ff7ad26a5a9292fe0d"
 }

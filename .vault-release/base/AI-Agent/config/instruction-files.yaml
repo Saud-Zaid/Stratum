@@ -19,6 +19,7 @@ files:
   - {path: AI-Agent/skills/deep-research/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/defuddle/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/disk-probe/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/first-session/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/humanizer/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/ida/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/json-canvas/SKILL.md, owner: owner, review_by: 2027-06-16}

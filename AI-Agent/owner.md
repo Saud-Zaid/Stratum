@@ -5,15 +5,15 @@ created: 2026-12-16
 ---
 # Owner
 
-The settings the rules read (RL-0003, RL-0007, RL-0023, RL-0031, RL-0033). A value «(ask)»: after the start routine and before any other work, even a question you could answer by reading, ask the owner every such question at the start of your reply; then write each answer in its place and commit.
+The settings the rules read. While a value is «(ask)», or when the state command fails or says that this folder is not set up, follow `AI-Agent/skills/first-session/SKILL.md` before any other work, instead of `entry_map.py`.
 
 - name (what should I call you?): (ask)
 - reply language (and dialect, for example: English; Arabic, Najdi dialect): (ask)
-- humanizer (agents rewrite their text to read as written by a person, yes or no): (ask)
-- file language (for notes you read): (ask)
-- push without asking (yes or no): (ask)
-- backup remote (the private repository your vault pushes to, or none): (ask)
-- employer systems (sensitive; agents never write to them alone; or none): (ask)
+- humanizer (agents rewrite their text to read as written by a person, yes or no): yes
+- file language (for notes you read): the reply language
+- push without asking (yes or no; no backup remote: never ask about it): no
+- backup remote (the private repository your vault pushes to, or none): none
+- employer systems (sensitive; agents never write to them alone; or none named yet): none
 - update check (once a day at session start, yes or no): yes
 - web fetcher (the command that reads a URL, or none): none
 - team mode (a team shares this vault, yes or no): no

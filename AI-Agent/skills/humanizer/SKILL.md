@@ -42,6 +42,7 @@ This is the always-on part. Check it silently before any text goes out, and add 
 9. **Formatting earns its place.** Bold, headings and lists must help the reader scan. They are not decoration.
 10. **Hedges.** Keep only the hedges that match the real certainty. Delete leftover qualifiers.
 11. **Reply language and dialect.** Write in the language and dialect `AI-Agent/owner.md` names, plainly, as a colleague would. Do not drift into the formal register (for Najdi: formal Standard Arabic), and do not translate English idioms word by word.
+12. **Say what happened to the person's notes.** Use a tool's word (commit, push, hook, branch, repository, vault, audit, frontmatter, runtime, gate, or a check's own name such as «GATE CLEAR») only if the person used it first, or with a few words that explain it, as in «saved a version (a commit)».
 
 House rules win over this skill, in this order:
 1. the owner's request;

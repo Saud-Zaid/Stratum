@@ -499,6 +499,7 @@ classes:
     - created
     optional:
     - area
+    - aliases
     - skills
     - availability
     - rating

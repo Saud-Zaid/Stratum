@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     if: github.repository == 'Saud-Zaid/Stratum'
-    timeout-minutes: 40
+    timeout-minutes: 60   # 31 minutes on Windows at the worst; a machine 1.4 times slower needs 43
     strategy:
       fail-fast: false
       matrix:
@@ -47,13 +47,14 @@ jobs:
         # --allow-skip names the files that have to skip here; any other skip fails, and so does a file left in the temp folder
         # --timeout: vault_doctor-tests.py takes three minutes on a busy Linux machine, too near the default of 280 seconds,
         # and the suite of the local files starts Python 2,000 times on a Mac and on Windows
+        # (on Windows 1,291 seconds at the worst; a machine 1.4 times slower needs 1,810, and 2,400 leaves room)
         if: runner.os != 'Windows'
         env:
           TMPDIR: ${{ runner.temp }}/t
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 1500
+          .venv/bin/python AI-Agent/scripts/run_tests.py --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
       - name: Run the tests (Windows)
         if: runner.os == 'Windows'
@@ -62,7 +63,7 @@ jobs:
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
       - name: Run the pre-commit hook
@@ -82,7 +83,7 @@ jobs:
   # A Windows console without UTF-8 mode, which is what a member has: text files and pipes default to cp1252 there.
   test-no-utf8:
     if: github.repository == 'Saud-Zaid/Stratum'
-    timeout-minutes: 40
+    timeout-minutes: 60   # 31 minutes on Windows at the worst; a machine 1.4 times slower needs 43
     runs-on: windows-latest
     env:
       UV_NO_EDITABLE: "1"
@@ -103,7 +104,7 @@ jobs:
           TEMP: ${{ runner.temp }}/t
           TMP: ${{ runner.temp }}/t
         run: >-
-          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 1500
+          .\.venv\Scripts\python.exe AI-Agent\scripts\run_tests.py --temp-check --timeout 2400
           --allow-skip AI-Agent/scripts/export_release-tests.py
           --allow-skip AI-Agent/scripts/team_watch-tests.py
 
@@ -131,36 +132,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # A new user, from a clone and from the ZIP: install from nothing, save through the hook, connect a backup repository.
+  # A new user, from a clone, from GitHub's ZIP and from the release ZIP: install from nothing, save through the hook, connect a backup repository.
   # The environment is a member's: no PYTHONUTF8 and no UV_NO_EDITABLE, which the trial checks. The zip legs have no
   # setup-uv: the runner's own Python starts the trial, and setup installs uv (--install-tools).
   new-user:
     timeout-minutes: 40
     needs: [package]
-    if: ${{ !cancelled() && github.repository == 'Saud-Zaid/Stratum' }}   # the clone legs need no archive, so a failed package job must not hide them
+    if: ${{ !cancelled() && github.repository == 'Saud-Zaid/Stratum' }}   # only the zip legs need the archive, so a failed package job must not hide them
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        source: [clone, zip]
+        source: [clone, github-zip, zip]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the clone leg pushes this checkout to a stand-in of the public repository
       - uses: astral-sh/setup-uv@v7
-        if: matrix.source == 'clone'
+        if: matrix.source != 'zip'
       - uses: actions/download-artifact@v8
         if: matrix.source == 'zip'
         with:
           name: release
           path: release-under-test
-      - name: A new user from a clone (macOS and Linux)
-        if: runner.os != 'Windows' && matrix.source == 'clone'
-        run: python3 .github/scripts/member_trial.py new-user --source clone
-      - name: A new user from a clone (Windows)
-        if: runner.os == 'Windows' && matrix.source == 'clone'
-        run: python .github/scripts/member_trial.py new-user --source clone
+      - name: A new user from a clone or from GitHub's ZIP (macOS and Linux)
+        if: runner.os != 'Windows' && matrix.source != 'zip'
+        run: python3 .github/scripts/member_trial.py new-user --source ${{ matrix.source }}
+      - name: A new user from a clone or from GitHub's ZIP (Windows)
+        if: runner.os == 'Windows' && matrix.source != 'zip'
+        run: python .github/scripts/member_trial.py new-user --source ${{ matrix.source }}
       - name: A new user from the ZIP (macOS and Linux)
         if: runner.os != 'Windows' && matrix.source == 'zip'
         run: >-
@@ -172,7 +173,7 @@ jobs:
           python .github/scripts/member_trial.py new-user --source zip --install-tools
           --archive release-under-test/full.zip --expect release-under-test
 
-  # A member of the last published release updates to this checkout: private notes still go up, local ones stay.
+  # A member of either of the last two published releases updates to this checkout: private notes still go up, local ones stay.
   update-from-published:
     if: github.repository == 'Saud-Zaid/Stratum'
     timeout-minutes: 40
@@ -180,16 +181,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        from: [v1.0.0-beta.12, v1.0.0-beta.13]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - name: Update from the published release (macOS and Linux)
         if: runner.os != 'Windows'
-        run: python3 .github/scripts/member_trial.py update --from-release v1.0.0-beta.12
+        run: python3 .github/scripts/member_trial.py update --from-release ${{ matrix.from }}
       - name: Update from the published release (Windows)
         if: runner.os == 'Windows'
-        run: python .github/scripts/member_trial.py update --from-release v1.0.0-beta.12
+        run: python .github/scripts/member_trial.py update --from-release ${{ matrix.from }}
 
   # The update a member runs, between two builds of this checkout (S14 D19): this checkout is packed as release N and
   # installed as a member does, notes are edited and committed through the vault's hook, a next version N+1 is packed

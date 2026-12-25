@@ -27,11 +27,13 @@ export VAULT
 
 sep=":"
 setup="./setup.sh"
+first="sh setup.sh --install-tools"
 windows=""
 if command -v cygpath >/dev/null 2>&1; then
   windows=1
   sep=";"
   setup="./setup.cmd"
+  first="./setup.cmd --install-tools"
   case "${PYTHONPATH:-}" in "" | *\;* | [A-Za-z]:[/\\]*) ;; *) PYTHONPATH="$(cygpath -m -p "$PYTHONPATH")" ;; esac
   if [ -z "${TIKTOKEN_CACHE_DIR:-}" ] && [ -n "${LOCALAPPDATA:-}" ]; then TIKTOKEN_CACHE_DIR="$LOCALAPPDATA/tiktoken"; fi
 fi
@@ -67,10 +69,6 @@ else
   py="python3"
 fi
 
-if [ "$py" != "$own" ] && [ -z "${PYTHONPATH:-}" ] && [ -z "$pylibs" ]; then
-  echo "vault-python: no .venv or pinned library folder found — run $setup first." >&2
-fi
-
 # Lock stamp: setup writes sha256(uv.lock) to .venv/.stratum-lock-sha256. Warn once if stale when using .venv.
 if [ "$py" = "$own" ] && [ -f "$VAULT/uv.lock" ] && [ -f "$VAULT/.venv/.stratum-lock-sha256" ]; then
   if command -v sha256sum >/dev/null 2>&1; then want="$(sha256sum < "$VAULT/uv.lock" | cut -d' ' -f1)"; else want="$(shasum -a 256 < "$VAULT/uv.lock" | cut -d' ' -f1)"; fi
@@ -89,6 +87,15 @@ fi
 if [ "${1:-}" = "--env" ]; then
   printf 'python="%s"\nVAULT="%s"\nPYTHONPATH="%s"\nTIKTOKEN_CACHE_DIR="%s"\n' "$py" "$VAULT" "${PYTHONPATH:-}" "$TIKTOKEN_CACHE_DIR"
   exit 0
+fi
+
+# No runtime: a script would end in an error trace, so it is not started. A hook reads exit 3 as a refusal: a save
+# or a push that nothing can check does not go through. Who names a Python or a library folder is let through.
+if [ "$py" != "$own" ] && [ -z "${VAULT_PYTHON:-}" ] && [ -z "${PYTHONPATH:-}" ]; then
+  echo "Stratum is not set up in this folder yet." >&2
+  echo "Set it up with: $first" >&2
+  echo "Then run the first command again." >&2
+  exit 3
 fi
 
 exec "$py" "$@"

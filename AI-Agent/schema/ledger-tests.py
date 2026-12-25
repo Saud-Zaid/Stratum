@@ -652,6 +652,125 @@ def run_count_with_the_variable_unset(real: Path, guard: vaultlib.ConnectionGuar
         ok(case, r.stdout.startswith(want) and guard.requests == [], (r.stdout, r.stderr[-200:], guard.requests))
 
 
+# ---- the injection log and its archives
+def injection_rows(d: Path) -> dict[str, list[object]]:
+    """{file name: the `i` of its rows} for the live log and every archive in this folder."""
+    return {f.name: [json.loads(x).get("i") for x in jsonl_lines(f)] for f in sorted(d.glob("injection-log*.jsonl"))}
+
+
+def append_row(log: Path, i: int, cap: int) -> None:
+    """The write of append_injection_log on a log of the test's own."""
+    dl.rotate_injection_log(log, cap=cap)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "decision", "i": i}) + "\n")
+
+
+def with_replace(stand_in: Callable[[Path, Path], object], run: Callable[[], object]) -> object:
+    """`run` with another Path.replace; what it raised, or None."""
+    real = Path.replace
+    Path.replace = stand_in
+    try:
+        run()
+    except CRASHES as e:
+        return f"{type(e).__name__}: {e}"
+    finally:
+        Path.replace = real
+    return None
+
+
+def test_archives_of_one_day() -> None:
+    """Three rotations on one day: each has an archive of its own, and every row is in some file."""
+    d = case_dir("archives")
+    log = d / "injection-log.jsonl"
+    for i in range(14):
+        append_row(log, i, 4)
+    got = injection_rows(d)
+    ok("INJ1-three-rotations-leave-every-row-in-a-file", sorted(sum(got.values(), [])) == list(range(14)), got)
+    ok("INJ2-each-rotation-has-its-own-archive", sorted(map(len, got.values())) == [2, 4, 4, 4], got)
+
+
+def test_archive_name_that_is_taken() -> None:
+    """Another program makes its archive between this one's choice of a name and its move."""
+    d = case_dir("archive-taken")
+    log = d / "injection-log.jsonl"
+    for i in range(4):
+        append_row(log, i, 99)
+    theirs: list[Path] = []
+    real = Path.replace
+
+    def other_first(source: Path, target: Path) -> object:
+        for n in range(1, 9):
+            name = f"injection-log.{dl._now()[:10]}{'' if n == 1 else f'-{n}'}.jsonl"
+            try:
+                with (d / name).open("x", encoding="utf-8") as fh:
+                    fh.write('{"i":"theirs"}\n')
+            except FileExistsError:
+                continue
+            theirs.append(d / name)
+            break
+        return real(source, target)
+
+    raised = with_replace(other_first, lambda: append_row(log, 4, 4))
+    got = injection_rows(d)
+    ok("INJ3-the-other-archive-is-untouched", theirs and got.get(theirs[0].name) == ["theirs"], (raised, got))
+    ours = sorted(i for rows in got.values() for i in rows if i != "theirs")
+    ok("INJ4-and-no-row-of-ours-is-lost", ours == [0, 1, 2, 3, 4], (raised, got))
+
+
+def test_archive_move_that_fails() -> None:
+    """Windows refuses to move a file that another program has open: the row is written and the next append rotates."""
+    d = case_dir("archive-refused")
+    log = d / "injection-log.jsonl"
+    for i in range(4):
+        append_row(log, i, 99)
+
+    def refused(source: Path, target: Path) -> object:
+        raise PermissionError(errno.EACCES, "open in another program", str(source))
+
+    raised = with_replace(refused, lambda: append_row(log, 4, 4))
+    got = injection_rows(d)
+    ok("INJ5-a-refused-move-stops-no-row", raised is None and got == {log.name: [0, 1, 2, 3, 4]}, (raised, got))
+    append_row(log, 5, 4)
+    got = injection_rows(d)
+    ok("INJ6-the-next-append-rotates", got.pop(log.name) == [5] and list(got.values()) == [[0, 1, 2, 3, 4]], got)
+
+
+ROTATOR = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import decision_ledger as dl
+log, tag, n = Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+print("ready", flush=True)
+sys.stdin.readline()
+for i in range(n):
+    dl.rotate_injection_log(log, cap=20)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "decision", "i": f"{tag}-{i}"}) + "\\n")
+"""
+
+
+def test_two_programs_rotate_together() -> None:
+    """Two programs that rotate one log at once never take the same archive (without a lock, on Linux and macOS)."""
+    if os.name == "nt":  # an append in two steps loses rows there by itself, until the log has its lock
+        return
+    lost, broken = 0, []
+    for n in range(5):
+        d = case_dir(f"archive-race-{n}")
+        args = [sys.executable, "-c", ROTATOR, str(HERE), str(d / "injection-log.jsonl")]
+        pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+        procs = [subprocess.Popen([*args, tag, "400"], **pipes) for tag in "pq"]
+        for p in procs:
+            p.stdout.readline()
+        for p in procs:
+            p.stdin.write("go\n")
+            p.stdin.flush()
+        broken += [e for p in procs if (e := p.communicate()[1])]
+        rows = {i for found in injection_rows(d).values() for i in found}
+        lost += len({f"{t}-{i}" for t in "pq" for i in range(400)} - rows)
+    ok("INJ7-two-programs-that-rotate-together-lose-no-row", (lost, broken) == (0, []), (lost, broken[:1]))
+
+
 def test_no_pread() -> None:
     """Windows has no os.pread: an append to a file without its last newline must still work there."""
     f = case_dir("no-pread") / "w.jsonl"
@@ -670,6 +789,10 @@ def test_no_pread() -> None:
     ok("N1-append-without-pread", got == b'{"a":1}\n{"b":2}\n', got)
 
 for _t in (
+    test_archives_of_one_day,
+    test_archive_name_that_is_taken,
+    test_archive_move_that_fails,
+    test_two_programs_rotate_together,
     test_no_pread,
     test_paths_and_writer,
     test_two_machines,
