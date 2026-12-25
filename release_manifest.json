@@ -76,7 +76,7 @@
     },
     ".github/scripts/member_trial.py": {
       "policy": "replace",
-      "sha256": "8c828a319d098894ee3d02b747531e57864f8af206219e6ec35f3ae4bcd7641d"
+      "sha256": "77021cab01ec98aa7815c950068f9d22d68595cf52f9532f84cdddd583cb92e3"
     },
     ".github/workflows/ci.yml": {
       "policy": "replace",
@@ -730,7 +730,7 @@
     },
     "AI-Agent/scripts/member_trial-tests.py": {
       "policy": "replace",
-      "sha256": "c242796d2a1555bfdeb3fe38c82777929838669ede4b42b1d6ee17915fb917c9"
+      "sha256": "484ddc6dc7a08073d69a5b07037d35a2f3558953d61db0845aba7be37c1ddae4"
     },
     "AI-Agent/scripts/migrations/notes/.gitkeep": {
       "policy": "replace",

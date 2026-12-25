@@ -310,23 +310,26 @@ def test_first_hour(folder: Path) -> None:
         ["a.md", ".vault-release/base/a.md"],
         ["a.md", ".vault-release/base/a.md", M.NOT_IN_THE_ZIP, "own.yml"],
     )
-    for name, saved, from_zip, wanted in (
-        ("M37-a-clone-with-every-file-is-as-the-release", [*tree, "note.md"], False, []),
-        ("M38-the-release-zip-may-lack-its-one-file", [*zipped, "note.md"], True, []),
-        ("M39-a-clone-may-not-lack-it", zipped, False, [M.NOT_IN_THE_ZIP]),
-        ("M40-a-second-file-that-differs-is-seen", zipped[:1], True, zipped[1:]),
+    for name, saved, source, wanted in (
+        ("M37-a-clone-with-every-file-is-as-the-release", [*tree, "note.md"], "clone", []),
+        ("M38-the-release-zip-may-lack-its-one-file", [*zipped, "note.md"], "zip", []),
+        ("M39-a-clone-may-not-lack-it", zipped, "clone", [M.NOT_IN_THE_ZIP]),
+        ("M40-a-second-file-that-differs-is-seen", zipped[:1], "zip", zipped[1:]),
     ):
-        got = M.saved_otherwise(tree, saved, ["a.md"], from_zip)
+        got = M.saved_otherwise(tree, saved, ["a.md"], source)
         ok(name, got == wanted, got)
     kept, other = M.KEPT_OUT_OF_A_ZIP_VAULT, ".obsidian/plugins/quickadd/data.json"
-    both = ["a.md", kept, other]
-    for name, saved, from_zip, wanted in (
-        ("M41-a-zip-vault-may-lack-the-keyed-settings", ["a.md", other], True, []),
-        ("M42-a-clone-may-not-lack-them", ["a.md", other], False, [kept]),
-        ("M43-a-zip-vault-may-not-lack-another-plugins-settings", ["a.md"], True, [other]),
-        ("M44-a-zip-vault-that-saves-the-keyed-settings-is-seen", both, True, [kept]),
+    both, packed = ["a.md", kept, other], M.NOT_IN_THE_ZIP
+    for name, saved, source, wanted in (
+        ("M41-a-zip-vault-may-lack-the-keyed-settings", [packed, "a.md", other], "zip", [packed]),
+        ("M42-a-clone-may-not-lack-them", ["a.md", other, packed], "clone", [kept]),
+        ("M43-a-zip-vault-may-not-lack-another-plugins-settings", ["a.md"], "zip", [other]),
+        ("M44-a-zip-vault-that-saves-the-keyed-settings-is-seen", both, "zip", [kept]),
+        ("M45-a-vault-from-githubs-zip-may-lack-the-keyed-settings", ["a.md", other, packed], "github-zip", []),
+        ("M46-it-may-not-lack-the-release-zips-file", ["a.md", other], "github-zip", [packed]),
+        ("M47-it-may-not-save-the-keyed-settings", [*both, packed], "github-zip", [kept]),
     ):
-        got = M.saved_otherwise(both, saved, ["a.md", kept, other], from_zip)
+        got = M.saved_otherwise([*both, packed], saved, ["a.md", kept, other], source)
         ok(name, got == wanted, got)
     trial.without_gh()
     trial.t.run(["gh", "api"], folder, want=None)

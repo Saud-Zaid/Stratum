@@ -307,8 +307,9 @@ def next_version(t: Trial, tree: Path, folder: Path, python: str, published: str
     return folder / "full.zip"
 
 
-def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], from_zip: bool) -> list[str]:
-    """The release's files that a first save lacks or has too many, but for the two that a vault from the ZIP keeps out.
+def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], source: str) -> list[str]:
+    """The release's files that a first save lacks or has too many, but for those that a vault from a ZIP keeps out:
+    one from GitHub's ZIP the keyed settings, one from the release ZIP those and the file that the packing leaves out.
 
     `wanted` are the files of the checkout under test, `files` those of its manifest. What the checkout holds beside
     the release, a workflow of a trial for example, comes with a clone alone and does not count.
@@ -318,7 +319,7 @@ def saved_otherwise(wanted: list[str], saved: list[str], files: Iterable[str], f
     def release(names: list[str]) -> set[str]:
         return {rel for rel in names if rel in own or rel.startswith(".vault-release/")}
 
-    left_out = {NOT_IN_THE_ZIP, KEPT_OUT_OF_A_ZIP_VAULT} if from_zip else set()
+    left_out = {"clone": set(), "github-zip": {KEPT_OUT_OF_A_ZIP_VAULT}, "zip": {NOT_IN_THE_ZIP, KEPT_OUT_OF_A_ZIP_VAULT}}[source]
     return sorted((release(wanted) - left_out) ^ release(saved))
 
 
@@ -589,9 +590,9 @@ class NewUser:
         t.check("there is no origin", not state["origin"])
         t.check("git's name is still the neutral one", tuple(state["git's name"]) == NEUTRAL, state["git's name"])
         wanted = t.git_list(self.args.tree, "ls-tree", "-r", "--name-only", "HEAD")
-        other = saved_otherwise(wanted, saved, files, self.zip)
+        other = saved_otherwise(wanted, saved, files, self.args.source)
         t.check("the last version holds the files of the release, and no other of them", not other, other[:20])
-        if self.zip:
+        if not self.clone:
             kept = KEPT_OUT_OF_A_ZIP_VAULT
             ignored = t.git(vault, "ls-files", "--others", "--ignored", "--exclude-standard", "--", kept)
             t.check(f"{kept} is on the disk and git ignores it", (vault / kept).is_file() and ignored == kept, ignored)
