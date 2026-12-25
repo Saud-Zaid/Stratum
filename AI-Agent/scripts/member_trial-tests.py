@@ -318,6 +318,16 @@ def test_first_hour(folder: Path) -> None:
     ):
         got = M.saved_otherwise(tree, saved, ["a.md"], from_zip)
         ok(name, got == wanted, got)
+    kept, other = M.KEPT_OUT_OF_A_ZIP_VAULT, ".obsidian/plugins/quickadd/data.json"
+    both = ["a.md", kept, other]
+    for name, saved, from_zip, wanted in (
+        ("M41-a-zip-vault-may-lack-the-keyed-settings", ["a.md", other], True, []),
+        ("M42-a-clone-may-not-lack-them", ["a.md", other], False, [kept]),
+        ("M43-a-zip-vault-may-not-lack-another-plugins-settings", ["a.md"], True, [other]),
+        ("M44-a-zip-vault-that-saves-the-keyed-settings-is-seen", both, True, [kept]),
+    ):
+        got = M.saved_otherwise(both, saved, ["a.md", kept, other], from_zip)
+        ok(name, got == wanted, got)
     trial.without_gh()
     trial.t.run(["gh", "api"], folder, want=None)
     ok("M36-a-call-of-githubs-program-leaves-a-trace", (trial.tools / "gh.log").is_file())

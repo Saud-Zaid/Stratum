@@ -8,7 +8,8 @@ so nothing is downloaded. The texts come from AI-Agent/config/setup-downloads.tx
 acceptance conditions.
 
 On Windows every case of setup.ps1 starts setup.cmd, as a member does, and none is left out: a setup.cmd that does not
-start fails the suite. Elsewhere those cases need pwsh, and one line says so when it is not here."""
+start fails the suite. Elsewhere they are left out, and one line says so: setup.ps1 is for Windows alone. It hands
+Python paths with a backslash, which name no file on Linux or macOS, also where PowerShell is installed."""
 
 from __future__ import annotations
 
@@ -103,9 +104,6 @@ def put_runtime(room: Path, runtime: str) -> None:
     here = room / ".venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
     if runtime == "broken":
         here.unlink()
-    elif not WINDOWS:  # PowerShell on Linux and macOS looks where Windows keeps it
-        (room / ".venv" / "Scripts").mkdir()
-        (room / ".venv" / "Scripts" / "python.exe").symlink_to(here)
 
 
 def room_with(
@@ -148,10 +146,8 @@ def run(room: Path, script: str, *args: str, vault: Path | None = None) -> tuple
     """The exit code and the lines of both streams, read as one. On Windows a member's setup.cmd starts setup.ps1."""
     if script == "setup.sh":
         cmd = [shutil.which("sh"), "setup.sh"]
-    elif WINDOWS:
-        cmd = [str(room / "setup.cmd")]
     else:
-        cmd = [shutil.which("pwsh"), "-NoProfile", "-File", "setup.ps1"]
+        cmd = [str(room / "setup.cmd")]
     drop = ("PATH", "XDG_BIN_HOME", "VAULT", "UV_OFFLINE")
     env = {k: v for k, v in os.environ.items() if WINDOWS and k.upper() not in drop}
     path = [str(room / "bin")]
@@ -283,11 +279,10 @@ ok(
     len(looks) == 4 and all("Test-Quietly {" in ln for ln in looks),
     looks,
 )
-if not WINDOWS:  # a member on Windows runs setup.cmd
-    cases_of("setup.sh")
-if WINDOWS or shutil.which("pwsh"):
+if WINDOWS:  # a member there runs setup.cmd
     cases_of("setup.ps1")
 else:
-    print("setup_downloads: no pwsh here, so the cases of setup.ps1 did not run")
+    cases_of("setup.sh")
+    print("setup_downloads: not Windows, so the cases of setup.ps1 were left out")
 print(f"SETUP-DOWNLOADS-TESTS {sum(R)}/{len(R)}")
 sys.exit(0 if all(R) else 1)

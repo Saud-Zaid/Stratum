@@ -76,7 +76,7 @@
     },
     ".github/scripts/member_trial.py": {
       "policy": "replace",
-      "sha256": "fe919ff1843bfa051a2ebde15d1977fc0d11fcddbf0b07993b523af512c204af"
+      "sha256": "8c828a319d098894ee3d02b747531e57864f8af206219e6ec35f3ae4bcd7641d"
     },
     ".github/workflows/ci.yml": {
       "policy": "replace",
@@ -730,7 +730,7 @@
     },
     "AI-Agent/scripts/member_trial-tests.py": {
       "policy": "replace",
-      "sha256": "1f93c1850e9f01092fc65370419e84a720ec5240afc5561c951aec20217d2744"
+      "sha256": "c242796d2a1555bfdeb3fe38c82777929838669ede4b42b1d6ee17915fb917c9"
     },
     "AI-Agent/scripts/migrations/notes/.gitkeep": {
       "policy": "replace",
@@ -874,7 +874,7 @@
     },
     "AI-Agent/scripts/setup_downloads-tests.py": {
       "policy": "replace",
-      "sha256": "21a42f54c0529ddcc5e62868381bcfa819045c0bceddf18edc2c8da8231f9df8"
+      "sha256": "74b94cdcfb1c88feff265777fcd93cfe0d0266c099fbcb0b012b0168559c8770"
     },
     "AI-Agent/scripts/skill_args-tests.py": {
       "policy": "replace",
@@ -1347,7 +1347,7 @@
     },
     "GETTING-STARTED.md": {
       "policy": "merge",
-      "sha256": "201cb136972f76ba8878ceb92ae804da3d916583fbbd81919306c547b7fce903"
+      "sha256": "f7f799e3f20fee9a992f9587fc731cfa5029a651653dc01b9781b01789d26027"
     },
     "LICENSE": {
       "policy": "replace",

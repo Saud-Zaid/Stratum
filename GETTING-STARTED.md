@@ -250,6 +250,8 @@ An update replaces the framework files you have not changed, merges the ones you
 
 The first command restores the newest backup, the notes. Running that same command a second time restores the notes again; **it does not undo the framework**. Only the second command, which names the framework backup, does. Do not run the first command again after the second: it would put the new release's `.vault-release/installed.json` back over the restored framework. `restore_pre_upgrade.py --list` shows the backups, oldest first.
 
+After an undo to beta.14, and before the next save, add `.obsidian/plugins/<plugin>/data.json` to `.gitignore` for each plugin you installed since the update: beta.14 backs these settings up, so a key in them would be uploaded.
+
 **The ledger and the undo.** The update that moves the ledger to JSONL is undone with the ledger: the restore rebuilds the two SQLite files and moves `AI-Agent/state/ledger/` to `.vault-release/undone-ledger/`. The rows you wrote since the update stay in that folder. If you already ran `ledger_migrate.py --untrack`, the same command also puts those two files back into git, with one commit that holds nothing else. If you never committed the untrack, it only takes the removal back. Your notes and what you staged stay as they are. A framework file that the update changed goes back to its text from before the update, so save a later edit of it first. Git needs your name and email for that commit. Without them the restore changes nothing and prints the two commands that set them.
 
 If the vault had no `.vault-release/installed.json` before the update (a vault installed from a zip has none until its first update), the undo also removes the one the update wrote, so you can install the update again later.
