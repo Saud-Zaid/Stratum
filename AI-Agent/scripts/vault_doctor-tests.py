@@ -61,6 +61,7 @@ FORMS = (
 TOOLS = ("sh", "git", "dirname", "uname", "mktemp", "rm", "cat", "chmod", "cut", "sha256sum", "mkdir", "cp")
 HOOKS = (".githooks/pre-commit", ".githooks/pre-push", ".githooks/commit-msg")
 EXECUTABLE = (*HOOKS, "AI-Agent/vault-python", "setup.sh")
+TEAM = "- team mode (a team shares this vault, yes or no): yes\n"
 OWNER = """# Owner
 
 - name (what should I call you?): (ask)
@@ -229,6 +230,7 @@ class Box:
             "install_plugins.py",
             "owner_settings.py",
             "privacy_local.py",
+            "who_changed.py",
         ):
             out[f"AI-Agent/scripts/{name}"] = (HERE / name).read_text(encoding="utf-8")
         return out
@@ -541,6 +543,80 @@ def c33_message_rule() -> None:
     ok("C33-the-line-it-gives-ends-it", set(box.findings(vault)) - BASE == {"hooks-other"}, box.findings(vault))
     put(hook, OLD_HOOK, 0o755)
     ok("C33-hooks-old-speaks-alone", set(box.findings(vault)) - BASE == {"hooks-old"}, box.findings(vault))
+
+
+def as_who(box: Box, vault: Path, name: str, email: str) -> Path:
+    box.git(vault, "config", "user.name", name)
+    box.git(vault, "config", "user.email", email)
+    return vault
+
+
+def recording_gh(box: Box) -> Path:
+    """A `gh` that is logged in and writes down each call; the file is there only once it was called."""
+    log = box.dir / "gh-calls"
+    says = '{"login": "Dee-Ash", "id": 77}'
+    put(box.bin / "gh", f"#!/bin/sh\necho called >> {shlex.quote(str(log))}\necho {shlex.quote(says)}\n", 0o755)
+    return log
+
+
+def c34_who_the_versions_name() -> None:
+    """identity-account (SHW-T95): the doctor names the faults that `--identity` names, and asks no gh."""
+    box = Box()
+    log = recording_gh(box)
+    vault = origin("git@github.com:team/vault.git")(box, box.healthy("My Vault's $notes"))
+    noreply = "5+other-login@users.noreply.github.com"
+    shell = (HERE.parent / "vault-python").read_text(encoding="utf-8").splitlines()[0].split()[-1]  # where sh is dash,
+    for case, who, settings, fault in (  # as on Debian, sh cannot read the wrapper
+        ("the-neutral-identity", (NAME, MAIL), "", "only the neutral name"),
+        ("a-typed-name-and-the-neutral-address", ("Sam", MAIL), "", "only the neutral name"),
+        ("the-example", ("Your Name", "you@example.com"), "", "still the example"),
+        ("another-login", ("Sam", noreply), "- github user: dee-ash\n", "names another login, @other-login"),
+        ("neutral-and-local", (NAME, MAIL), "- identity_check: local\n", ""),
+        ("neutral-and-no", (NAME, MAIL), "- identity_check: no\n", ""),
+        ("a-private-address", ("Sam", "sam@example.org"), "", ""),
+        ("the-same-login", ("Sam", noreply), "- github user: Other-Login\n", ""),
+    ):
+        as_who(box, vault, *who)
+        put(vault / "AI-Agent/owner.md", OWNER + TEAM)
+        put(vault / "AI-Agent/owner.local.md", settings)
+        found = box.findings(vault)
+        told = box.run([sys.executable, vault / "AI-Agent/scripts/who_changed.py", "--identity"], vault).stdout
+        f = found.get("identity-account", {})
+        same = fault in told and fault.lower() in f["message"].lower() if f else "Nothing to mend" in told
+        ok(f"C34-{case}", same and bool(f) == bool(fault) and set(found) - BASE == ({f["id"]} if f else set()), found)
+        if f:
+            ok(f"C34-{case}-warns", f["level"] == "warn" and f["fix"].endswith("who_changed.py' --identity"), f)
+            ok(f"C34-{case}-names-the-wrappers-own-shell", f["fix"].split()[0] == shell, (shell, f["fix"]))
+    called = log.exists()  # by --identity above: the stand-in works
+    log.unlink(missing_ok=True)
+    as_who(box, vault, NAME, MAIL)
+    put(vault / "AI-Agent/owner.local.md", "")
+    box.doctor(vault, "--check")
+    r = box.doctor(vault, "--finish")
+    ok("C34-neither-check-nor-finish-asks-gh", called and not log.exists(), (called, r.stdout))
+    ok("C34-finish-leaves-the-neutral-identity", own(box, vault) == (NAME, MAIL), own(box, vault))
+    lines = D.identity_line(Path("C:/a $vault's"), "windows")
+    ok("C34-windows-has-its-own-form", lines.startswith("& '") and "$vault''s" in lines and " sh " not in lines, lines)
+
+
+def c34_a_vault_of_one_person() -> None:
+    """Without team mode the doctor names no fault of the account, as in beta.15, also without the script."""
+    box = Box()
+    vault = origin("git@github.com:team/vault.git")(box, box.healthy())
+    noreply = "5+other-login@users.noreply.github.com"
+    for case, *who in (
+        ("the-neutral-identity", NAME, MAIL),
+        ("the-example", "Your Name", "you@example.com"),
+        ("another-login", "Sam", noreply),
+    ):
+        as_who(box, vault, *who)
+        for mode, settings in (("no-line", ""), ("no", TEAM.replace(": yes", ": no"))):
+            put(vault / "AI-Agent/owner.md", OWNER + "- github user: dee-ash\n" + settings)
+            found = box.findings(vault)
+            ok(f"C34-alone-{case}-{mode}", not set(found) - BASE, found)
+    (vault / "AI-Agent/scripts/who_changed.py").unlink()
+    found = box.findings(vault)
+    ok("C34-alone-without-the-script", not set(found) - BASE, found)
 
 
 def c04(case: str, plant: Callable, fid: str) -> None:
@@ -1780,9 +1856,15 @@ def c23_unknown_argument() -> None:
 
 
 def c24_missing_script() -> None:
-    for script, finding in (("owner_settings.py", "owner-unknown"), ("install_plugins.py", "plugins-unknown")):
+    for script, finding in (
+        ("owner_settings.py", "owner-unknown"),
+        ("install_plugins.py", "plugins-unknown"),
+        ("who_changed.py", "identity-unread"),
+    ):
         box = Box()
         vault = box.healthy()
+        if script == "who_changed.py":  # only a team's vault asks it
+            put(vault / "AI-Agent/owner.md", OWNER + TEAM)
         (vault / "AI-Agent/scripts" / script).unlink()
         r = box.doctor(vault, "--check")
         ok(
@@ -2091,6 +2173,7 @@ CASES = (
     *each(c23_no_answer, (("a-token", SECRET), ("an-ssh-user", "git@127.0.0.1:notes.git"))),
     *one(c23_the_origin_has_the_token, c23_unknown_argument, c24_missing_script),
     *one(c25_stand_in_git, c25_the_tool, c26_windows_form, c26_old_hooks, c33_message_rule),
+    *one(c34_who_the_versions_name, c34_a_vault_of_one_person),
     *one(c27_wrapper, c27_hooks, c28_git_bash, c29_push, c30_cut_off_push_guard),
     *each(c31_own_push, OWN_PUSHES),
     *each(c32_no_place, NO_PLACE),

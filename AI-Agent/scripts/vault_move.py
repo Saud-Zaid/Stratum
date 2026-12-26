@@ -97,6 +97,7 @@ FENCE = r"(?ms)^\s*(```|~~~).*?^\s*\1[^\n]*$"
 INLINE = r"`[^`\n]*`"
 ACK_NONE = re.compile(r"^none:\s*\S")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+# the identity of a move's two commits where git has none for the member
 IDENT = ["-c", "user.name=vault_move.py", "-c", "user.email=vault-move@localhost"]
 
 
@@ -879,10 +880,24 @@ def _rollback(plan: Plan, pre: str, written: list, table: str, row: Row) -> None
     git(plan.root, "reset", "-q", "--", plan.old, plan.new, table, *[str(t.relative_to(plan.root)) for t, _ in written])
 
 
+def _identity(root: Path) -> list:
+    """The options that name who moves: IDENT, and in a team's vault none where git has the member's own name and
+    address for the author and for the committer. Without `useConfigOnly` git would guess an address from EMAIL or the
+    computer's name."""
+    from owner_settings import team_mode_on  # noqa: PLC0415 (privacy_local.py, loaded by now, needs it too)
+
+    if not team_mode_on(root):
+        return IDENT
+    ask = ("-c", "user.useConfigOnly=true", "var")
+    known = [git(root, *ask, f"GIT_{who}_IDENT", check=False).returncode == 0 for who in ("AUTHOR", "COMMITTER")]
+    return [] if all(known) else IDENT
+
+
 def _commit_two(plan: Plan, written: list, table: str, row: Row, ack: str) -> list:
     root, old, new = plan.root, plan.old, plan.new
     pre = git(root, "rev-parse", "HEAD").stdout.strip()
-    git(root, *IDENT, "commit", "-q", "--no-verify", "-m", f"move (rename only): {old} -> {new}")
+    ident = _identity(root)
+    git(root, *ident, "commit", "-q", "--no-verify", "-m", f"move (rename only): {old} -> {new}")
     try:
         paths = [str(t.relative_to(root)) for t, _ in written]
         if paths:
@@ -891,7 +906,7 @@ def _commit_two(plan: Plan, written: list, table: str, row: Row, ack: str) -> li
             git(root, "add", "-f", "--", table)
         git(
             root,
-            *IDENT,
+            *ident,
             "commit",
             "-q",
             "--no-verify",

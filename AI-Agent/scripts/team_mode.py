@@ -15,13 +15,16 @@ AI-Agent/owner.local.example.md when it is missing, and prints what to commit. R
 With `--lead X` it also writes X as `github user` in AI-Agent/owner.local.md while that still says «(ask)», so the
 pre-push hook knows the lead. While origin has no `main` it prints the command that founds it, which the lead runs, not
 the agent. `status` prints the state, whether origin has `main` and where a plain `git push` goes, and changes nothing.
-`check-staged` reads the staged file names from stdin (the pre-commit
-hook feeds it) and prints one warning when a non-lead stages a rule file; it never blocks.
+With a fault in the name that git writes into versions `enable` also names who_changed.py --identity, before the
+commit that turns team mode on. `check-staged` reads the staged file names from stdin (the pre-commit hook feeds it) and
+prints one warning when a non-lead stages a rule file. In team mode it then has who_changed.py judge the name of the
+save, which prints at most one line, once for each finding. A warning stops no save.
 
 Usage: team_mode.py [--vault DIR] enable [--lead GITHUB_USER]
        team_mode.py [--vault DIR] status
        git diff --cached --name-only | team_mode.py [--vault DIR] check-staged
-Exit: 0; 2 when the vault is not a git repository or a file the command needs is missing (nothing is changed)."""
+Exit: 0; 2 when the vault is not a git repository or a file the command needs is missing (nothing is changed); 3 from
+check-staged when who_changed.py refuses the save, which it does only with its STOPS_A_SAVE on True."""
 
 from __future__ import annotations
 
@@ -59,6 +62,21 @@ USER_LINE = "- github user (your GitHub user name, the one in github.com/NAME): 
 FOUND_LINE = "  git push origin HEAD:main   (the lead runs this once, not the agent)"
 OWN_PUSH = re.compile(r"^refs/heads/(main|master):refs/heads/member/(.+)$")  # the form the pre-push hook writes
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+# how a script that was edited or cut off fails; the hook lets a save through after any other failure too
+BROKEN = (
+    ImportError,
+    SyntaxError,
+    NameError,
+    AttributeError,
+    TypeError,
+    ValueError,
+    LookupError,
+    ArithmeticError,
+    OSError,
+    RuntimeError,
+)
 
 
 class Refused(Exception):
@@ -241,6 +259,27 @@ def plain_push(vault: Path) -> str:
     return f"{line}, but your github user is {user}; fix: git config remote.origin.push {fix}"
 
 
+def judged(vault: Path, judgement: str) -> object:
+    """What this function of who_changed.py says about the vault. The script is loaded here, in a team only, so that a
+    vault of one person pays nothing for it. One that is missing or broken gives one warning, and None."""
+    try:
+        import who_changed  # noqa: PLC0415
+
+        return getattr(who_changed, judgement)(vault)
+    except BROKEN as e:
+        print(
+            f"warning: who_changed.py could not check the name in your versions ({type(e).__name__})", file=sys.stderr
+        )
+        return None
+
+
+def _account_line(vault: Path) -> list[str]:
+    """The lead's line on the name in their versions, so that the next commit can carry their account already."""
+    fault = judged(vault, "identity_fault")
+    see = "AI-Agent/vault-python AI-Agent/scripts/who_changed.py --identity"
+    return [f"Before that commit, settle the name in your versions: {fault}. Run: {see}"] if fault else []
+
+
 def enable(vault: Path, lead: str | None) -> list[str]:
     """Turn team mode on; returns the lines to print. Checks first, then changes."""
     if not (vault / ".git").exists():
@@ -264,6 +303,7 @@ def enable(vault: Path, lead: str | None) -> list[str]:
     return [
         "team mode is on for this vault:",
         *[f"  {d}" for d in done],
+        *_account_line(vault),
         "The lead commits and pushes this change; every member then pulls it:",
         '  git add .gitignore AI-Agent/owner.md && git commit -m "team mode: on"',
         *_push_lines(vault),
@@ -332,6 +372,9 @@ def main(argv: list[str] | None = None) -> int:
             out = status(vault)
         else:
             out = check_staged(vault, [x.strip() for x in sys.stdin.read().splitlines() if x.strip()])
+            if out:
+                print("\n".join(out), flush=True)
+            return 3 if team_mode_on(vault) and judged(vault, "before_save") == 3 else 0
     except Refused as exc:
         print(f"team_mode: {exc}", file=sys.stderr)
         return 2

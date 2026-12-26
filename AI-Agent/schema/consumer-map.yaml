@@ -8,7 +8,7 @@ created: 2026-10-23
 
 counters:
   skills:       19    # the skill folders of AI-Agent/skills/ that release_manifest.json lists (skill_args-tests, audit consumer_drift); a member's own skill is not counted; +blueprints (S16d N7b, the pack-file door skill); +humanizer (S18 H4, optional: the owner.md humanizer line turns it on); +first-session (SHW-T24)
-  tools:        66    # the scripts of AI-Agent/scripts/ that release_manifest.json lists (a *-tests.py file and a member's own script are not counted); the release exporter checks it against the built tree; +blueprint (S17 B1); +repo_guard (S16c N4); +ledger_migrate (S19a T-1); +owner_settings, +team_mode (S19b); +team_watch (S19c T-4); +privacy_local (SHW-T05); +report_issue (SHW-T29); +git_rules (SHW-T44); +vault_backup, +vault_remotes (SHW-T27)
+  tools:        67    # the scripts of AI-Agent/scripts/ that release_manifest.json lists (a *-tests.py file and a member's own script are not counted); the release exporter checks it against the built tree; +blueprint (S17 B1); +repo_guard (S16c N4); +ledger_migrate (S19a T-1); +owner_settings, +team_mode (S19b); +team_watch (S19c T-4); +privacy_local (SHW-T05); +report_issue (SHW-T29); +git_rules (SHW-T44); +vault_backup, +vault_remotes (SHW-T27); +who_changed (SHW-T95)
 
 # Registry mapping changed paths -> consumer suites that must run (mandatory broad-set fallback for uncovered paths:
 # silence is never an option; the one exception is a save of a member's own notes, by the three keys below `fallback`).

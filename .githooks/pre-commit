@@ -49,7 +49,11 @@ rc=$?
 [ "$rc" -eq 0 ] || echo "warning: AI-Agent/scripts/folder_check.py failed (exit $rc); the commit goes on without the folder and name check." >&2
 # S19b T-6 (warn-only, never blocks): with `team mode: yes` in AI-Agent/owner.md, a commit that stages a rule file
 # (AGENTS.md, owner.md, rules.md, skills/, .github/) and is not the team lead's prints one warning. Silent otherwise.
+# SHW-T95: in a team it also judges the name that the save carries, through who_changed.py: one line when it says
+# nothing about the member's account, once for each finding, and none in a backup by the Obsidian Git plugin.
+# AI-Agent/owner.local.md identity_check: warn | local | off. Exit 3 would stop the save; no warning does.
 git -c core.quotePath=false diff --cached --name-only --no-renames | "$PY" AI-Agent/scripts/team_mode.py check-staged
+[ "$?" -eq 3 ] && exit 1
 # S13 M27 (warn-only, never blocks): a commit that adds an attachment over 5 MB prints one line per file.
 # AI-Agent/owner.md large_attachments: warn | off.
 git -c core.quotePath=false diff --cached --name-only --diff-filter=A --no-renames | "$PY" AI-Agent/scripts/large_attachments.py --staged

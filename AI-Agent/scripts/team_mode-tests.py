@@ -295,6 +295,44 @@ def t3_member() -> None:
     ok("T3-6-team-mode-allows-another-branch-name", r.returncode == 0, r.stderr[-300:])
 
 
+def t126_nobodys_branch() -> None:
+    """`none` and `(ask)` name no user: two members who left the question open would share that branch (SHW-T126)."""
+    v, bare = hooked("yes", user=None)
+    before = remote_refs(bare)
+    for word in ("none", "None", "NONE", "(ask)"):
+        r = push(v, f"refs/heads/member/{word}")
+        ok(
+            f"T126-team-mode-refuses-member-{word}",
+            r.returncode != 0
+            and f"stratum: team mode refuses a push to member/{word}: it is nobody's branch." in r.stderr
+            and "Set github user in AI-Agent/owner.local.md" in r.stderr
+            and remote_refs(bare) == before,
+            (r.returncode, r.stderr[-300:], remote_refs(bare)),
+        )
+    for word in ("sam", "none-such"):
+        r = push(v, f"refs/heads/member/{word}")
+        ok(
+            f"T126-member-{word}-goes-through",
+            r.returncode == 0 and f"refs/heads/member/{word}" in remote_refs(bare),
+            r.stderr[-300:],
+        )
+    git(v, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/member/none")  # a branch from before this check
+    had = "refs/heads/member/none" in remote_refs(bare)
+    r = git(v, "push", "-q", "origin", ":refs/heads/member/none")
+    ok(
+        "T126-deleting-member-none-goes-through",
+        had and r.returncode == 0 and "refs/heads/member/none" not in remote_refs(bare),
+        r.stderr[-300:],
+    )
+    v, bare = hooked("no", user=None)
+    r = push(v, "refs/heads/member/none")
+    ok(
+        "T126-without-team-mode-member-none-goes-through",
+        r.returncode == 0 and "refs/heads/member/none" in remote_refs(bare),
+        r.stderr[-300:],
+    )
+
+
 def t3_no_user() -> None:
     v2, bare2 = hooked("yes", user=None)
     r = push(v2, "main")
@@ -1068,11 +1106,17 @@ def t5_audit_solo() -> None:
 PRE_COMMIT = PRIVACY.release_hook(ROOT, "pre-commit").file or HOOKS / "pre-commit"
 
 
-def commit_line() -> str:
-    hook = PRE_COMMIT.read_text(encoding="utf-8")
-    lines = [ln for ln in hook.splitlines() if "team_mode.py" in ln and not ln.startswith("#")]
-    assert len(lines) == 1, lines
-    return lines[0].replace(" AI-Agent/scripts/team_mode.py", " " + shlex.quote(str(TM)))
+def commit_line(script: Path = TM) -> str:
+    """The step of team_mode.py in the hook: its line, and those that read its exit code, up to the next remark."""
+    hook = PRE_COMMIT.read_text(encoding="utf-8").splitlines()
+    at = [i for i, ln in enumerate(hook) if "team_mode.py" in ln and "check-staged" in ln and not ln.startswith("#")]
+    assert len(at) == 1, at
+    step = [hook[at[0]].replace(" AI-Agent/scripts/team_mode.py", " " + shlex.quote(str(script)))]
+    for ln in hook[at[0] + 1 :]:
+        if ln.startswith("#"):
+            break
+        step.append(ln)
+    return "\n".join(step)
 
 
 def staged_commit(mode: str, lead: str, user: str | None, files: dict) -> tuple:
@@ -1171,6 +1215,159 @@ def t6_letter_case() -> None:
         return
     rc, moved, w = staged_commit("yes", "Alice", "alice", {"AGENTS.md": "# changed\n"})
     ok("T6-6-the-comparison-ignores-case", rc == 0 and w == [], w)
+
+
+NEUTRAL = ("Stratum user", "stratum-user@vault.invalid")  # what setup fills in
+OTHER = ("Eve", "5+eve-elm@users.noreply.github.com")
+SAID = "stratum.identitySaid"
+
+
+def scripts_with(who_changed: str | None) -> Path:
+    """A folder with team_mode.py and what it needs, and who_changed.py with this text (None: without it)."""
+    d = Path(mkd(prefix="tm-scripts-"))
+    for name in ("team_mode.py", "owner_settings.py", "vault_remotes.py"):
+        shutil.copy(HERE / name, d / name)
+    if who_changed is not None:
+        (d / "who_changed.py").write_text(who_changed, encoding="utf-8")
+    return d
+
+
+class Saver:
+    """A vault with an `origin` on GitHub, whose saves run the hook's own step of team_mode.py."""
+
+    def __init__(self, mode: str, who: tuple, scripts: Path = HERE, user: str = "bob") -> None:
+        self.v = v = vault(mode, "alice" if mode == "yes" else "none", user)
+        self.git("remote", "add", "origin", "git@github.com:oak-team/vault.git")
+        self.be(*who)
+        hook = v / ".git/hooks/pre-commit"
+        hook.write_text(
+            '#!/bin/sh\ncd "$(git rev-parse --show-toplevel)" || exit 1\nVAULT="$PWD"; export VAULT\n'
+            f'PY="{sys.executable}"\n{commit_line(scripts / "team_mode.py")}\nexit 0\n',
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+
+    def git(self, *a: str, **env: object) -> subprocess.CompletedProcess:
+        """git with the member's own settings, and none of this computer's."""
+        clean = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+        return run(["git", "-C", str(self.v), *a], **{**clean, **env})
+
+    def be(self, name: str, address: str) -> None:
+        self.git("config", "user.name", name)
+        self.git("config", "user.email", address)
+
+    def save(self, rel: str = "note.md", **env: object) -> tuple:
+        """(whether there is a new version, the lines that the save printed)"""
+        with open(self.v / rel, "a", encoding="utf-8") as f:
+            f.write("more\n")
+        self.git("add", "-f", rel)
+        head = self.git("rev-parse", "HEAD").stdout
+        r = self.git("commit", "-q", "-m", "x", **env)
+        return self.git("rev-parse", "HEAD").stdout != head, (r.stdout + r.stderr).splitlines()
+
+    def said(self) -> list:
+        return self.git("config", "--local", "--get-all", SAID).stdout.split()
+
+
+def t95_member() -> None:
+    """In a team the step also judges the name of the save (SHW-T95)."""
+    if not wired():
+        return
+    s = Saver("yes", NEUTRAL)
+    (saved, first), (again, second) = s.save(), s.save()
+    ok(
+        "T95-1-the-neutral-name-gets-one-line-once",
+        saved and again and len(first) == 1 and "carry no account" in first[0] and second == [],
+        (first, second),
+    )
+    s.be(*OTHER)
+    saved, lines = s.save("AGENTS.md")
+    ok(
+        "T95-2-beside-the-warning-on-rule-files",
+        saved and len(lines) == 2 and sum("[team-mode] warn" in x for x in lines) == 1
+        and sum("names another login" in x for x in lines) == 1,
+        lines,
+    )  # fmt: skip
+
+
+def t95_backup_of_the_plugin() -> None:
+    if not wired():
+        return
+    s = Saver("yes", NEUTRAL)
+    got = s.save(OBSIDIAN_GIT="1")
+    ok("T95-3-the-plugins-save-says-and-remembers-nothing", got == (True, []) and not s.said(), (got, s.said()))
+    ok("T95-4-the-next-save-has-the-line", len(s.save()[1]) == 1 and len(s.said()) == 1, s.said())
+
+
+def t95_one_person() -> None:
+    """A vault of one person: no line, no memory, and who_changed.py is not even loaded (condition 24)."""
+    if not wired():
+        return
+    for who in (NEUTRAL, OTHER, ("Your Name", "you@example.com")):
+        s = Saver("no", who)
+        got = s.save()
+        ok(f"T95-5-one-person-saves-as-before-{who[0]}", got == (True, []) and not s.said(), (got, s.said()))
+    for mode, loaded in (("no", False), ("yes", True)):
+        mark = Path(mkd(prefix="tm-mark-")) / "loaded"
+        scripts = scripts_with(f"open({str(mark)!r}, 'w').close()\ndef before_save(root):\n    return 0\n")
+        got = Saver(mode, NEUTRAL, scripts).save()
+        ok(f"T95-6-team-mode-{mode}-loads-the-judgement-{loaded}", got == (True, []) and mark.exists() == loaded, got)
+
+
+def t95_broken() -> None:
+    if not wired():
+        return
+    for name, text in (
+        ("missing", None),
+        ("no-python", "this is no Python\n"),
+        ("fails", "def before_save(root):\n    raise ValueError('x')\n"),
+        ("older", "x = 1\n"),
+    ):
+        saved, lines = Saver("yes", NEUTRAL, scripts_with(text)).save("AGENTS.md")
+        ok(
+            f"T95-7-{name}-gives-one-warning-and-stops-no-save",
+            saved and len(lines) == 2 and sum("who_changed.py" in x and "warning" in x for x in lines) == 1
+            and sum("rule files" in x for x in lines) == 1,
+            lines,
+        )  # fmt: skip
+
+
+def t95_stop() -> None:
+    """The one switch of who_changed.py turns the line into a stop, and the hook hands it on."""
+    if not wired():
+        return
+    text = (HERE / "who_changed.py").read_text(encoding="utf-8")
+    scripts = scripts_with(text.replace("\nSTOPS_A_SAVE = False\n", "\nSTOPS_A_SAVE = True\n"))
+    s = Saver("yes", NEUTRAL, scripts)
+    got = [s.save(), s.save()]
+    ok(
+        "T95-8-a-stop-refuses-each-save",
+        all(not saved and len(lines) == 1 and lines[0].startswith("refused:") for saved, lines in got),
+        got,
+    )
+    s.be("Bob", "7+bob@users.noreply.github.com")
+    ok("T95-9-and-lets-a-right-name-through", s.save() == (True, []))
+    s = Saver("no", NEUTRAL, scripts)
+    ok("T95-10-and-stops-nobody-who-works-alone", s.save() == (True, []))
+
+
+def t95_enable() -> None:
+    """The lead settles the name before the commit that turns team mode on."""
+    if not wired():
+        return
+    line = "who_changed.py --identity"
+    for name, who, wanted in (("neutral", NEUTRAL, 1), ("account", ("Alice", "7+alice@users.noreply.github.com"), 0)):
+        s = Saver("no", who, user=None)
+        env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_SSH_COMMAND": "false"}
+        r = run([sys.executable, str(TM), "--vault", str(s.v), "enable", "--lead", "alice"], **env)
+        told = r.stdout.splitlines()
+        at = [i for i, x in enumerate(told) if line in x]
+        commit = next((i for i, x in enumerate(told) if "git commit" in x), -1)
+        first = len(at) == wanted and all(i < commit for i in at)
+        ok(f"T95-11-enable-with-the-{name}-name", r.returncode == 0 and first, r.stdout + r.stderr)
+        mine = (s.v / IGNORE_LOCAL).read_text(encoding="utf-8")
+        question = re.search(r"^- identity_check \(.*\): \(ask\)$", mine, re.M)
+        ok(f"T95-12-{name}-the-leads-file-has-the-question", question, mine)
 
 
 def t6_wired() -> None:
@@ -1449,6 +1646,7 @@ CASES = (
         t2_writer_id,
         t3_member,
         t3_no_user,
+        t126_nobodys_branch,
         t3_solo,
         t3_other_hint,
         t3_lead,
@@ -1495,6 +1693,12 @@ CASES = (
         t6_ordinary_note,
         t6_letter_case,
         t6_wired,
+        t95_member,
+        t95_backup_of_the_plugin,
+        t95_one_person,
+        t95_broken,
+        t95_stop,
+        t95_enable,
         t7_normal,
         t7_other_path,
         export,

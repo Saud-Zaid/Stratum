@@ -17,7 +17,7 @@ Include what is affected (file, script or setting), the steps to reproduce it, a
 
 ## What Stratum's scripts connect to
 
-This table lists every connection that Stratum's own scripts open, found by a search of the shipped files for 1.0.0-beta.15. The tests are not in it; some of them run these scripts. Your agent, Obsidian and its plugins, and GitHub's own checks on a pull request open connections of their own, which are not in it either. Nobody has measured what the plugins connect to. Whoever answers a connection sees your internet address, as with any website.
+This table lists every connection that Stratum's own scripts open, found by a search of the shipped files for 1.0.0-beta.16. The tests are not in it; some of them run these scripts. Your agent, Obsidian and its plugins, and GitHub's own checks on a pull request open connections of their own, which are not in it either. Nobody has measured what the plugins connect to. Whoever answers a connection sees your internet address, as with any website.
 
 | When | Where | What is sent |
 |---|---|---|
@@ -32,6 +32,7 @@ This table lists every connection that Stratum's own scripts open, found by a se
 | When you name a backup, have it checked, and at each push | your own repository | Setup and the check (`restore_ready.py`) read its branches; setup also makes a trial push and, when the repository holds saves your vault lacks, fetches them into a temporary folder to compare. A push sends your saved versions, except notes marked `privacy: local`. `--backup-check` fetches the last save back. The check before a push may ask the repository for its branches |
 | When you ask for a copy of a project repository | the address you give | Git's request for a clone |
 | When the team lead turns team mode on, or anyone in the team asks for its status | the team's repository | Git's request for `main`. An issue about a finding is opened only when the lead asks |
+| In a team's vault, when you or your agent ask which account your versions carry (`who_changed.py --identity`), or who changed a file with `--github` | GitHub, through `gh`, when it is installed | `--identity`, only when something is to be mended: which account `gh` is logged in to, with the login that it keeps. `--github`: the ids of the versions shown, and only to the repository that `origin` names. Both change nothing. The check at a save asks no network |
 | When you ask for a problem report | GitHub, through `gh` | First only the question whether you are logged in, with the login that `gh` keeps. The report itself goes after your yes |
 | When a design decision goes to Jev and you have set a key | OpenRouter; the package servers, when its two libraries are missing | The question, its options and the evidence, with your key ([docs/jev.md](docs/jev.md)) |
 

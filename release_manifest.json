@@ -42,12 +42,12 @@
     ".githooks/pre-commit": {
       "mode": "755",
       "policy": "replace",
-      "sha256": "94f181c3f5d9382248f2eed53371ecc8381f5f6eb8552adf20b6b2cf885653c1"
+      "sha256": "00ac132cbed66ec8ccf62235be0d94adf1d56dcd3b4656e66db8e88846b81ac6"
     },
     ".githooks/pre-push": {
       "mode": "755",
       "policy": "replace",
-      "sha256": "ecd103ef732672bf28a5b1772164421e132ec2f8ed9610d59f99763f3994d570"
+      "sha256": "87b66939495c30927780c28d81c540b40093ac178579892a828cf2697971a72e"
     },
     ".githooks/stratum-hooklib.sh": {
       "mode": "755",
@@ -56,7 +56,7 @@
     },
     ".github/ISSUE_TEMPLATE/bug.yml": {
       "policy": "replace",
-      "sha256": "b9aab5d17daca9ccfe80e547576d415e1257edd3372813c2966cb9987d02966d"
+      "sha256": "9e7c56e4aaf366f8248069bf5bd38cda1ce78b582b102c6bbb6d78446cc9a296"
     },
     ".github/ISSUE_TEMPLATE/idea.yml": {
       "policy": "replace",
@@ -80,7 +80,7 @@
     },
     ".github/workflows/ci.yml": {
       "policy": "replace",
-      "sha256": "9654110fd0716073ea33c72dc496d5316acadbba7081de880ed360539c72ced8"
+      "sha256": "97f1d2edecbb90262f46789c0a70f1aca25e8237b1cef8b34b77ea8f16deb23d"
     },
     ".github/workflows/pr-title.yml": {
       "policy": "replace",
@@ -225,7 +225,7 @@
     },
     "03-Resources/Live-Agent-Architecture.md": {
       "policy": "merge",
-      "sha256": "3d15cef60880e12ea356214af32ab7f7e72a3a4e321feb62123141db595dea27"
+      "sha256": "039f9aa65bd9d4df80567a3a30a51bebb40ba7fa8e2658a7dc02933814050e33"
     },
     "03-Resources/Second-Brain-User-Guide.md": {
       "policy": "merge",
@@ -284,7 +284,7 @@
     },
     "AI-Agent/audit_baseline.json": {
       "policy": "add-only",
-      "sha256": "b123f68e660d8264bab7cbbfa2b54dec11d5427f80a904f60f34092bda0e0696"
+      "sha256": "ef9b8700f030a611db53bb50bab712019d6934991686b47e0d2fd885bf04b655"
     },
     "AI-Agent/capabilities.yaml": {
       "policy": "replace",
@@ -317,7 +317,7 @@
     },
     "AI-Agent/config/test-classification.yaml": {
       "policy": "replace",
-      "sha256": "5fa4a723f9138f2a58447a8fa203d9310b202f447563df69a00694051ca8d71b"
+      "sha256": "061b7ecb9ea32996107ae30259c863653d28a9751549c1417ad619e920b26f83"
     },
     "AI-Agent/contracts/decision-log-v1.0.0.json": {
       "policy": "replace",
@@ -329,7 +329,7 @@
     },
     "AI-Agent/g06_baseline.json": {
       "policy": "add-only",
-      "sha256": "1733741eedc3c778bb9163dd4575cba6b063da7cc01745df0b21169e59345819"
+      "sha256": "19478fa4f7db6ff76ff02d541162fc85f7ec47775f9b8e1ce024cd3fd45a5bd7"
     },
     "AI-Agent/gate_baseline.json": {
       "policy": "replace",
@@ -337,19 +337,19 @@
     },
     "AI-Agent/handoff.md": {
       "policy": "merge",
-      "sha256": "2f6387bc3c3b1bd7b467362392e190904815681ec533afda25138f18061c0b05"
+      "sha256": "d298f71afea43545e5214896a136de2f92585d9c4f89e255f85de9278a191a65"
     },
     "AI-Agent/last-runs.md": {
       "policy": "add-only",
-      "sha256": "a61d1fa0b0d0f49df76aa97f4d436b4b73b93cc5b8687323ec14c1997d4e6def"
+      "sha256": "bc13a0744214a6579c89a0c8339666613ad7679c705653c3dbb14c0c64cc4c16"
     },
     "AI-Agent/operations.md": {
       "policy": "add-only",
-      "sha256": "b53416ae7b9f9795365a9c9885d904ab047660ee0e07dd046a65171f477d8834"
+      "sha256": "b79c47a135d697e355947bda29b073759af1200179b2cdf0ef80b0c1be866143"
     },
     "AI-Agent/owner.local.example.md": {
       "policy": "replace",
-      "sha256": "c14ce1a825db0dc09959ba17a4e94c3bb12ef057ebf84dae2e44975c4bc83745"
+      "sha256": "6f8277785d678e04dbe0360563a6b00216a4a9e991f639e31f164ef28158e320"
     },
     "AI-Agent/owner.md": {
       "add_keys": true,
@@ -382,7 +382,7 @@
     },
     "AI-Agent/schema/consumer-map.yaml": {
       "policy": "replace",
-      "sha256": "b33b718af8becb245dd7fdf7adeed1489c3b7ee3b91106ce18ca3192d97cfe8a"
+      "sha256": "fa80e5a1eb0092153440f172505759c51167d95599837f04d3d26120ffd1f237"
     },
     "AI-Agent/schema/contract-tests.py": {
       "policy": "replace",
@@ -898,11 +898,11 @@
     },
     "AI-Agent/scripts/team_mode-tests.py": {
       "policy": "replace",
-      "sha256": "11e62b2686fdbc292abf9d478ea44b6bf8057e70383d10eafe568ce202570332"
+      "sha256": "d1c5a19280973c808cec17381c5747e1ef1eed5c007e8c2c15281eba305202c8"
     },
     "AI-Agent/scripts/team_mode.py": {
       "policy": "replace",
-      "sha256": "8a310860d8fca4c0b1567f173d11e4bc8bf8225158157a93be01d73512ca2cf2"
+      "sha256": "a8874a5831dfa1482073e3769fb32ee34d6e9f2c9288029fb4c5b5d97e474a06"
     },
     "AI-Agent/scripts/team_watch-tests.py": {
       "policy": "replace",
@@ -942,7 +942,7 @@
     },
     "AI-Agent/scripts/upgrade_core-tests.py": {
       "policy": "replace",
-      "sha256": "8ae01d906da7bf9b3c12b928e8e57211dd1be04a53550b09d2162db5d50d91af"
+      "sha256": "9b5d8bb3fb5c2326e556f2f5744e81ba8339defd7c96b57a79feffcdbec33aba"
     },
     "AI-Agent/scripts/upgrade_core.py": {
       "policy": "replace",
@@ -966,11 +966,11 @@
     },
     "AI-Agent/scripts/vault_doctor-tests.py": {
       "policy": "replace",
-      "sha256": "da31b09380c309a328929f0a4bf8a7f2a07d98642ca255e7b6b5e6bc27bf57cb"
+      "sha256": "8cbbe28d7bc9758a08de52efecfe101245048e928b1293d18b464ca36138afaa"
     },
     "AI-Agent/scripts/vault_doctor.py": {
       "policy": "replace",
-      "sha256": "a07392a43411fd78554e06ae136fe07ecf49b2af4fc6d76e3002df5e736670c1"
+      "sha256": "13b62ad465af54e73a21bdd962cc3d7857c313a6a82df4b4ea439bcbf673f858"
     },
     "AI-Agent/scripts/vault_graph-tests.py": {
       "policy": "replace",
@@ -982,11 +982,11 @@
     },
     "AI-Agent/scripts/vault_move-tests.py": {
       "policy": "replace",
-      "sha256": "afddfb991926f9907a3b0e49c1271c66d56d9e7a16f7e7ee186978b1ff479938"
+      "sha256": "689b95e7cb5e0279f0bc7b03fa8bcdf7cbb4293e7c5677b5c5572bc44821dfc7"
     },
     "AI-Agent/scripts/vault_move.py": {
       "policy": "replace",
-      "sha256": "942be26599a11e7d2b66032940bceb265ed75ab1e3dca12b65220825b3fd7f7e"
+      "sha256": "82b1bad5338bb6386182a680a5249331591ad03e1007121efaa8940f023a85ef"
     },
     "AI-Agent/scripts/vault_mv-tests.py": {
       "policy": "replace",
@@ -1015,6 +1015,14 @@
     "AI-Agent/scripts/walk_guard-tests.py": {
       "policy": "replace",
       "sha256": "19198353870eae830ebe14c293a89c13f624db9334f5296912a2504eb359db3a"
+    },
+    "AI-Agent/scripts/who_changed-tests.py": {
+      "policy": "replace",
+      "sha256": "194e0e878da488cd4cb36ad7b142ee57e11234055be41ab6348c71bf6a3ab2cb"
+    },
+    "AI-Agent/scripts/who_changed.py": {
+      "policy": "replace",
+      "sha256": "8200f99847faed5022612905b9e9780d729086297e98aea743062e6421a2e211"
     },
     "AI-Agent/scripts/windows_calls-tests.py": {
       "policy": "replace",
@@ -1050,7 +1058,7 @@
     },
     "AI-Agent/skills/first-session/SKILL.md": {
       "policy": "replace",
-      "sha256": "47f264020cc8c0478224e262573b49a698561b16432a603b362efdd594657e80"
+      "sha256": "aebf8a7236864f64875a3a56e219afdc550af23b55bb5730b05d5cb1b4f6ced8"
     },
     "AI-Agent/skills/humanizer/SKILL.md": {
       "policy": "replace",
@@ -1106,7 +1114,7 @@
     },
     "AI-Agent/state/injection-log.jsonl": {
       "policy": "add-only",
-      "sha256": "0f95e705960d9081d87a51a6c89698568d8c5144e9b63f39065ea95da74f9bba"
+      "sha256": "38ceb3b14eb8821b96a56498e7c437ad8ee06c239c7d77d59d213a1b4cd8a19c"
     },
     "AI-Agent/state/kill-switch-state.json": {
       "policy": "add-only",
@@ -1114,11 +1122,11 @@
     },
     "AI-Agent/state/ledger/release.jsonl": {
       "policy": "add-only",
-      "sha256": "5a0c27dcf2aed54b5c3cb70526175817c156ce41b5a8e28ad7f1f49f4f8b75c4"
+      "sha256": "c297f2ec75738600386835aab231053fc5c20b6d82ba3b3d158f1ea6175fd6ff"
     },
     "AI-Agent/team-mode.md": {
       "policy": "replace",
-      "sha256": "969f33fafdb87f02b6b05a890a64aa88696b66852483344c9959f5844dd41afb"
+      "sha256": "1de3d9f1de5c64bb749142447980588c8dca12146b78775a77228897c3623115"
     },
     "AI-Agent/templates/decision-ledger-line.md": {
       "policy": "replace",
@@ -1323,11 +1331,11 @@
     },
     "CHANGELOG.md": {
       "policy": "replace",
-      "sha256": "a62cae98f75b11c3cfd8d195069f597fea11c6c291fa3820d94879fc0ec791fc"
+      "sha256": "5367422bd45479076c0794476ed9a8b38bd9dd1798e9364ef8326375734f822a"
     },
     "CITATION.cff": {
       "policy": "replace",
-      "sha256": "aed18e626398fa9e65e631f24d39d8a197ef4f38acf48901ef2354ee9be2c3f8"
+      "sha256": "ee593ed99e836376d89c6a81b52a79220d366af6c5d3f551eefcbd13fe2b45e5"
     },
     "CLAUDE.md": {
       "policy": "merge",
@@ -1347,7 +1355,7 @@
     },
     "GETTING-STARTED.md": {
       "policy": "merge",
-      "sha256": "f7f799e3f20fee9a992f9587fc731cfa5029a651653dc01b9781b01789d26027"
+      "sha256": "7c471878e3df676b68043487fc2bfee62b57db8e61d373240c1aa02dad4c179c"
     },
     "LICENSE": {
       "policy": "replace",
@@ -1375,11 +1383,11 @@
     },
     "README.md": {
       "policy": "merge",
-      "sha256": "2a27c1d0dbab9c1657c42d8b74fc9cc35fd2ab343984db7a46c29643d025bea9"
+      "sha256": "acb5aced78e0bdabd474fffed63e876e3970ac0e57785ffb872f5512a764cf80"
     },
     "SECURITY.md": {
       "policy": "replace",
-      "sha256": "88186e9d085a39d152a9cbe13df92c7ed8ccfa0aec43257bdeb17da34d269de7"
+      "sha256": "1c09c1fb99cf185cf973fc89d3d6fb105aec3e87f3652171f6be33ef2a709bfa"
     },
     "THIRD-PARTY-NOTICES.md": {
       "policy": "replace",
@@ -1435,7 +1443,7 @@
     },
     "VERSION": {
       "policy": "replace",
-      "sha256": "7735d9b8f66bf4de0498c678cda8b6e23b9415e0c85364990b141c2414211a42"
+      "sha256": "fe364199c2012a06be5f94e68fec231721c292d443cf1169e624c240bfb23ebf"
     },
     "docs/images/social-preview.png": {
       "policy": "replace",
@@ -1467,11 +1475,11 @@
     },
     "docs/supported-systems.md": {
       "policy": "replace",
-      "sha256": "9f21da4843e0bf242d1094d3785dcdc9bf80841f8e709200d0731a5d9100bab9"
+      "sha256": "c29c96dd02b09c5b88b0b916276ca3803233a3be37f7368992effa792d71a2df"
     },
     "pyproject.toml": {
       "policy": "replace",
-      "sha256": "98ecc40e8710706f7d8a8f0a70d5fad0e803a837625831c5154813aac6d688dc"
+      "sha256": "088edf1f565bab37a78925edc5674b0666de726b570f8a84be86dff788b4e855"
     },
     "setup.cmd": {
       "policy": "replace",
@@ -1504,10 +1512,10 @@
     },
     "uv.lock": {
       "policy": "replace",
-      "sha256": "1530d06541af81962a7b1e32bf0f12572474a0b3e46aa09081004eff663a82f6"
+      "sha256": "50da53184905a48c2c4148d0e8987088b80a3b409b8e54857a21dc2858c01c8e"
     }
   },
   "format_version": 2,
   "migrations": [],
-  "version": "1.0.0-beta.15"
+  "version": "1.0.0-beta.16"
 }

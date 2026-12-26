@@ -11,3 +11,4 @@ Your own settings, for you alone. Git ignores this file, so a colleague never se
 - reply language (and dialect, for example: English; Arabic, Najdi dialect): (ask)
 - humanizer (agents rewrite their text to read as written by a person, yes or no): (ask)
 - github user (your GitHub user name, the one in github.com/NAME): (ask)
+- identity_check (should your versions carry your GitHub account?): (ask)

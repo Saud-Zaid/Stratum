@@ -17,11 +17,11 @@ Are your notes all over the place, and are you wary of letting an AI near them? 
 - **Changes are checked before they are saved.** For the faults [listed below](#why-stratum) the save is refused, and the agent is told what to fix.
 - **Every saved version is kept, on your computer.** The agent saves one at the end of each task. If it spoils or deletes a note, say: «Bring back yesterday's version of my note on X». You can go back to any version it saved, with no GitHub account. They live in a hidden folder, `stratum/.git`, so another agent, or an app for Git (the free program that keeps them), can bring them back too. If a task goes wrong halfway, the last saved version still holds every note as it was.
 
-**What it does not do.** The check does not judge what your text says: it catches broken notes, not bad edits; the saved versions are for those. The agent's rules forbid it to skip the check, but it still could. What the agent reads goes to the company that runs it. Your notes and their saved versions are only on this computer: if it is lost, so are they, until you have a backup. Copy the whole `stratum` folder to another disk now and then. Or, with a GitHub account, first make a private repository there (an empty online folder only you can open), then say «Set up a backup on GitHub».
+**What it does not do.** The check does not judge what your text says: it catches broken notes, not bad edits; the saved versions are for those. The agent's rules forbid it to skip the check, but it still could. What the agent reads goes to the company that runs it. Your notes and their saved versions are only on this computer: if it is lost, so are they, until you have a backup. Copy the `stratum` folder to another disk now and then. Or, with a GitHub account, first make a private repository there (an empty online folder only you can open), then say «Set up a backup on GitHub».
 
-**Try it with copies.** Your old notes stay exactly where they are. The copies remain plain text files, so leaving means copying them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or any editor; the agent needs neither.
+**Try it with copies.** Your old notes stay where they are. The copies stay plain text files; to leave, copy them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or any editor; the agent needs neither.
 
-> **Beta.** `1.0.0-beta.15` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.16` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
@@ -69,7 +69,7 @@ Both times all 14 notes kept every word and no link broke. In one run the agent 
 2. **Open the `stratum` folder** the same way, in a new session (a new chat), and say: «Read AGENTS.md and get started.» The agent asks what to call you and which language to answer in; «default» answers both.
 3. **Save a note.** Say «Add a note: …», with your words for the dots. The note is a file in the folder `00-Inbox`; any text editor, such as Notepad, opens it.
 
-With a ZIP file of Stratum, unpack it where it will stay and begin at step 2.
+With a ZIP of Stratum, unpack it where it will stay and begin at step 2.
 
 **What it puts on your computer.** Git, which keeps the saved versions; uv, which installs the Python for Stratum's scripts; and, in `stratum/.venv`, the runtime (what Stratum needs to run). If Git is missing, the agent gives you one line for a terminal, the window for typed commands: ask it how to open one, paste it, press Enter, type your computer's password if it asks, and tell the agent «done». To remove Stratum, copy your notes out and delete the folder; Git, uv and uv's downloads stay unless you remove them.
 
@@ -115,26 +115,26 @@ The check is a git pre-commit hook, for every agent. omp and Goose have no hook 
 
 By themselves:
 
-- each session start tests the network: it opens and closes a connection to Cloudflare or Google, without sending data; `STRATUM_SKIP_NET=1` stops it;
+- each session start tests the network: it opens and closes a connection to Cloudflare or Google and sends no data; `STRATUM_SKIP_NET=1` stops it;
 - the update check reads GitHub's releases feed once a day, or at the next session if that fails, and sends nothing about your vault; `update check: no` in `AI-Agent/owner.md` stops it;
 - in team mode, the lead's session start reads the team repository.
 
 When you ask or agree:
 
 - setup downloads uv, Python, packages, a tokenizer file and plugins; an update, the release and packages;
-- a backup, a project clone and team mode use your repository; a backup checks who can read it;
-- a problem report asks GitHub if you are logged in, and is sent only after your yes;
-- [Jev](docs/jev.md), an optional second AI opinion, sends questions to OpenRouter, only with your key.
+- a backup (it checks who can read it), a project clone and team mode use your repository;
+- a problem report and, in teams, `who_changed.py` may ask GitHub who you are; a report goes only on your yes;
+- [Jev](docs/jev.md), an optional second AI opinion, asks OpenRouter, only with your key.
 
 </details>
 
-Your vault is copied online only if you name a private repository as the `backup remote` in `AI-Agent/owner.md`.
+Outside a team, your vault is copied online only after your yes to a backup, to the private repository in the `backup remote` line of `AI-Agent/owner.md`.
 
 ## Getting help
 
 - **Questions and ideas:** open an [issue](https://github.com/Saud-Zaid/Stratum/issues/new/choose) with the *Idea* form, or start a [discussion](https://github.com/Saud-Zaid/Stratum/discussions).
 - **Something broke:** say «Report this problem to Stratum.» Your agent shows you the whole report. After your yes it sends it, or gives you a link. It becomes a public issue under your GitHub account.
-- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) covers daily use and updates.
+- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) covers daily use.
 
 ## Contributing and security
 

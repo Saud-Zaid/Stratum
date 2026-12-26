@@ -137,6 +137,12 @@ if [ "$team" = yes ]; then
   founds=''
   while read -r _lref _lsha rref rsha; do
     case "$rref" in
+      # SHW-T126: no user yet. Two members who left the question open would share this branch. A deletion goes through.
+      refs/heads/member/[nN][oO][nN][eE] | "refs/heads/member/("[aA][sS][kK]")")
+        case "$_lsha" in *[!0]*) ;; *) continue ;; esac
+        echo "stratum: team mode refuses a push to ${rref#refs/heads/}: it is nobody's branch. Set github user in AI-Agent/owner.local.md to your GitHub user, then push to member/<that name>." >&2
+        exit 1
+        ;;
       refs/heads/main)
         case "$rsha" in
           *[!0]*) ;; # origin has a main: refused below

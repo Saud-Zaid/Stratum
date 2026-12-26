@@ -381,6 +381,11 @@ stratum_core:
   lane: parallel
   t05_actions: []
   note: SHW-T04 - setup and its diagnostic tool on a release fixture; stub uv, temporary git config, local bare remotes.
+- path: AI-Agent/scripts/who_changed-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T95 - who changed a file, on small temporary repositories with invented people and a stub gh; no network.
 - path: AI-Agent/scripts/setup_downloads-tests.py
   runner: direct
   lane: parallel

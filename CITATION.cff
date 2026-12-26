@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "Stratum"
 abstract: "A notes and projects folder your AI agent keeps in order: its changes are checked, every saved version can come back."
-version: 1.0.0-beta.15
-date-released: 2026-12-25
+version: 1.0.0-beta.16
+date-released: 2026-12-26
 type: software
 repository-code: "https://github.com/Saud-Zaid/Stratum"
 url: "https://github.com/Saud-Zaid/Stratum"
