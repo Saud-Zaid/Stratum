@@ -16,7 +16,7 @@ from pathlib import Path
 VAULT = Path(__file__).resolve().parents[2]
 BASELINE = VAULT / "AI-Agent" / "g06_baseline.json"
 CONTRACTS = VAULT / "AI-Agent" / "contracts"
-FMEA = VAULT / "AI-Agent" / "handoff" / "fmea-arch-f2.md"
+FMEA = VAULT / "04-Archive" / "agent-research-2026-10" / "fmea-arch-f2.md"
 SWITCH = VAULT / "AI-Agent" / "state" / "kill-switch-state.json"
 FMEA_IDS = ("FM-G06-1", "FM-G13-1")   # N1
 EXPECTED_CONTRACTS = ("decision-log-v1.0.0.json", "skill-record-v1.0.0.json")

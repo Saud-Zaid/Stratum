@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.17] - 2026-12-26
+
+### Added
+- **Bring what your old Claude chats were about into your vault.** Say «Bring my old chats», and your agent gives you a text to paste in the Claude app. Claude searches its chats and writes a summary of each, with its memory and your instructions, and a script puts them into notes. You see the list first, and nothing is written before your yes.
+- The script takes out the keys that it recognises, and refuses when others can read your backup. A team's vault asks twice. «Take my old chats out» removes the notes that you did not change.
+- These are summaries that Claude writes, not copies of the chats, and some may be missing. It needs a paid Claude plan with «Search and reference chats». It was tried with Claude Code only, not with Antigravity or another agent.
+- Not tried: the wording that asks a project for its own memory only, and the offer in the first session with a model.
+- Not there yet: whole chats from an export, ChatGPT and other services, and the files you uploaded.
+
 ## [1.0.0-beta.16] - 2026-12-26
 
 ### Added
@@ -331,7 +340,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.16...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.17...HEAD
+[1.0.0-beta.17]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.16...v1.0.0-beta.17
 [1.0.0-beta.16]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.15...v1.0.0-beta.16
 [1.0.0-beta.15]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...v1.0.0-beta.15
 [1.0.0-beta.14]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...v1.0.0-beta.14

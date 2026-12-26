@@ -32,6 +32,10 @@ ALLOW = {
     ("archexport.py", "real_files"): "walks one skill folder",
     ("archive_candidates.py", "lesson_files"): "walks the lessons and traps folders (LESSONS)",
     ("archops.py", "existing"): "walks the library and lessons registry folders",
+    (
+        "chat_import.py",
+        "no_pack_inside",
+    ): "looks for Claude's answers in all that the vault's backup takes; prunes a folder with a git of its own",
     ("content_radar.py", "_scan_zettelkasten"): "walks the zettelkasten folder",
     ("datastore.py", "files_of"): "walks one datastore unit path",
     ("datastore.py", "_texts"): "walks one datastore unit path",

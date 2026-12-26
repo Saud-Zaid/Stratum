@@ -166,6 +166,27 @@ The first time an agent opens the vault, it reads `AI-Agent/owner.md` and asks t
 
 While `push without asking` is `yes` and the vault has no remote, `.venv/bin/stratum-state` and `.venv/bin/python AI-Agent/scripts/project_repo.py doctor` print a warning. To clear it, say «Set up a backup», or answer `no`.
 
+### Bringing your old Claude chats
+
+Say «Bring my old chats». Your agent gives you a text to paste in the Claude app, once in each project and once outside. Claude then searches its own chats and writes a summary of each: what you asked, what came of it, what was decided, what stayed open. You save the answer outside your vault, and a script takes it in. Your chats stay where they are.
+
+**What you get:** a note for each chat that Claude found, under `03-Resources/AI-Chats/`, with its link; Claude's memory of you; and your instructions. You see the list first and leave out what you want. Nothing is written before your yes, and if others can read your backup on GitHub, or nobody can tell, the script refuses.
+
+Know this before you say yes:
+
+- **It is a summary from a search, and not the chat.** Chats can be missing, and a summary can be wrong. The number of chats is Claude's own word: compare it with the list in the app.
+- **It needs a paid Claude plan** with «Search and reference chats» on. Incognito chats are never found.
+- **It was tried with Claude Code only,** not with Antigravity or another agent. Answers can differ from one account to another; the script then names the line that does not fit.
+- **A project's own memory.** The text for a project asks Claude for that project's memory only. This wording is untried, so read the memory before you say yes.
+- **The script takes out keys that it recognises, not every secret.** A password told in a sentence stays in.
+- **What was uploaded stays in the history** of your online copy, also when you delete the notes later. If you make that copy public one day, the notes are public too, and nothing warns you.
+- **In a team's vault everybody can read what you bring.** You are asked twice, and nothing is chosen at the start.
+- **In a company's account** the chats may belong to the company. Check that you may take this out.
+
+To take the notes out again, say «Take my old chats out». Notes that you changed stay.
+
+Not there yet: whole chats from the file that Claude exports, chats from ChatGPT and other services, and the files you uploaded.
+
 ## 6. Commit
 
 ```sh
