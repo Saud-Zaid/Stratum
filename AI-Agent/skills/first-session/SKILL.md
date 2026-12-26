@@ -29,10 +29,10 @@ The person may never have used a terminal. They type no command, unless git is m
 
 ## Ask the two questions
 
-4. **The first message.** Send the text of the next section as it stands, in the language of the person's own words. The sentence they pasted from the guide is English and does not count. When they wrote nothing else, send it in English and, below it, in the language of the system when that is another one. In a synced folder, «Your notes are only on this computer» is false: leave that sentence out and say what setup said about the place.
-5. **The answers.** Write each one in its place in `AI-Agent/owner.md`. «Default» is an answer and is written too: `none` for the name, which means that you use no name, and for the language the one the person writes in. When they gave a name and git's name in this folder is `Stratum user`, which setup filled in, set it to that name: `git config user.name "<name>"`. Then save a version. In a team's vault (`team mode: yes`) the answers go into `AI-Agent/owner.local.md`, as `AI-Agent/team-mode.md` says, and `owner.md` stays as it is.
-6. **The person skips the questions** and asks for something. Before that work, write `none` for the name and the language of their request, so that no «(ask)» is left. Then do what they asked. Do not ask again. After the work, say once what you assumed, and that «show my settings» changes it.
-7. **Ask nothing else** before the first note is saved: nothing about git, a backup, an upload or an install.
+4. **The first message.** Send the text of the next section as it stands, in the language of the person's own words. The sentence they pasted from the guide is English and does not count. When they wrote nothing else, send it in English and, below it, in the language of the system when that is another one. In a synced folder, «Your notes are only on this computer» is false: leave that sentence out and say what setup said about the place. With `team mode: yes` in `AI-Agent/owner.md`, make the changes under «In a team's vault» first.
+5. **The answers.** Write each one in its place in `AI-Agent/owner.md`. «Default» is an answer and is written too: `none` for the name, which means that you use no name, and for the language the one the person writes in. When they gave a name and git's name in this folder is `Stratum user`, which setup filled in, set it to that name: `git config user.name "<name>"`. Then save a version, in a team's vault only after the last question of this step. In a team's vault (`team mode: yes`) the answers go into `AI-Agent/owner.local.md`, as `AI-Agent/team-mode.md` says, and `owner.md` stays as it is. Of the lines there, fill only those that say «(ask)», and leave every answer that stands there as it is: the third answer as `github user`, `none` on «default». Only where `humanizer` says «(ask)», write `yes` without asking. There, settle `identity_check` before the version is saved: run `AI-Agent/vault-python AI-Agent/scripts/who_changed.py --identity`. If it finds nothing to mend, write `yes` and ask nothing. Otherwise write `no`, so that no answer is a no, and ask once, with the login that it names: «Should your versions carry your GitHub account @NAME?» If it names no login, ask without one and show the person what it prints about finding the address; their login and that address go into the printed commands first, in place of `your login` and `that address`. On a yes run the commands that it printed, then write `yes`, and write that login as `github user` too, in place of a `none` that only stands for «default».
+6. **The person skips the questions** and asks for something. Before that work, write `none` for the name and the language of their request, so that no «(ask)» is left; in a team's vault also `none` for `github user`, `yes` for `humanizer` and `no` for `identity_check`, without asking, each only where it says «(ask)». Then do what they asked. Do not ask again. After the work, say once what you assumed, and that «show my settings» changes it.
+7. **Ask nothing else** before the first note is saved: nothing about git, a backup, an upload or an install. The exceptions, in a team's vault, are the third question and the account question of step 5.
 
 ## The first message
 
@@ -44,6 +44,17 @@ The person may never have used a terminal. They type no command, unless git is m
 > Three things to know. Your notes are only on this computer: if it is lost, they are lost too, until you ask me to set up a backup. Once a day Stratum looks on GitHub for a new version; it sends nothing about your notes, and «stop the update check» ends it. And the AI service that runs me reads what I read while I work for you.
 >
 > Every other setting already has a safe value. «Show my settings» lists them.
+
+## In a team's vault
+
+The folder is a clone of the team's repository. Six things change in the first message:
+
+- «two quick questions» becomes «three quick questions».
+- «to either one» becomes «to any of them».
+- «Three things to know» becomes «Four things to know».
+- After question 2 comes: «3. What is your GitHub user name? (for example: sam. What you save goes up to a branch with that name. Default: I ask again before the first upload.)»
+- In place of the sentence that begins «Your notes are only on this computer» comes: «What you save goes up to your team's repository, where everyone in the team can read it; until it is uploaded, it is only on this computer.»
+- After that sentence comes: «When you merge a pull request on GitHub, it writes an address of your account into that version; the guide says how to keep yours private.»
 
 ## After the first note
 

@@ -240,7 +240,7 @@ try:
         _ships = HERE.parent.parent / ".gitignore"
     _new = _ships.read_text(encoding="utf-8")
     _old = "".join(x for x in _new.splitlines(keepends=True) if x.strip() != _line)
-    _mine = ["my-private/", "!.obsidian/plugins/mine/data.json"]
+    _mine = ["stratum-t75-own/", "!.obsidian/plugins/mine/data.json"]
     for _case, _from in (("with-a-base", _old.encode()), ("without-a-base", None)):
         _merged = U._lines_merge(_from, (_old + "\n".join(_mine) + "\n").encode(), _new.encode()).decode().splitlines()
         _repo = tmp()

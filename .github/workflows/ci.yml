@@ -219,7 +219,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        from: [v1.0.0-beta.12, v1.0.0-beta.13, v1.0.0-beta.14]
+        from: [v1.0.0-beta.13, v1.0.0-beta.14, v1.0.0-beta.15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

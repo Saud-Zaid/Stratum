@@ -86,13 +86,13 @@ def repo() -> tuple:
     return root, git(root, "rev-parse", "HEAD").strip()
 
 
-def cli(root: Path, *a: str) -> tuple:
+def cli(root: Path, *a: str, env: dict | None = None) -> tuple:
     r = subprocess.run(
         [sys.executable, str(HERE / "vault_move.py"), "--tree", str(root), *a],
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env=ENV,
+        env=env or ENV,
         check=False,
     )
     try:
@@ -168,6 +168,65 @@ ok("T10-intent-run-refused", rc == 2 and "intent runs" in rep.get("refused", "")
 rc, rep = cli(root, "--dry-run", OLD, "01-Projects/Proj12")
 ok("T11-existing-target-refused", rc == 2 and "already exists" in rep.get("refused", ""), rep)
 
+
+def who_moved(name: str, settings: dict, wanted: tuple, mode: str = "yes", **env: str) -> None:
+    """SHW-T95: in a team the two commits of a move carry the member's identity, or the tool's own where git has none.
+    In a vault of one person they carry the tool's own."""
+    root, _ = repo()
+    if mode:
+        (root / "AI-Agent/owner.md").write_text(f"- team mode: {mode}\n", encoding="utf-8")
+        git(root, "add", "-f", "AI-Agent/owner.md")
+        git(root, "commit", "-q", "-m", "the owner's settings")
+    home = Path(tempfile.mkdtemp(prefix="home-", dir=TOP))  # no identity from this computer's own git settings
+    for key, value in settings.items():
+        git(root, "config", key, value)
+    clean = {k: v for k, v in ENV.items() if k not in ("EMAIL", "XDG_CONFIG_HOME")}
+    clean |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    rc, rep = cli(root, "--commit", "--lessons-ack", "none: test fixture", OLD, NEW, env=clean | env)
+    got = git(root, "log", "-2", "--format=%an|%ae|%cn|%ce").split()
+    ok(f"T-who-moved-{name}", rc == 0 and got == ["|".join(wanted)] * 2, (rc, rep, got))
+
+
+TOOL, DEE = ("vault_move.py", "vault-move@localhost"), ("Dee", "77+dee-ash@users.noreply.github.com")
+who_moved("the-member", {"user.name": DEE[0], "user.email": DEE[1]}, DEE * 2)
+who_moved("the-member-alone", {"user.name": DEE[0], "user.email": DEE[1]}, TOOL * 2, mode="no")
+who_moved("the-member-without-the-line", {"user.name": DEE[0], "user.email": DEE[1]}, TOOL * 2, mode="")
+who_moved("nobody", {}, TOOL * 2)
+
+
+def who_moved_elsewhere(name: str, here: str, there: str, wanted: tuple) -> None:
+    """A move that starts from one vault's script, with --tree on another: the vault in which it moves decides."""
+    home = Path(tempfile.mkdtemp(prefix="other-", dir=TOP))
+    scripts = home / "AI-Agent/scripts"
+    scripts.mkdir(parents=True)
+    for file in HERE.glob("*.py"):
+        if not file.stem.endswith("-tests"):
+            shutil.copy(file, scripts)
+    (home / "AI-Agent/owner.md").write_text(f"- team mode: {here}\n", encoding="utf-8")
+    root, _ = repo()
+    (root / "AI-Agent/owner.md").write_text(f"- team mode: {there}\n", encoding="utf-8")
+    git(root, "config", "user.name", DEE[0])
+    git(root, "config", "user.email", DEE[1])
+    git(root, "add", "-f", "AI-Agent/owner.md")
+    git(root, "commit", "-q", "-m", "the owner's settings")
+    clean = ENV | {"PYTHONDONTWRITEBYTECODE": "1"}
+    ask = ["--tree", str(root), "--commit", "--lessons-ack", "none: test fixture", OLD, NEW]
+    r = subprocess.run([sys.executable, str(scripts / "vault_move.py"), *ask], env=clean, cwd=home,
+                       capture_output=True, text=True, encoding="utf-8", check=False)  # fmt: skip
+    got = git(root, "log", "-2", "--format=%an|%ae|%cn|%ce").split()
+    ok(f"T-who-moved-{name}", r.returncode == 0 and got == ["|".join(wanted)] * 2, (r, got))
+
+
+who_moved_elsewhere("from-a-persons-vault-in-a-teams", "no", "yes", DEE * 2)
+who_moved_elsewhere("from-a-teams-vault-in-a-persons", "yes", "no", TOOL * 2)
+who_moved("a-guess-from-the-computer", {}, TOOL * 2, EMAIL="guess@laptop.example.invalid")
+who_moved("a-name-alone", {"user.name": DEE[0]}, TOOL * 2, EMAIL="guess@laptop.example.invalid")
+who_moved("the-author-alone", {}, TOOL * 2, GIT_AUTHOR_NAME=DEE[0], GIT_AUTHOR_EMAIL=DEE[1],
+          EMAIL="guess@laptop.example.invalid")  # fmt: skip
+who_moved("the-author-alone-in-the-settings", {"author.name": DEE[0], "author.email": DEE[1]}, DEE + TOOL,
+          EMAIL="guess@laptop.example.invalid")  # fmt: skip
+
+root, base = repo()
 status0 = git(root, "status", "--porcelain")
 real_git = vm.git
 

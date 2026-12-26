@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.16] - 2026-12-26
+
+### Added
+- **In a team's vault you can ask who changed a note.** `who_changed.py <file>`, or «Who changed this note?» to your agent, lists the saved versions of a file: who, when, how many lines, and the message. It reads the history on your computer. A vault of one person is not asked anything new.
+- When a member joins, the first session asks three questions, among them the GitHub user name, and says that what is saved goes to the team's repository.
+- The agent also asks once, before the member's first saved version, whether the versions should carry their GitHub account. On a no, the versions saved on their computer carry none.
+
+### Fixed
+- In team mode a push to `member/none` or `member/(ask)` is refused: two members without a user name would have shared one branch.
+- The guide no longer says that every version carries the name git had on your computer: a merge made on GitHub carries your account's name and an address of the account.
+- The guide says what to do when GitHub refuses an upload with «GH007», and `who_changed.py --identity` prints the commands for it in a team's vault.
+
 ## [1.0.0-beta.15] - 2026-12-25
 
 ### Added
@@ -319,7 +331,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.15...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.16...HEAD
+[1.0.0-beta.16]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.15...v1.0.0-beta.16
 [1.0.0-beta.15]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...v1.0.0-beta.15
 [1.0.0-beta.14]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.13...v1.0.0-beta.14
 [1.0.0-beta.13]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.12...v1.0.0-beta.13

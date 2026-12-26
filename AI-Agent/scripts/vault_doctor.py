@@ -48,6 +48,10 @@ try:
     import privacy_local
 except (ImportError, SyntaxError):
     privacy_local = None
+try:
+    import who_changed
+except (ImportError, SyntaxError):
+    who_changed = None
 
 try:
     from vault_remotes import (
@@ -213,10 +217,10 @@ def missing_identity(root: Path) -> list[str]:
 
 
 def check_identity(root: Path, system: str) -> Finding | None:
-    """No name or no email for commits."""
+    """No name or no email for commits, or an identity that says nothing about the member's account."""
     missing = missing_identity(root)
     if not missing:
-        return None
+        return check_account(root, system)
     level = "warn" if has_commit(root) else "stop"
     lines = [git_line(root, system, f"config {key} {EXAMPLE_IDENTITY[key]}") for key in missing]
     what = " and no ".join(key.replace("user.", "") for key in missing)
@@ -225,6 +229,30 @@ def check_identity(root: Path, system: str) -> Finding | None:
         "if you do not want yours in the history."
     )
     return Finding("identity-missing", level, message, "; ".join(lines))
+
+
+def check_account(root: Path, system: str) -> Finding | None:
+    """What who_changed.py finds wrong with the identity in git, in a team's vault only. Its judgement asks no network
+    and starts no gh."""
+    if owner_settings is None:
+        return None  # it needs that script too, and check_owner names it
+    if not owner_settings.team_mode_on(root):
+        return None
+    if who_changed is None:
+        return unloadable(root, system, "identity-unread", "who_changed.py", "the name in your versions is")
+    fault = who_changed.identity_fault(root)
+    if not fault:
+        return None
+    message = f"{fault[0].upper()}{fault[1:]}. The command below says how to mend it, and changes nothing."
+    return Finding("identity-account", "warn", message, identity_line(root, system))
+
+
+def identity_line(root: Path, system: str) -> str:
+    """The command that says what git would record, from any folder."""
+    script = quote(root / "AI-Agent/scripts/who_changed.py", system)
+    if system == "windows":
+        return f"& {quote(root / '.venv/Scripts/python.exe', system)} {script} --identity"
+    return f"bash {quote(root / 'AI-Agent/vault-python', system)} {script} --identity"
 
 
 def check_origin(root: Path, system: str) -> Finding | None:
