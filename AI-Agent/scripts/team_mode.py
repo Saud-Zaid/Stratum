@@ -212,7 +212,8 @@ def _edit_gitignore(gi: Path) -> list[str]:
 
 def _push_lines(vault: Path) -> list[str]:
     """What the lead pushes after enable: the founding push while origin has no main, else the member push."""
-    member = f"  git push origin HEAD:member/{github_user(vault) or '<github user>'}"
+    user = github_user(vault)
+    member = f"  git push origin HEAD:member/{_member_name(vault, user) if user else '<github user>'}"
     member += "   (then open a pull request into main)"
     state = origin_main(vault)
     if state == "present":

@@ -24,7 +24,7 @@ Two test files were skipped on Linux and macOS, and three on Windows. Python's U
 | Windows on ARM | Does not work | The library `tiktoken` has no ready build for it. |
 | Phones | Does not work | Setup and the check at each save do not run there. You can read notes on a phone. |
 
-An update to 1.0.0-beta.16 from 1.0.0-beta.13, 1.0.0-beta.14 or 1.0.0-beta.15, and back again with its undo, is Tested on Linux and Windows before this release; the public run is linked on its release page. On macOS it is expected. An update from 1.0.0-beta.12 or older: expected.
+An update to 1.0.0-beta.17 from 1.0.0-beta.16, and back again with its undo, is Tested on Linux before this release. From 1.0.0-beta.15 or older, and on Windows and macOS, it is expected.
 
 ## Tools
 

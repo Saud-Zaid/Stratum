@@ -1536,6 +1536,18 @@ def c23_main() -> None:
     )
 
 
+def c23_exact_name() -> None:
+    v, bare = team_repo(mode="no", user="ann-lee")
+    mine(v, "push", "-q", "--no-verify", "origin", "HEAD:member/Ann-Lee")
+    mine(v, "fetch", "-q", "origin")
+    r = tm(v, "enable", "--lead", "ann-lee")
+    ok(
+        "C23d-enable-prints-the-member-branch-as-origin-spells-it",
+        "git push origin HEAD:member/Ann-Lee " in r.stdout and "member/ann-lee" not in r.stdout,
+        r.stdout,
+    )
+
+
 def c23_origin_gone() -> None:
     v, bare = team_repo(mode="no", user="(ask)", main=False)
     mine(v, "remote", "set-url", "origin", str(bare) + "-gone")
@@ -1705,6 +1717,7 @@ CASES = (
         c14,
         c14_user_stays,
         c23_main,
+        c23_exact_name,
         c23_origin_gone,
         c23_status_no_main,
         c23_status,

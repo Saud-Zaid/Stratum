@@ -23,6 +23,7 @@ files:
   - {path: AI-Agent/skills/humanizer/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/ida/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/json-canvas/SKILL.md, owner: owner, review_by: 2027-06-16}
+  - {path: AI-Agent/skills/move-chats/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/obsidian-bases/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/obsidian-cli/SKILL.md, owner: owner, review_by: 2027-06-16}
   - {path: AI-Agent/skills/obsidian-markdown/SKILL.md, owner: owner, review_by: 2027-06-16}

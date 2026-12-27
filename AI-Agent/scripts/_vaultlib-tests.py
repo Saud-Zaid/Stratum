@@ -746,6 +746,27 @@ finally:
     ok("T69-d7-lookalikes-are-not-findings", not L.scan_secrets("npm_install npm_config_cache dp.pt.js lin_api_docs") and not L.scan_secrets("pplx-style sgp_ in prose"))
     big = fam["npm-access-token"] + "\n" + "filler " * (L.ADAPTED_MAX_CHARS // 6) + "\n" + _tok("gh", "p_", AA(36))
     ok("T70-d7-a-text-over-the-cap-keeps-the-builtin-shapes-only", [k for k, _, _ in L.scan_secrets(big)] == ["pattern:2"] and len(big) > L.ADAPTED_MAX_CHARS)
+    # SHW-T132: find_secrets gives the place of every value that scan_secrets names, in a text of any length
+    def taken(t: str) -> set:
+        return {t[a:b] for a, b, _ in L.find_secrets(t)}
+
+    every = [*shapes.values(), *fam.values()]
+    lost = [v for v in every if not any(v in x or x in v for x in taken("key = " + v))]
+    ok("T132a-the-place-of-each-shape-that-scan-secrets-names",
+       not lost and all(L.scan_secrets("key = " + v) and min(map(len, taken(v))) > 15 for v in every), len(lost))
+    keyed = _tok("api", "_key = ", AA(24), "; tok", "en: ", HH(12), AA(16))
+    ok("T132b-two-values-on-one-line", taken(keyed) >= {AA(24), HH(12) + AA(16)}, len(taken(keyed)))
+    npm, edge = fam["npm-access-token"], L.FIND_PIECE - 20
+    long = "a " * (edge // 2) + npm + " b" * L.ADAPTED_MAX_CHARS + "\n" + fam["digitalocean-pat"] + " " + npm
+    ok("T132c-a-long-text-and-a-key-across-the-border-of-two-pieces",
+       [a for a, _, n in L.find_secrets(long) if n.startswith("npm")] == [edge, len(long) - len(npm)]
+       and fam["digitalocean-pat"] in taken(long) and not L.scan_secrets(long), [n for _, _, n in L.find_secrets(long)])
+    pem = _tok("-----BEGIN ", "PRIVATE KEY-----\n", (AA(64) + "\n") * 3)
+    ends = [(pem + _tok("-----END ", "PRIVATE KEY-----"), "\nafter"), (pem[:-1], "\nafter that, words")]
+    ok("T132d-a-private-key-is-taken-whole-with-its-end-line-or-without",
+       all(k in taken("before\n" + k + after) for k, after in ends))
+    ok("T132e-words-and-placeholders-are-left-alone",
+       not L.find_secrets("token: " + "a" * 28 + " npm_install your-api-key"))
     keep_file, keep_cache = L._SHAPES_FILE, L._SHAPES_CACHE
     try:
         L._SHAPES_FILE, L._SHAPES_CACHE = L._SHAPES_FILE.with_name("nope.json"), None

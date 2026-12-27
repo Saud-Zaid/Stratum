@@ -1071,6 +1071,41 @@ def scan_secrets(text: str, entropy: bool = True, hidden: bool = True, placehold
     return out
 
 
+FIND_PIECE = 100_000  # find_secrets reads the adapted shapes in pieces of this size, so that no text is too long
+FIND_OVERLAP = 5_000  # two pieces share this much, so that a key on the border stands whole in one of them
+_KEY_BLOCK_REST = re.compile(  # up to the END line; without one, the lines of base64 that follow
+    r"(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]*PRIVATE KEY-----"
+    r"|(?:[ \t]*\r?\n?[A-Za-z0-9+/=:,. \t-]*[A-Za-z0-9+/=]{16,}[ \t]*(?=\r?\n|$))*"
+)
+
+
+def find_secrets(text: str) -> list[tuple[int, int, str]]:
+    """Every value in `text` that scan_secrets would name, as (start, end, name), in order: for a caller that takes the
+    values out (chat_import.py). Unlike scan_secrets it gives the place, names each value on a line, and reads a text of
+    any length; a private key counts up to its END line. Two shapes can name one place. Hidden characters are not
+    looked for."""
+    found: set[tuple[int, int, str]] = set()
+    for pat, name in SECRET_PATTERNS:
+        for m in re.finditer(pat, text):
+            rest = _KEY_BLOCK_REST.match(text, m.end()) if name == "private key block" else None
+            found.add((m.start(), rest.end() if rest else m.end(), name))
+    low = text.lower()
+    shapes = [sh for sh in adapted_shapes() if not sh["kw"] or any(k in low for k in sh["kw"])]
+    for at in range(0, max(len(text) - FIND_OVERLAP, 1), FIND_PIECE - FIND_OVERLAP) if shapes else ():
+        piece = text[at:at + FIND_PIECE]
+        for sh in shapes:
+            for m in sh["rx"].finditer(piece):
+                g = 1 if m.groups() and m.group(1) else 0
+                if not sh["entropy"] or shannon_entropy(m.group(g)) >= sh["entropy"]:
+                    found.add((at + m.start(g), at + m.end(g), sh["id"].replace("-", " ")))
+    for m in _KEYED_VALUE.finditer(text):
+        v = m.group(2)
+        words = _PLACEHOLDER.search(m.group(0)) or v.replace(".", "").isalpha()
+        if not words and shannon_entropy(v) >= ENTROPY_MIN:
+            found.add((m.start(2), m.end(2), f"value of {m.group(1).lower()}"))
+    return sorted(found)
+
+
 # People data (AD13 D7, HS-03): local shapes, warn only, for the people folder (audit.people_dir(); the folder name and the Arabic
 # identity words come from _locale_ar, a release has English words only)
 _ID_CONTEXT = re.compile("(?i)(" + "|".join([*(re.escape(w) for w in locale_value("ID_CONTEXT_WORDS", ())), "national id", "iqama", "id number"]) + ")")

@@ -59,3 +59,9 @@ The folder is a clone of the team's repository. Six things change in the first m
 ## After the first note
 
 Say where the note is, that this version is saved, and the words that take it back: «Undo that».
+
+If `AI-Agent/skills/move-chats/` is there, run `AI-Agent/vault-python AI-Agent/scripts/chat_import.py offer`. On any answer but `offer`, say nothing about old chats. On `offer` it has written the line `- chat import: offered` into `AI-Agent/owner.md`, in a team's vault into the member's `AI-Agent/owner.local.md`, so that the offer never comes twice, also when the person says nothing to it. Save a version when the file is tracked. Then say, in their language:
+
+> Do you have old chats in the Claude app? Claude can search them and write down what each was about, and I put that into your vault. You see what comes before anything is written. Shall I show you how? If not now, say «bring my old chats» any time.
+
+In a team's vault add: «This is a team's vault: the others could read what you bring.» On a yes follow `AI-Agent/skills/move-chats/SKILL.md`. On a no write `no` in place of `offered`.

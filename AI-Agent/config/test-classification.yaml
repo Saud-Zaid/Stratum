@@ -386,6 +386,11 @@ stratum_core:
   lane: parallel
   t05_actions: []
   note: SHW-T95 - who changed a file, on small temporary repositories with invented people and a stub gh; no network.
+- path: AI-Agent/scripts/chat_import-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SHW-T132 - an invented pack of summaries, moved into temporary vaults with a real git; a home of its own, no network.
 - path: AI-Agent/scripts/setup_downloads-tests.py
   runner: direct
   lane: parallel

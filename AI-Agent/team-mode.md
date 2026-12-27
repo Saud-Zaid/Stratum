@@ -15,7 +15,7 @@ A personal key the file lacks reads «(ask)»; ask at the start of your reply an
 
 ## Push
 
-«Push without asking» covers only `member/<github user>` (lower case): commit, then `git push origin HEAD:member/<github user>`. While `github user` is `none` or «(ask)», ask for it first. Never push to `main` or `master`; the pre-push hook refuses it. Work reaches `main` through a pull request the member opens and merges.
+«Push without asking» covers only `member/<github user>`, spelled as on `origin`; if new, lower case: commit, then `git push origin HEAD:member/<github user>`. While `github user` is `none` or «(ask)», ask for it first. Never push to `main` or `master`; the pre-push hook refuses it. Work reaches `main` through a pull request the member opens and merges.
 
 ## Colleagues, rule files, conflicts, HALT
 

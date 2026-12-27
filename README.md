@@ -21,7 +21,7 @@ Are your notes all over the place, and are you wary of letting an AI near them? 
 
 **Try it with copies.** Your old notes stay where they are. The copies stay plain text files; to leave, copy them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or any editor; the agent needs neither.
 
-> **Beta.** `1.0.0-beta.16` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.17` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
@@ -95,7 +95,7 @@ On Windows run `.\setup.cmd --install-tools` instead (`setup.ps1` alone needs `p
 
 ## What is inside
 
-The note folders, `AGENTS.md` (the entry point for any agent), `AI-Agent/` (settings, rules, skills, schema and scripts). See the [user guide](03-Resources/Second-Brain-User-Guide.md).
+The note folders, `AGENTS.md` (the entry point for any agent), `AI-Agent/` (settings, rules, skills, schema and scripts). See the [user guide](03-Resources/Second-Brain-User-Guide.md). With a paid Claude plan, «Bring my old chats» adds Claude's summaries of them (not copies; some may be missing).
 
 [GETTING-STARTED.md](GETTING-STARTED.md) covers updates (section 8), template packs, code projects and teams (9 to 11).
 
@@ -122,7 +122,7 @@ By themselves:
 When you ask or agree:
 
 - setup downloads uv, Python, packages, a tokenizer file and plugins; an update, the release and packages;
-- a backup (it checks who can read it), a project clone and team mode use your repository;
+- a backup and bringing old chats (both check who can read it), a project clone and team mode use your repository;
 - a problem report and, in teams, `who_changed.py` may ask GitHub who you are; a report goes only on your yes;
 - [Jev](docs/jev.md), an optional second AI opinion, asks OpenRouter, only with your key.
 
@@ -132,9 +132,8 @@ Outside a team, your vault is copied online only after your yes to a backup, to 
 
 ## Getting help
 
-- **Questions and ideas:** open an [issue](https://github.com/Saud-Zaid/Stratum/issues/new/choose) with the *Idea* form, or start a [discussion](https://github.com/Saud-Zaid/Stratum/discussions).
+- **Questions and ideas:** open an [issue](https://github.com/Saud-Zaid/Stratum/issues/new/choose) with the *Idea* form.
 - **Something broke:** say «Report this problem to Stratum.» Your agent shows you the whole report. After your yes it sends it, or gives you a link. It becomes a public issue under your GitHub account.
-- **First steps:** [GETTING-STARTED.md](GETTING-STARTED.md) covers daily use.
 
 ## Contributing and security
 
