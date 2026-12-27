@@ -521,13 +521,18 @@ def _installed(repo: Path) -> dict[str, str]:
 
 
 def _installed_as(rel: str, data: bytes, installed: dict[str, str]) -> str | None:
-    """The path under which the install's manifest lists these bytes, for `rel` or for the file `rel` is the merge
-    base of; else None."""
-    if not installed:
+    """The path under which the install's manifest lists this text, for `rel` or for the file `rel` is the merge
+    base of; else None. An app that saves the file again may change its last newline, so the ends that `text_sha`
+    leaves out are tried too. The manifest holds hashes of whole files only."""
+    names = [n for n in (rel, rel.removeprefix(".vault-release/base/")) if n in installed]
+    if not names:
         return None
-    sha = hashlib.sha256(data).hexdigest()
-    names = (rel, rel.removeprefix(".vault-release/base/"))
-    return next((n for n in names if installed.get(n) == sha), None)
+    text = data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n").rstrip()
+    ends = [text, text + b"\n"]
+    ends += [e.replace(b"\n", b"\r\n") for e in ends]
+    forms = [data, *ends, *(codecs.BOM_UTF8 + e for e in ends)]
+    shas = [hashlib.sha256(form).hexdigest() for form in forms]
+    return next((n for n in names if installed[n] in shas), None)
 
 
 def _unreadable(error: OSError) -> None:

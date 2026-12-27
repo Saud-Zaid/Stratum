@@ -214,7 +214,9 @@ def t_check() -> None:
     ok("T06-what-does-not-fit-is-named", code == 0 and not [w for w in wanted if w not in text], text)
     code, moved = run("move", torn, "--yes")
     paths = list(notes(v))
-    ok("T07-a-place-cannot-lead-out", len(paths) == 4 and all("/Projects/x/2026-" in p for p in paths[:3]), paths)
+    chats = [p for p in paths if not p.endswith("/about.md")]
+    inside = all("/Projects/x/2026-" in p for p in chats)
+    ok("T07-a-place-cannot-lead-out", len(paths) == 4 and len(chats) == 3 and inside, paths)
     unfinished = run("check", pack("one.txt", SIX[0]))[1]
     ok("T08-an-answer-that-stopped", "it is not finished" in unfinished, unfinished)
     free = pack("free BROKENWORD.md", f"# MOONPLACE\ntoken: {GITHUB}\n")
@@ -486,14 +488,19 @@ def t_offer() -> None:
         v = vault(user)
         said = [run("offer")[1], run("offer")[1]]
         text = (v / rel).read_text("utf-8")
-        (v / rel).write_text(text.replace("chat import: offered", "chat import: no"), encoding="utf-8")
-        said.append(run("offer")[1])
-        ok(f"T80-one-offer-{rel}", said[0] == "offer\n" and said[1] == said[2] != "offer\n", said)
+        for word in ("no", "started"):
+            (v / rel).write_text(text.replace("chat import: offered", f"chat import: {word}"), encoding="utf-8")
+            said.append(run("offer")[1])
+        ok(f"T80-one-offer-{rel}", said[0] == "offer\n" and "offer\n" not in said[1:], said)
         ok(
             f"T81-the-other-settings-stay-{rel}",
             "- chat import: offered\n" in text and len(text.splitlines()) == 2,
             text,
         )
+    v = vault("sam")
+    with (v / "AI-Agent/owner.md").open("a", encoding="utf-8") as shared:
+        shared.write("- chat import: no\n")
+    ok("T91-a-line-in-the-shared-file-silences-nobody", run("offer")[1] == "offer\n")
 
 
 def main() -> int:

@@ -696,6 +696,19 @@ try:
     ship(d, "docs/page.md", page_bytes + b"!")
     label = "the-same-installed-file-with-one-byte-changed"
     both(d, "docs/page.md", "01-Projects/app/docs/page.md")
+    lines, bom = b"one\ntwo", b"\xef\xbb\xbf"
+    listed_as = {"newline": lines + b"\n", "bare": lines, "crlf": b"one\r\ntwo\r\n", "bom": bom + lines + b"\n"}
+    for name, listed in listed_as.items():
+        for end, now in {**listed_as, "more-newlines": lines + b"\n\n", "a-space": lines + b" "}.items():
+            d = installed({"docs/page.md": listed})
+            put(d, "01-Projects/app/docs/page.md", now)
+            ship(d, "docs/page.md", listed)
+            ok(f"W6-an-installed-file-listed-as-{name}-that-ends-as-{end}-gives-none", copies(d) == [], copies(d))
+    d = installed({"docs/page.md": lines + b"\n"})
+    put(d, "01-Projects/app/docs/page.md", b"one\ntwO")
+    ship(d, "docs/page.md", b"one\ntwO\n")
+    label = "an-installed-file-with-a-letter-and-its-end-changed"
+    both(d, "docs/page.md", "01-Projects/app/docs/page.md")
     own = (("docs/x.md", "01-Projects/note.md"),)
     d = work(same=own)
     ship(d, "docs/x.md")
@@ -886,7 +899,7 @@ try:
     ok("R08-the-dropped-skills-are-dropped", all(real["files"][p][0] == "drop" for p in real["files"] if p.startswith(("AI-Agent/skills/arch-", "AI-Agent/skills/card-forge", "AI-Agent/skills/club-radar", "AI-Agent/skills/contest-sprint")) and not p.startswith(E.OVERLAY)))
     _ov_skills = [p for p, (a, _, _) in real["files"].items()
                   if a == "overlay" and p.startswith("AI-Agent/skills/") and p.endswith("SKILL.md")]
-    ok("R09-the-nineteen-skills-ship-from-the-overlay", len(_ov_skills) == 19, len(_ov_skills))
+    ok("R09-the-twenty-skills-ship-from-the-overlay", len(_ov_skills) == 20, len(_ov_skills))
     ok("R10-secrets-and-local-state-never-ship", not [p for p, (a, _, _) in real["files"].items() if a != "drop" and any(x in p for x in ("workspace", "diagnostic.log", "mcp-tools-istefox/data.json", "vault-index.sqlite3", "askpass", ".trash"))
                                                       and a not in ("derive",)])
     # ---- the whole build, end to end (mother vault only)

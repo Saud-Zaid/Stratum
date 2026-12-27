@@ -60,6 +60,17 @@ def team_mode_on(root: Path | str) -> bool:
     return owner_word(root, "team mode", "no") == "yes"
 
 
+def own_file(root: Path | str) -> Path:
+    """The file that takes a person's own answer: owner.local.md in team mode, else owner.md."""
+    return Path(root) / (LOCAL if team_mode_on(root) else OWNER)
+
+
+def own_value(root: Path | str, key: str) -> str | None:
+    """As owner_value, but from own_file alone: in team mode a line in the shared owner.md is nobody's own answer."""
+    m = _pattern(key).search(_read(own_file(root)))
+    return m.group(1) if m else None
+
+
 def team_lead(root: Path | str) -> str:
     """The lead's GitHub user, lowered; '' when there is none."""
     v = (owner_value(root, "team lead") or "").strip("`").strip().lower()

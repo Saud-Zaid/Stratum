@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-## [1.0.0-beta.17] - 2026-12-26
+## [1.0.0-beta.17] - 2026-12-27
 
 ### Added
 - **Bring what your old Claude chats were about into your vault.** Say «Bring my old chats», and your agent gives you a text to paste in the Claude app. Claude searches its chats and writes a summary of each, with its memory and your instructions, and a script puts them into notes. You see the list first, and nothing is written before your yes.
@@ -12,6 +12,10 @@ All notable changes to this project are documented in this file. The format foll
 - These are summaries that Claude writes, not copies of the chats, and some may be missing. It needs a paid Claude plan with «Search and reference chats». It was tried with Claude Code only, not with Antigravity or another agent.
 - Not tried: the wording that asks a project for its own memory only, and the offer in the first session with a model.
 - Not there yet: whole chats from an export, ChatGPT and other services, and the files you uploaded.
+
+### Fixed
+- In a team's vault the agent, the guide and the printed command name your member branch as it is spelled on GitHub. Before, the text said lower case, and one person could get two branches, `member/Ann-Lee` and `member/ann-lee`.
+- The release build no longer stops on a file of an installed vault in which only the end changed, such as a plugin's settings that Obsidian saved without the last newline.
 
 ## [1.0.0-beta.16] - 2026-12-26
 

@@ -1040,11 +1040,11 @@ def clean(_args: argparse.Namespace) -> int:
 
 def offer(_args: argparse.Namespace) -> int:
     """Say once in the life of a vault, or of a member in a team's, that the offer is due, and note that it was made."""
-    file = L.VAULT / ("AI-Agent/owner.local.md" if owner_settings.team_mode_on(L.VAULT) else "AI-Agent/owner.md")
-    text = file.read_text("utf-8").rstrip("\n") if file.exists() else ""
-    if re.search(r"(?m)^- chat import\b.*:", text):
+    if owner_settings.own_value(L.VAULT, "chat import") is not None:
         print("no offer: the person was asked before")
         return 0
+    file = owner_settings.own_file(L.VAULT)
+    text = file.read_text("utf-8").rstrip("\n") if file.exists() else ""
     file.write_text(f"{text}\n- chat import: offered\n".lstrip("\n"), encoding="utf-8", newline="\n")
     print("offer")
     return 0
