@@ -850,7 +850,10 @@ def sentences(notes: list[Note], vault: Vault, where: list[str]) -> str:
 def commit(root: Path, paths: list[str], message: str) -> None:
     """Save these files, and no others, as one version through the hook."""
     dirty = {d[3:] for d in git(root, "status", "--porcelain", "-z", "-uall", "--no-renames").stdout.split("\0")}
-    data = "\0".join(sorted(dirty & set(paths)))
+    names = set(paths)
+    if git(root, "config", "--type=bool", "core.precomposeunicode").stdout.strip() == "true":
+        names |= {unicodedata.normalize("NFC", p) for p in paths}  # so git names a file on a Mac
+    data = "\0".join(sorted(dirty & names))
     if not data:
         return
     listing = ("--pathspec-from-file=-", "--pathspec-file-nul")

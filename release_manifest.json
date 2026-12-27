@@ -546,11 +546,11 @@
     },
     "AI-Agent/scripts/chat_import-tests.py": {
       "policy": "replace",
-      "sha256": "8d539f9512bada01efd01565a9084a4e2e4d42378a70a30cff6d039a52401c70"
+      "sha256": "e9103920239015979547e944fcc9dbd5c0557997a63b32a351c9f26bf5991d60"
     },
     "AI-Agent/scripts/chat_import.py": {
       "policy": "replace",
-      "sha256": "098c83ab515f13f8f07645e9f27afbd712402f870261303deca472b94100cdbb"
+      "sha256": "41609582c4d318b34a04671ae57324e168d10b1372b83708188a877ef112f54d"
     },
     "AI-Agent/scripts/ci_results-tests.py": {
       "policy": "replace",

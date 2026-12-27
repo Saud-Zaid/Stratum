@@ -10,11 +10,13 @@ import contextlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +32,9 @@ for var in [v for v in os.environ if v.startswith("GIT_")]:
 
 import chat_import as C  # after the home: nothing here may look into the real one
 
+CHATS = C.work_folder().parent  # asked of the script, since each system has its own; `use` clears it before every vault
+if not CHATS.is_relative_to(TMP):
+    sys.exit(f"stopped: {CHATS} is not in the home of this test, and would be deleted")
 SHIPPED = Path(__file__).resolve().parents[2]
 R = []
 
@@ -167,7 +172,7 @@ def vault(user: str = "") -> Path:
 
 def use(v: Path) -> None:
     C.L.VAULT = v
-    shutil.rmtree(TMP / "home/stratum-chats", ignore_errors=True)
+    shutil.rmtree(CHATS, ignore_errors=True)
 
 
 def notes(v: Path) -> dict[str, str]:
@@ -199,7 +204,7 @@ def t_check() -> None:
     ok("T03-nothing-is-written", code == 0 and not (v / C.HOME).exists() and not g(v, "status", "--short"), text)
     for want in ("place 1: chats 6\n", "6 = to write 6", "not reached 1", "No. 2, change it", "npm access token 1"):
         ok(f"T04-check-says-{want}", want in text, text)
-    shown = next((TMP / "home/stratum-chats").rglob("list.html")).read_text("utf-8")
+    shown = next(CHATS.rglob("list.html")).read_text("utf-8")
     ok("T05-the-page-has-the-titles-and-no-key", "Untitled" in shown and not [s for s in SECRETS if s in shown])
     bad = [
         part(1, chat("Good WALRUS", link(8), "2026-01-01"), "STRAYWORD\n", place="../x"),
@@ -357,12 +362,11 @@ def t_stops_and_choices() -> None:
     run("check", larger, "--take", "1-7")
     code, text = run("move", larger, "--yes")
     ok("T45-the-persons-word-takes-them-in", "written 3 " in text, text)
-    work = TMP / "home/stratum-chats"
     if os.name != "nt":
-        modes = {oct(p.stat().st_mode & 0o777) for p in work.rglob("*")}
+        modes = {oct(p.stat().st_mode & 0o777) for p in CHATS.rglob("*")}
         ok("T46-the-working-files-are-the-users-alone", modes == {"0o700", "0o600"}, modes)
     run("clean")
-    ok("T47-clean-leaves-nothing", not list(work.iterdir()))
+    ok("T47-clean-leaves-nothing", not list(CHATS.iterdir()))
     (v / ".git/stratum-chat-import.json").unlink()
     code, text = run("check", WHOLE)
     ok("T48-without-the-kept-list-nothing-is-ticked", "does not know" in text and "to write 0" in text, text)
@@ -480,6 +484,51 @@ def t_names() -> None:
         text,
     )
     ok("T90-a-chat-without-a-name", sum("# A chat without a name\n" in t for t in notes(v).values()) == 1, text)
+
+
+def git_of_a_mac(root: Path, *args: str, data: str | None = None) -> subprocess.CompletedProcess:
+    """Git as it is on a Mac: it names a file in composed letters, also where the disk holds them apart."""
+    r = GIT(root, *args, data=data and unicodedata.normalize("NFD", data))
+    r.stdout = "true\n" if args[0] == "config" else unicodedata.normalize("NFC", r.stdout)
+    return r
+
+
+GIT = C.git
+
+
+def t_letters() -> None:
+    """A note that the person moved to a folder whose name the disk holds in letters taken apart, as a Mac may."""
+    apart, real = "02-Areas/Fu\u0308r mich/note.md", platform.system() == "Darwin"  # there the true git is asked
+
+    def moved() -> Path:
+        v = vault()
+        run("move", WHOLE, "--yes")
+        (v / apart).parent.mkdir()
+        os.replace(v / next(p for p in notes(v) if not p.endswith("/about.md")), v / apart)
+        save(v)
+        return v
+
+    v = moved()
+    code, text = run("undo", "--yes", git=GIT if real else git_of_a_mac)
+    gone = not notes(v) and not (v / apart).exists() and not g(v, "status", "--short")
+    ok("T92-undo-saves-that-too", code == 0 and gone, (code, text, tree(v)))
+    for before in () if real else ("", "saved\n"):  # a Mac holds one file of the two names
+        v = moved()
+        twin = v / unicodedata.normalize("NFC", apart)
+        twin.parent.mkdir()
+        if before:
+            twin.write_text(before, encoding="utf-8")
+            save(v)
+        twin.write_text("mine\n", encoding="utf-8")
+        code, text = run("undo", "--yes")
+        left = g(v, "-c", "core.quotepath=off", "status", "--porcelain", "-uall").split(" ", 1)
+        kept = twin.read_text("utf-8") == "mine\n" and left[1:] == [f'"{twin.relative_to(v).as_posix()}"']
+        said = (code, text, left, (v / apart).exists())
+        ok(
+            f"T93-a-twin-of-the-person-is-left-{'changed' if before else 'new'}",
+            kept and not said[3] and code == 0,
+            said,
+        )
 
 
 def t_offer() -> None:
