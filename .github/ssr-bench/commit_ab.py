@@ -144,6 +144,25 @@ def machine(vault: Path) -> dict:
     return found
 
 
+UPDATERS = "TiWorker,TrustedInstaller,MsMpEng,MpSigStub,UpdatePlatform*,svchost,taskhostw"
+LIMIT = 0.10  # CPU seconds of the updaters per second of wall time; their rest level is about 0.02
+
+
+def updaters() -> tuple[float, float]:
+    """(clock, CPU seconds used so far by the machine's own update processes). Windows only; no setting changed."""
+    if os.name != "nt":
+        return time.monotonic(), 0.0
+    command = f"(Get-Process -Name {UPDATERS} -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum"
+    out = subprocess.run(["pwsh", "-NoProfile", "-Command", command], capture_output=True, text=True).stdout
+    used = float(out.strip().replace(",", "."))  # no reading is an error, never a quiet machine
+    return time.monotonic(), used
+
+
+def rate(before: tuple[float, float], after: tuple[float, float]) -> float:
+    """The updaters' CPU per second between two readings."""
+    return (after[1] - before[1]) / (after[0] - before[0])
+
+
 def run_arms(o: argparse.Namespace) -> int:
     """Build the arms, run the rounds, judge the pairs."""
     work = Path(o.work).resolve()
@@ -157,27 +176,36 @@ def run_arms(o: argparse.Namespace) -> int:
     names = list(arms)
     times: dict = {n: [] for n in names}
     texts: dict = {n: [] for n in names}
-    seen: dict = {n: [] for n in names}
-    starts: dict = {n: [] for n in names}
-    for number in range(o.warmup + o.runs):
-        shift = number % len(names)
-        for name in names[shift:] + names[:shift]:
-            started = time.time()
-            seconds, text = commit(arms[name], env, number)
-            if number >= o.warmup:
+    dirty: list = []
+    number = kept = 0
+    while kept < o.warmup + o.runs:
+        shift = kept % len(names)
+        before = updaters()
+        got = {name: commit(arms[name], env, number) for name in names[shift:] + names[:shift]}
+        used = rate(before, updaters())
+        number += 1
+        if used > LIMIT:  # decided by the updaters' CPU alone, never by the timing
+            dirty.append(round(used, 2))
+            if len(dirty) > 60:
+                raise SystemExit(f"the machine never settled: {dirty}")
+            while True:
+                first = updaters()
+                time.sleep(10)
+                if rate(first, updaters()) <= LIMIT:
+                    break
+            continue
+        if kept >= o.warmup:
+            for name, (seconds, text) in got.items():
                 times[name].append(seconds)
                 texts[name].append(text)
-                starts[name].append(started)
-            objects = arms[name] / ".git" / "objects"  # outside the timed part
-            seen[name].append([number, sum(1 for _ in objects.glob("??/*")), sum(1 for _ in objects.glob("pack/*.pack"))])
+        kept += 1
     result = {
         "machine": machine(arms[names[0]]),
         "runs": o.runs,
         "warmup": o.warmup,
         "arms": {n: summary(times[n]) for n in names},
         "pairs": {},
-        "objects_after_round": seen,
-        "started": starts,
+        "rounds_thrown_out": dirty,
     }
     for pair in o.pair:
         a, b = pair.split(":")
@@ -191,6 +219,7 @@ def run_arms(o: argparse.Namespace) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     g.write(out, json.dumps(result, indent=1) + "\n")
     print(json.dumps(result["machine"]))
+    print(f"rounds thrown out: {len(dirty)} {dirty}")
     for name in names:
         row = result["arms"][name]
         print(f"{name}: median {row['median_ms']} ms IQR {row['iqr_ms']} n={row['n']} CV {row['cv']:.1%}")

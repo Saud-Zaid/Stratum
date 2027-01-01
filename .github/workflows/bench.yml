@@ -27,16 +27,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1 | Tee-Object out\quiet.txt
-          $s = Start-Process pwsh -PassThru -ArgumentList "-NoProfile","-File","$PWD\harness\.github\ssr-bench\sample.ps1","$PWD\out\procs.csv"
           python harness\.github\ssr-bench\commit_ab.py run --arm base=base --arm r1=r1 --arm new=new --floor floor=new `
             --pair base:floor --pair new:floor `
             --work "$env:RUNNER_TEMP\ab" --out out\commit-ab.json --runs 30
-          $code = $LASTEXITCODE
-          Stop-Process -Id $s.Id -Force
-          exit $code
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: diag-${{ matrix.leg }}
+          name: clean-${{ matrix.leg }}
           path: out/
           if-no-files-found: error
