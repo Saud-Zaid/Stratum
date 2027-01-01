@@ -23,6 +23,19 @@ elif [ -x .venv/Scripts/python.exe ]; then
 else
   PY=AI-Agent/vault-python
 fi
+# stratum: the fast path
+# beta.18: one Python process runs the steps below. It answers 10 only after the last of them passed, and 3 to refuse.
+# 4: this hook or its library is not the release's own text, so nothing was run. Any other answer, 0 too: it broke.
+# After 4 or a break the steps below run one by one. A check of your own goes ABOVE this block; a change from here to
+# the end of the file, or in stratum-hooklib.sh, still counts, and makes every commit take the slower way.
+if [ -f AI-Agent/scripts/hook_run.py ]; then
+  "$PY" AI-Agent/scripts/hook_run.py commit-msg "$HOOKDIR" "$1"
+  rc=$?
+  [ "$rc" -eq 10 ] && exit 0
+  [ "$rc" -eq 3 ] && exit 1
+  [ "$rc" -eq 4 ] || echo "warning: AI-Agent/scripts/hook_run.py failed (exit $rc); the checks run one by one." >&2
+fi
+# stratum: the steps one by one
 stratum_privacy commit "$PY" AI-Agent/scripts/privacy_local.py message "$1" || exit 1
 # A message that names an AI tool as co-author is refused (SHW-T44). An older library beside this hook has no such step.
 if command -v stratum_rules >/dev/null 2>&1; then

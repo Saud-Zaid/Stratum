@@ -311,9 +311,12 @@ class Lost(NamedTuple):
 # ---- git and text --------------------------------------------------------------------------------------------------
 def git_bytes(root: Path, *args: str, data: bytes | None = None, env: dict | None = None, may: int = 0) -> bytes:
     """git's output, run in the vault. A hook's own GIT_* variables stay, so the index of the commit is the one that
-    is read and changed. An exit code over `may` raises."""
+    is read and changed. An exit code over `may` raises. In the commit hooks' runner, a repeated question is answered
+    from git_memo, which is never imported here: a vault with old and new files must not fail on a missing one."""
     cmd = ["git", "-C", str(root), "-c", "core.quotepath=off", *args]
-    done = subprocess.run(cmd, input=data, capture_output=True, env=env, check=False)
+    memo = sys.modules.get("git_memo")
+    run = memo.run if memo else subprocess.run
+    done = run(cmd, input=data, capture_output=True, env=env, check=False)
     if done.returncode > may or done.returncode < 0:
         lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise Refused(f"git {args[0]} failed: {lines[0] if lines else done.returncode}")

@@ -402,6 +402,11 @@ stratum_core:
   parts: 2
   t05_actions: []
   note: SHW-T05 - local notes and files through the real member hooks, in temporary vaults with bare remotes; no network.
+- path: AI-Agent/scripts/hook_run-tests.py
+  runner: direct
+  lane: parallel
+  t05_actions: []
+  note: SSR-T01 - the one runner of the commit hooks against the chain of steps, in temporary copies of a vault built from the release's own files; no network.
 - path: AI-Agent/scripts/large_attachments-tests.py
   runner: direct
   lane: parallel

@@ -37,12 +37,12 @@
     ".githooks/commit-msg": {
       "mode": "755",
       "policy": "replace",
-      "sha256": "0241bf29502befb3d19bbf72edae0636c295ee1a395fae142a8abb754861a484"
+      "sha256": "0e3102f714354450d11626bb0261db8ea66395eb125a068a38574b0b2bab9151"
     },
     ".githooks/pre-commit": {
       "mode": "755",
       "policy": "replace",
-      "sha256": "00ac132cbed66ec8ccf62235be0d94adf1d56dcd3b4656e66db8e88846b81ac6"
+      "sha256": "84ae54d35f6d4d5b3d49a42779ae4458d30b09197034b4cb47f6119153c6c0f5"
     },
     ".githooks/pre-push": {
       "mode": "755",
@@ -225,7 +225,7 @@
     },
     "03-Resources/Live-Agent-Architecture.md": {
       "policy": "merge",
-      "sha256": "1b4d80e1b45702bbc4215e2078d1a25c2381349f5bedcb538b2503df547ccbbe"
+      "sha256": "9afea4c4074a0edb395a4a4fa7d4a89292b31193e8c6d35c02b649853ebe67a3"
     },
     "03-Resources/Second-Brain-User-Guide.md": {
       "policy": "merge",
@@ -317,7 +317,7 @@
     },
     "AI-Agent/config/test-classification.yaml": {
       "policy": "replace",
-      "sha256": "7aee323cae00aea6e305dc6de7f096e6648e3358aae2618c303a5c685b3de0a4"
+      "sha256": "844bed1e014aab005ec705ccfa1e59e74f232694e0ea72e4445086889cdb1467"
     },
     "AI-Agent/contracts/decision-log-v1.0.0.json": {
       "policy": "replace",
@@ -382,7 +382,7 @@
     },
     "AI-Agent/schema/consumer-map.yaml": {
       "policy": "replace",
-      "sha256": "9e5490bb4ff740adc604005bc06fc35ba836e5cc4b937a7a1152106d3a2c5375"
+      "sha256": "d3909c6343a29b67453f281f84c68e04e9616cf478c46fdbaad835b0bf950f3b"
     },
     "AI-Agent/schema/contract-tests.py": {
       "policy": "replace",
@@ -672,6 +672,10 @@
       "policy": "replace",
       "sha256": "d1d81c920408309de22f1c5abb6dbb71c3c61f9652c6586e10c50cc883e99cf8"
     },
+    "AI-Agent/scripts/git_memo.py": {
+      "policy": "replace",
+      "sha256": "ba372e5103a394cb5124fdc400da614dd3db06bbf55b65aef961885122d52de0"
+    },
     "AI-Agent/scripts/git_rules-tests.py": {
       "policy": "replace",
       "sha256": "73569119ab741f619b5d47003a9d44249b26b823bc4c3b3113dde194efb5bb7a"
@@ -687,6 +691,14 @@
     "AI-Agent/scripts/harness.py": {
       "policy": "replace",
       "sha256": "6bf51f9c71ea4ed49ba47e421636835e7325961169f0213ded80adb6862db2e3"
+    },
+    "AI-Agent/scripts/hook_run-tests.py": {
+      "policy": "replace",
+      "sha256": "38183e36e8058dfbe0a07cf8293b2cb7806471f039b919589316e6771845afd6"
+    },
+    "AI-Agent/scripts/hook_run.py": {
+      "policy": "replace",
+      "sha256": "d70a491093503b11bb25af3b5de3356a1644e785b800143913b797eea0b879e5"
     },
     "AI-Agent/scripts/install_plugins-tests.py": {
       "policy": "replace",
@@ -782,7 +794,7 @@
     },
     "AI-Agent/scripts/privacy_local.py": {
       "policy": "replace",
-      "sha256": "c5213b2e5f7570c5643fc28baa83953674e2f4eb9b65f55626576f9a39b1bc15"
+      "sha256": "ebe8160b3fc523424569e90fc1cda105a882b1f75be601ffc6fcfeb6ae537eef"
     },
     "AI-Agent/scripts/progress_check-tests.py": {
       "policy": "replace",
