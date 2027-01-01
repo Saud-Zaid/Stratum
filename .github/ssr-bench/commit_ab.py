@@ -39,6 +39,9 @@ def build(tree: Path, work: Path, name: str, env: dict, plugins: Path | None, fl
     g.must(["git", "commit", "-q", "-m", "area"], vault, env)
     if floor:
         g.must([sys.executable, str(HERE / "floor_proto.py"), str(vault), "F,M,Y"], vault, env)
+    if os.environ.get("SSR_NOMAINT"):  # diagnosis only: a throwaway vault
+        g.must(["git", "config", "maintenance.auto", "false"], vault, env)
+        g.must(["git", "config", "gc.auto", "0"], vault, env)
     return vault
 
 
@@ -154,6 +157,7 @@ def run_arms(o: argparse.Namespace) -> int:
     names = list(arms)
     times: dict = {n: [] for n in names}
     texts: dict = {n: [] for n in names}
+    seen: dict = {n: [] for n in names}
     for number in range(o.warmup + o.runs):
         shift = number % len(names)
         for name in names[shift:] + names[:shift]:
@@ -161,12 +165,15 @@ def run_arms(o: argparse.Namespace) -> int:
             if number >= o.warmup:
                 times[name].append(seconds)
                 texts[name].append(text)
+            objects = arms[name] / ".git" / "objects"  # outside the timed part
+            seen[name].append([number, sum(1 for _ in objects.glob("??/*")), sum(1 for _ in objects.glob("pack/*.pack"))])
     result = {
         "machine": machine(arms[names[0]]),
         "runs": o.runs,
         "warmup": o.warmup,
         "arms": {n: summary(times[n]) for n in names},
         "pairs": {},
+        "objects_after_round": seen,
     }
     for pair in o.pair:
         a, b = pair.split(":")
