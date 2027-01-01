@@ -88,6 +88,8 @@ def note(title: str = "Note", body: str = "Text.", extra: str = "") -> str:
 class Twin:
     """One copy of the base vault with a hooks folder of its own."""
 
+    tmp = TMP  # the folder of this run, which Git Bash on Windows knows as /tmp/<name>
+
     def __init__(self, top: Path) -> None:
         self.top, self.root, self.hooks = top, top / "v", top / "hooks"
         self.trace = top / "trace.txt"
@@ -177,6 +179,9 @@ class Twin:
         drive = re.match(r"([A-Za-z]):/(.*)", self.top.as_posix())
         if drive:  # Git Bash writes C:/x as /c/x; a token of its own, so that the two forms still differ
             text = text.replace(f"/{drive[1].lower()}/{drive[2]}", "<TWIN-SH>")
+            if self.top.is_relative_to(self.tmp):  # under the temporary folder Git Bash writes /tmp/... instead
+                rel = self.top.relative_to(self.tmp).as_posix()
+                text = text.replace(f"/tmp/{self.tmp.name}/{rel}", "<TWIN-TMP>")
         text = re.sub(r"(?m)^CACHE.*$", "CACHE <...>", text)
         # equal scores come in no fixed order; the CR of a Windows line end stays at the end of the line
         text = re.sub(r"(?m)^PRIORITY ([^\r\n]*)", lambda m: "PRIORITY " + " | ".join(sorted(m[1].split(" | "))), text)
@@ -189,6 +194,7 @@ def c_normaliser() -> None:
     """`clean` on what Windows prints: CR LF, equal scores in any order, and the shell's name of a folder."""
     t = object.__new__(Twin)
     t.top = PureWindowsPath("C:/Users/runner/twin/a")
+    t.tmp = PureWindowsPath("C:/Users/runner")
     one, two = "PRIORITY a (2) | b (2)\r\nnext\r\n", "PRIORITY b (2) | a (2)\r\nnext\r\n"
     ok("normaliser-equal-scores", t.clean(one) == t.clean(two), (t.clean(one), t.clean(two)))
     lost = two.replace("\r\n", "\n", 1)
@@ -200,6 +206,12 @@ def c_normaliser() -> None:
     ok("normaliser-two-forms-differ", win == "<TWIN>/v" and sh != win, (sh, win))
     other = t.clean("/c/Users/runner/twin/b/v")
     ok("normaliser-other-folder-stays", other == "/c/Users/runner/twin/b/v", other)
+    # Git Bash mounts the temporary folder as /tmp, and then writes a folder under it that way
+    tmp = t.clean("/tmp/runner/twin/a/v")
+    ok("normaliser-temp-folder", tmp == "<TWIN-TMP>/v", tmp)
+    ok("normaliser-temp-form-differs", tmp not in (sh, win), (tmp, sh, win))
+    other = t.clean("/tmp/runner/twin/b/v")
+    ok("normaliser-other-temp-folder-stays", other == "/tmp/runner/twin/b/v", other)
 
 
 def without_block(text: str) -> str:

@@ -4679,8 +4679,9 @@ def both_ways(v: Vault, text: str | None, at: Path | None = None) -> list:
         file.unlink(missing_ok=True)
         if text is not None:
             file.write_text(text, encoding="utf-8")
+        before = file.read_bytes() if file.exists() else None  # with this system's line ends
         r = run([sys.executable, FILE, *form, "message", file], v.root, VAULT=str(at or v.root))
-        found.append((r.returncode, r.stdout, r.stderr, file.read_bytes() if file.exists() else None))
+        found.append((r.returncode, r.stdout, r.stderr, file.read_bytes() if file.exists() else None, before))
     return found
 
 
@@ -4701,7 +4702,7 @@ def c80_the_short_message_form_does_what_the_long_one_does() -> None:
     ok("80-a-missing-file-as-the-long-way", short == long and short[0] == 1, (short, long))
     (v.root / ".git/stratum-local/state.json").write_text("{", encoding="utf-8")
     short, long = both_ways(v, said)
-    refused = short[0] == 1 and short[3] == said.encode()
+    refused = short[0] == 1 and short[3] == short[4]  # the file as it was written, byte for byte
     ok("80-a-damaged-list-as-the-long-way", short == long and refused, (short, long))
 
 

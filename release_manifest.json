@@ -694,7 +694,7 @@
     },
     "AI-Agent/scripts/hook_run-tests.py": {
       "policy": "replace",
-      "sha256": "779773140db94bce92ad1cc3ec5a1f2f338ae2e41f7de64de7387b4bef1af64d"
+      "sha256": "57455b806bcc8d3b0a66fc0fb4be5402d09ef0605bdb949596b704d838e91bb5"
     },
     "AI-Agent/scripts/hook_run.py": {
       "policy": "replace",
@@ -790,7 +790,7 @@
     },
     "AI-Agent/scripts/privacy_local-tests.py": {
       "policy": "replace",
-      "sha256": "82dea65f97492ada6331673963cfb985876df886134c3fed218ae366611d19b2"
+      "sha256": "cfe57a192211c5e0fdc3e819595b28c4fc6cbeb5fd5e39d3992976d6a931e545"
     },
     "AI-Agent/scripts/privacy_local.py": {
       "policy": "replace",
