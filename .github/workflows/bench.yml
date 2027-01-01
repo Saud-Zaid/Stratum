@@ -12,15 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {leg: 1, nomaint: ""}
-          - {leg: 2, nomaint: ""}
-          - {leg: 3, nomaint: ""}
-          - {leg: 4, nomaint: ""}
-          - {leg: 5, nomaint: ""}
-          - {leg: 6, nomaint: "1"}
-          - {leg: 7, nomaint: "1"}
-          - {leg: 8, nomaint: "1"}
+        leg: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
         with: {path: harness}
@@ -32,15 +24,18 @@ jobs:
         with: {repository: Saud-Zaid/Stratum, ref: b31e39050234d49ba801e809e343e581e871aab6, path: new}
       - uses: astral-sh/setup-uv@v7
       - name: One-note commits in rotation
-        env:
-          SSR_NOMAINT: ${{ matrix.nomaint }}
         run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $s = Start-Process pwsh -PassThru -ArgumentList "-NoProfile","-File","$PWD\harness\.github\ssr-bench\sample.ps1","$PWD\out\procs.csv"
           python harness\.github\ssr-bench\commit_ab.py run --arm base=base --arm r1=r1 --arm new=new --floor floor=new `
             --pair base:floor --pair new:floor `
             --work "$env:RUNNER_TEMP\ab" --out out\commit-ab.json --runs 30
+          $code = $LASTEXITCODE
+          Stop-Process -Id $s.Id -Force
+          exit $code
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: floor-${{ matrix.leg }}-${{ matrix.nomaint == '1' && 'nomaint' || 'asis' }}
+          name: diag-${{ matrix.leg }}
           path: out/
           if-no-files-found: error

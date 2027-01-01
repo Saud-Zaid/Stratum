@@ -158,13 +158,16 @@ def run_arms(o: argparse.Namespace) -> int:
     times: dict = {n: [] for n in names}
     texts: dict = {n: [] for n in names}
     seen: dict = {n: [] for n in names}
+    starts: dict = {n: [] for n in names}
     for number in range(o.warmup + o.runs):
         shift = number % len(names)
         for name in names[shift:] + names[:shift]:
+            started = time.time()
             seconds, text = commit(arms[name], env, number)
             if number >= o.warmup:
                 times[name].append(seconds)
                 texts[name].append(text)
+                starts[name].append(started)
             objects = arms[name] / ".git" / "objects"  # outside the timed part
             seen[name].append([number, sum(1 for _ in objects.glob("??/*")), sum(1 for _ in objects.glob("pack/*.pack"))])
     result = {
@@ -174,6 +177,7 @@ def run_arms(o: argparse.Namespace) -> int:
         "arms": {n: summary(times[n]) for n in names},
         "pairs": {},
         "objects_after_round": seen,
+        "started": starts,
     }
     for pair in o.pair:
         a, b = pair.split(":")
