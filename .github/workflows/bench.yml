@@ -26,6 +26,7 @@ jobs:
       - name: One-note commits in rotation
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
+          pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1 | Tee-Object out\quiet.txt
           $s = Start-Process pwsh -PassThru -ArgumentList "-NoProfile","-File","$PWD\harness\.github\ssr-bench\sample.ps1","$PWD\out\procs.csv"
           python harness\.github\ssr-bench\commit_ab.py run --arm base=base --arm r1=r1 --arm new=new --floor floor=new `
             --pair base:floor --pair new:floor `
