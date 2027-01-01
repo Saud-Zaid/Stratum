@@ -214,7 +214,8 @@ jobs:
           if-no-files-found: error
 
   commit-ab:
-    timeout-minutes: 35
+    # both instruments on one machine, so one CPU judges the gate; each wait for quiet may take 15 minutes
+    timeout-minutes: 70
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
@@ -251,44 +252,18 @@ jobs:
           python harness\.github\ssr-bench\commit_ab.py run --arm base=base --arm r1=r1 --arm prev=prev --arm new=new `
             --floor floor=prev --pair base:new --pair r1:prev --pair prev:new --pair base:floor --pair new:floor `
             --work "$env:RUNNER_TEMP\ab" --out out\commit-ab.json --runs 30
-      - uses: actions/upload-artifact@v7
+      - name: Wait for a quiet machine again
         if: ${{ !cancelled() }}
-        with:
-          name: ssr-commit-ab
-          path: out/
-          if-no-files-found: error
-
-  bench-commit:
-    timeout-minutes: 35
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ..\harness\.github\ssr-bench\ci_verdict.py mark --job bench-commit --out ..\out
-      - name: Wait for a quiet machine
         run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
       - name: The one-note commit of both trees with bench.py
+        if: ${{ !cancelled() }}
         run: |
           python harness\.github\ssr-bench\bench.py --one-note --tree new --against base `
             --work "$env:RUNNER_TEMP\bc" --out out\bench-commit.json --runs 15
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-bench-commit
+          name: ssr-commit-ab
           path: out/
           if-no-files-found: error
 
@@ -422,7 +397,7 @@ jobs:
           if-no-files-found: error
 
   verdict:
-    needs: [profile, control, suites, commit-ab, bench-commit, golden, bench, update]
+    needs: [profile, control, suites, commit-ab, golden, bench, update]
     if: ${{ always() }}
     timeout-minutes: 35
     runs-on: ubuntu-latest

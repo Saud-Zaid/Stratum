@@ -23,8 +23,8 @@ import sys
 from pathlib import Path
 
 JOBS = {
-    "quick": ("profile", "control", "suites", "commit-ab", "bench-commit"),
-    "full": ("profile", "control", "suites", "commit-ab", "bench-commit", "golden", "bench", "update"),
+    "quick": ("profile", "control", "suites", "commit-ab"),
+    "full": ("profile", "control", "suites", "commit-ab", "golden", "bench", "update"),
 }
 # the merge gate (owner, 2027-01-01): the one-note commit on Windows, on both instruments
 GATE_MS = 1150
@@ -188,7 +188,7 @@ def commit_faults(round_: str, results: list) -> tuple[list, str]:
 def timings(folder: Path) -> tuple[list, list, list, list]:
     """(lines to print, faults of the run, misses of the gate, reasons it was not judged), from both instruments.
 
-    Each instrument ran on its own machine. Its median is judged only on GATE_CPU; elsewhere it is reported."""
+    Both run in the job commit-ab, on one machine. Each file names its CPU, and a median is judged only on GATE_CPU."""
     lines, faults, misses, unjudged = [], [], [], []
     for name, instrument in TIMINGS.items():
         found = sorted(folder.rglob(name))
