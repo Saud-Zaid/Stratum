@@ -1,0 +1,55 @@
+name: ssr-bench
+
+# Golden results and timings of one published release on Windows and Linux runners. It measures and changes nothing.
+# The branch holds this file as .github/workflows/bench.yml, and golden.py and bench.py in .github/ssr-bench/.
+on:
+  push:
+    branches: [ssr-bench]
+
+permissions:
+  contents: read
+
+env:
+  TAG: v1.0.0-beta.17
+
+jobs:
+  bench:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: harness
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.TAG }}
+          path: tree
+      - uses: astral-sh/setup-uv@v7
+      - name: Golden results, twice, with no difference between them
+        run: |
+          mkdir -p out
+          scripts=harness/.github/ssr-bench
+          python "$scripts/golden.py" run --tree tree --work "$RUNNER_TEMP/g1" --out "out/golden-${RUNNER_OS}.json"
+          python "$scripts/golden.py" run --tree tree --work "$RUNNER_TEMP/g2" --out "out/golden-${RUNNER_OS}-2.json"
+          python "$scripts/golden.py" compare "out/golden-${RUNNER_OS}.json" "out/golden-${RUNNER_OS}-2.json"
+      - name: Timings
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p out
+          python harness/.github/ssr-bench/bench.py --tree tree --work "$RUNNER_TEMP/b" \
+            --out "out/bench-${RUNNER_OS}.json" --md "out/bench-${RUNNER_OS}.md"
+          cat "out/bench-${RUNNER_OS}.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ssr-bench-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error
