@@ -694,7 +694,7 @@
     },
     "AI-Agent/scripts/hook_run-tests.py": {
       "policy": "replace",
-      "sha256": "38183e36e8058dfbe0a07cf8293b2cb7806471f039b919589316e6771845afd6"
+      "sha256": "779773140db94bce92ad1cc3ec5a1f2f338ae2e41f7de64de7387b4bef1af64d"
     },
     "AI-Agent/scripts/hook_run.py": {
       "policy": "replace",
@@ -790,11 +790,11 @@
     },
     "AI-Agent/scripts/privacy_local-tests.py": {
       "policy": "replace",
-      "sha256": "b92847a75ff81cc27a0cb4eff459a935fed6ac24ac8abb9b0220265b4d572e74"
+      "sha256": "82dea65f97492ada6331673963cfb985876df886134c3fed218ae366611d19b2"
     },
     "AI-Agent/scripts/privacy_local.py": {
       "policy": "replace",
-      "sha256": "ebe8160b3fc523424569e90fc1cda105a882b1f75be601ffc6fcfeb6ae537eef"
+      "sha256": "e2ba9d622dccabfd1d04457ff4ca6bb6ea4a566f80c2e471848474b3fdd20628"
     },
     "AI-Agent/scripts/progress_check-tests.py": {
       "policy": "replace",
@@ -918,7 +918,7 @@
     },
     "AI-Agent/scripts/team_mode-tests.py": {
       "policy": "replace",
-      "sha256": "e825005e76c3c53656006dba19f8792d910ac2043875dbbde5e4d5814b912627"
+      "sha256": "6eb2272224e22ba175d91c65180f73296ab3ea46b1b50d6464b864181e556805"
     },
     "AI-Agent/scripts/team_mode.py": {
       "policy": "replace",
@@ -986,7 +986,7 @@
     },
     "AI-Agent/scripts/vault_doctor-tests.py": {
       "policy": "replace",
-      "sha256": "8cbbe28d7bc9758a08de52efecfe101245048e928b1293d18b464ca36138afaa"
+      "sha256": "863eecbf7c558a744f867ff348e38f2951c1a8d79eacf1e6fbfbbf227ee47b16"
     },
     "AI-Agent/scripts/vault_doctor.py": {
       "policy": "replace",

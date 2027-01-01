@@ -58,6 +58,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2803,12 +2804,27 @@ def run(ns: Any) -> int:
     return run_list(root)
 
 
+def message_form(argv: list) -> Any:
+    """What the parser gives for `message <file>`, made without the shared library: the commit-msg hook would pay its
+    whole import for this one form. None for every other form."""
+    if len(argv) != 2 or argv[0] != "message" or argv[1].startswith("-"):
+        return None
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+    return SimpleNamespace(root="", staged=False, command="message", path=argv[1])
+
+
 def main(argv: list | None = None) -> int:
     """Entry point."""
-    from _vaultlib import force_utf8_stdio
+    argv = sys.argv[1:] if argv is None else argv
+    ns = message_form(argv)
+    if ns is None:
+        from _vaultlib import force_utf8_stdio
 
-    force_utf8_stdio()
-    ns = parse_args(sys.argv[1:] if argv is None else argv)
+        force_utf8_stdio()
+        ns = parse_args(argv)
     try:
         return run(ns)
     except (Refused, OSError, ValueError) as e:

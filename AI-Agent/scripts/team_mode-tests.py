@@ -703,7 +703,7 @@ def g9() -> None:
     shutil.copy(HERE / "vault_doctor.py", seed / "AI-Agent/scripts/vault_doctor.py")  # it works on the vault it sits in
     mine(seed, "add", "-f", "AI-Agent/scripts/vault_doctor.py")
     mine(seed, "commit", "-q", "-m", "release", "--no-verify")
-    team_dir = Path(mkd(prefix="tm-found-"))
+    team_dir = Path(mkd(prefix="tm-found-")).resolve()  # the product prints the resolved name
     public, private = team_dir / "public.git", team_dir / "private.git"
     for repo in (public, private):
         run(["git", "init", "-q", "--bare", "-b", "main", str(repo)])

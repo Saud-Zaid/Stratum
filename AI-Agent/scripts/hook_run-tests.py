@@ -25,7 +25,7 @@ import threading
 import traceback
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -174,11 +174,32 @@ class Twin:
         """Output with what differs between the two twins replaced."""
         for found in (str(self.top), self.top.as_posix()):
             text = text.replace(found, "<TWIN>")
+        drive = re.match(r"([A-Za-z]):/(.*)", self.top.as_posix())
+        if drive:  # Git Bash writes C:/x as /c/x; a token of its own, so that the two forms still differ
+            text = text.replace(f"/{drive[1].lower()}/{drive[2]}", "<TWIN-SH>")
         text = re.sub(r"(?m)^CACHE.*$", "CACHE <...>", text)
-        # equal scores come in no fixed order
-        text = re.sub(r"(?m)^PRIORITY (.*)$", lambda m: "PRIORITY " + " | ".join(sorted(m[1].split(" | "))), text)
+        # equal scores come in no fixed order; the CR of a Windows line end stays at the end of the line
+        text = re.sub(r"(?m)^PRIORITY ([^\r\n]*)", lambda m: "PRIORITY " + " | ".join(sorted(m[1].split(" | "))), text)
         text = re.sub(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,64}\b", "<HASH>", text)
         return re.sub(r"\b\d+(\.\d+)?\s?(ms|seconds?|secs?|s)\b", "<TIME>", text)
+
+
+@case("normaliser")
+def c_normaliser() -> None:
+    """`clean` on what Windows prints: CR LF, equal scores in any order, and the shell's name of a folder."""
+    t = object.__new__(Twin)
+    t.top = PureWindowsPath("C:/Users/runner/twin/a")
+    one, two = "PRIORITY a (2) | b (2)\r\nnext\r\n", "PRIORITY b (2) | a (2)\r\nnext\r\n"
+    ok("normaliser-equal-scores", t.clean(one) == t.clean(two), (t.clean(one), t.clean(two)))
+    lost = two.replace("\r\n", "\n", 1)
+    ok("normaliser-lost-cr-differs", t.clean(one) != t.clean(lost), t.clean(lost))
+    short = "PRIORITY a (2)\r\n"
+    ok("normaliser-lost-item-differs", t.clean(one) != t.clean(short), t.clean(short))
+    sh, win = t.clean("/c/Users/runner/twin/a/v"), t.clean("C:/Users/runner/twin/a/v")
+    ok("normaliser-shell-folder", sh == "<TWIN-SH>/v", sh)
+    ok("normaliser-two-forms-differ", win == "<TWIN>/v" and sh != win, (sh, win))
+    other = t.clean("/c/Users/runner/twin/b/v")
+    ok("normaliser-other-folder-stays", other == "/c/Users/runner/twin/b/v", other)
 
 
 def without_block(text: str) -> str:
@@ -976,6 +997,7 @@ def c_console() -> None:
     held = a.git("log", "--all", "--name-only", "--format=")
     ok("console-local-note-stays-out", code == 0 and "mine.md" not in held and "new.md" in held, (code, out, held))
     ok("console-fast-pass", a.traced() == FAST, a.traced())
+    print("RAN console", flush=True)  # the suite prints only failures, so a case that did not run would not show
 
 
 # ---- git_memo --------------------------------------------------------------------------------------------------------
