@@ -530,11 +530,11 @@
     },
     "AI-Agent/scripts/audit.py": {
       "policy": "replace",
-      "sha256": "de9644a8cb5e369edb45c2ff485c9702cc829aa7420370bc09830417a7de8f8d"
+      "sha256": "3079dd9abd6352dc949f164ca47f46150511d7ff5cafb602e34086ac6a80df9a"
     },
     "AI-Agent/scripts/audit_cas-tests.py": {
       "policy": "replace",
-      "sha256": "c53ba4132441e62fb50d7af8a8f36e03af17ece54a424a66c7b0067057786aca"
+      "sha256": "cf5c094719e3bb636ce725f3347f1c84da3891f6b40edfc7dfafc55b61213913"
     },
     "AI-Agent/scripts/blueprint-tests.py": {
       "policy": "replace",
@@ -570,11 +570,11 @@
     },
     "AI-Agent/scripts/derive_live_arch-tests.py": {
       "policy": "replace",
-      "sha256": "96e51d0cfe1a9e0e936658837f2af9f4874c6e7269c3ad8aab8e339618e5784e"
+      "sha256": "4393464d65b55b5eaa42e44cc183e20f4ede4d63ba179f118f1ccbc04fd8f738"
     },
     "AI-Agent/scripts/derive_live_arch.py": {
       "policy": "replace",
-      "sha256": "b389e2ec8f56f2ea48ccaec00fb0803199dc5af925315a14ea9d448acffa8208"
+      "sha256": "404fec222b554c86de7632155d4616abab18362ad7fb6025c8b31590627da1fe"
     },
     "AI-Agent/scripts/enable_mcp-tests.py": {
       "policy": "replace",

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import ast
@@ -23,10 +24,21 @@ _SCRIPT_WORD = "(" + (re.escape(locale_value("SCRIPT_WORD")) + "|" if locale_val
 MEASURED_RE = re.compile(r"scripts=(\d+) · ✅=(\d+) ⚠️=(\d+) ❌=(\d+)")
 
 
-def ast_measured() -> tuple[int, int, int, int]:
+def _parses(source: Callable[[], str]) -> bool:
+    """True when `source()` gives a text that is Python."""
+    try:
+        ast.parse(source())
+    except (SyntaxError, ValueError):
+        return False
+    return True
+
+
+def ast_measured(keep: Callable | None = None) -> tuple[int, int, int, int]:
     """(scripts, ok, warn, bad) counted live from AI-Agent/scripts/*.py (tests excluded): ok = parses, bad = syntax
     error, warn = 0. The release has no tool matrix, so the live script tree is the only source (U-37). An installed
-    release counts only the scripts its manifest lists, so a member's own script is not a drift (S17 D11)."""
+    release counts only the scripts its manifest lists, so a member's own script is not a drift (S17 D11).
+    `keep(kind, parts, make, good)`, when given, may answer the count of broken scripts from the hash of their bytes;
+    which files count, and how many, is looked at on every call."""
     from release_files import listed_paths
 
     listed = listed_paths(VAULT) if load_profile(VAULT)["mode"] == "release" else None
@@ -35,19 +47,26 @@ def ast_measured() -> tuple[int, int, int, int]:
         for p in (VAULT / "AI-Agent" / "scripts").glob("*.py")
         if not p.name.endswith("-tests.py") and (listed is None or f"AI-Agent/scripts/{p.name}" in listed)
     )
-    bad = 0
-    for p in files:
-        try:
-            ast.parse(p.read_text(encoding="utf-8"))
-        except (SyntaxError, ValueError):
-            bad += 1
+    if keep is None:
+        bad = sum(not _parses(lambda: p.read_text(encoding="utf-8")) for p in files)
+    else:
+        data = [p.read_bytes() for p in files]   # the bytes in the key are the bytes that are parsed
+
+        def text(raw: bytes) -> str:
+            return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")   # as read_text gives it
+
+        parts = [sys.version.encode(), repr(sys.warnoptions).encode(), Path(__file__).read_bytes()]
+        for p, raw in zip(files, data):
+            parts += [p.name.encode("utf-8", "surrogateescape"), raw]
+        bad = keep("parse", parts, lambda: sum(not _parses(lambda: text(raw)) for raw in data),
+                   lambda v: type(v) is int and 0 <= v <= len(files))
     return len(files), len(files) - bad, 0, bad
 
 
-def measured() -> tuple[int, int, int, int]:
+def measured(keep: Callable | None = None) -> tuple[int, int, int, int]:
     """(scripts, ok, warn, bad) from the C4 matrix Measured: header line; without a matrix file, counted live (ast_measured)."""
     if not TOOL_MATRIX.exists():
-        return ast_measured()
+        return ast_measured(keep)
     text = read(TOOL_MATRIX)
     m = MEASURED_RE.search(text)
     if not m:
@@ -73,14 +92,14 @@ def doc_figures(text: str) -> dict:
     return out
 
 
-def check() -> int:
+def check(keep: Callable | None = None) -> int:
     """Return 0 if the live doc matches the authoritative measured baseline."""
     if not LIVE_DOC.exists():
         print(f"BLOCKED livedoc missing {rel(LIVE_DOC)}")
         return 1
     text = read(LIVE_DOC)
     doc = doc_figures(text)
-    scripts, ok, warn, bad = measured()
+    scripts, ok, warn, bad = measured(keep)
     reality = {"scripts": scripts, "ok": ok, "warn": warn, "bad": bad}
     issues = []
     for key, real in reality.items():

@@ -9,9 +9,11 @@ import argparse
 import collections
 import os
 import datetime
+import functools
 import hashlib
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -20,9 +22,107 @@ from pathlib import Path
 
 from _vaultlib import ALLOWED_THIRD_PARTY, SCHEMA_UNITS, script_import_roots, unapproved_imports, alternation, class_of, locale_value, resolve_classes, scan_secrets, scan_pii, force_utf8_stdio, sqlite_ro_uri, PROFILE_REL, ensure_o200k_cache, file_sha1, audit_cache_fingerprint_check, code_fingerprint, preload_inline, doc_to_meta, doc_from_meta, invalid_utf8, broken_md_symlinks, UNTOUCHABLE_CHECKS, VAULT, SKIP_DIRS, _PROFILE_DEFAULTS, load_profile, inline_texts, iter_md, leaf_sections, normalize_ar, parse, read, rel
 from owner_settings import owner_word, team_mode_on
-from _vaultlib import is_project_dir, o200k_cached, walk_vault   # S16 P2: marked project folders are not vault notes
+from _vaultlib import _O200K_SHA256, is_project_dir, o200k_cached, walk_vault   # S16 P2: a project folder is not notes
 
 _PROFILE_CACHE: dict = {}
+# the libraries that `code_fingerprint` of _vaultlib names (audit_cas-tests holds the two lists equal)
+FINGERPRINT_LIBS = ("markdown-it-py", "mdit-py-plugins", "PyYAML")
+
+
+def _read_answer(conn: sqlite3.Connection, kind: str, key: str, good: Callable) -> tuple[bool, object]:
+    """(True, value) of a kept row that passes `good`; (False, None) for none, a wrong one, or any error."""
+    try:
+        row = conn.execute("SELECT value FROM audit_answers WHERE kind = ? AND key = ?", (kind, key)).fetchone()
+        if row:
+            value = json.loads(row[0])
+            if good(value):
+                return True, value
+    except (sqlite3.Error, ValueError, TypeError, RecursionError):
+        pass  # a store that cannot answer is not asked to
+    return False, None
+
+
+def _write_answer(conn: sqlite3.Connection, kind: str, key: str, value: object, alone: bool) -> None:
+    """Keep the row; `alone` drops the older rows of its kind. Locked, read-only or damaged: it is not kept."""
+    try:
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS audit_answers "
+                         "(kind TEXT, key TEXT, value TEXT, PRIMARY KEY (kind, key))")
+            if alone:
+                conn.execute("DELETE FROM audit_answers WHERE kind = ?", (kind,))
+            conn.execute("INSERT OR REPLACE INTO audit_answers VALUES (?, ?, ?)", (kind, key, json.dumps(value)))
+    except (sqlite3.Error, ValueError, TypeError):
+        pass  # the answer stands
+
+
+def kept(conn: sqlite3.Connection | None, kind: str, parts: list[bytes], make: Callable, good: Callable,
+         read: bool = True, still: Callable | None = None, used: set | None = None) -> object:
+    """An answer kept in the local store under the hash of everything that decides it (SSR-T01 remedy F).
+
+    Any doubt computes: no store (`--no-cache`), `read=False` (`--rebuild-cache`), a value that fails `good`, or any
+    error while the row is read. A write that fails is left out. `still` says whether the parts are unchanged after
+    `make`; `used` collects the keys of the token rows of this run."""
+    if conn is None:
+        return make()
+    h = hashlib.sha256(kind.encode("ascii"))
+    for part in parts:
+        h.update(b"%d:" % len(part))
+        h.update(part)
+    key = h.hexdigest()
+    if used is not None:
+        used.add(key)
+    if read:
+        found, value = _read_answer(conn, kind, key, good)
+        if found:
+            return value
+    value = make()
+    if still is None or still():
+        _write_answer(conn, kind, key, value, used is None)
+    return value
+
+
+def drop_unused_tokens(conn: sqlite3.Connection | None, used: set) -> None:
+    """Token rows of texts that no longer count go; a row that stays costs only its place."""
+    if conn is None or not used:
+        return
+    try:
+        there = [row[0] for row in conn.execute("SELECT key FROM audit_answers WHERE kind = 'o200k'")]
+        gone = [(key,) for key in there if key not in used]
+        if gone:
+            with conn:
+                conn.executemany("DELETE FROM audit_answers WHERE kind = 'o200k' AND key = ?", gone)
+    except sqlite3.Error:
+        pass
+
+
+def kept_code_fingerprint(conn: sqlite3.Connection | None, entry: Path, read: bool = True) -> str:
+    """`code_fingerprint(entry)`, kept under the bytes of every script beside it and the versions it reads."""
+    from importlib import metadata
+
+    entry = Path(entry).resolve()
+
+    def parts() -> list[bytes]:
+        libs = []
+        for dist in FINGERPRINT_LIBS:
+            try:
+                libs.append(f"{dist}={metadata.version(dist)}")
+            except (metadata.PackageNotFoundError, OSError, ValueError, KeyError, TypeError):
+                libs.append(f"{dist}=?")
+        found = [os.fsencode(entry), b"()", sys.version.encode(), repr(sys.warnoptions).encode(),
+                 ";".join(libs).encode()]
+        for script in sorted(entry.parent.glob("*.py")):
+            found += [os.fsencode(script.name), script.read_bytes()]
+        return found
+
+    try:
+        before = parts()
+    except OSError:
+        return code_fingerprint(entry)
+    return kept(conn, "code", before, lambda: code_fingerprint(entry),
+                lambda v: isinstance(v, str) and re.fullmatch("[0-9a-f]{40}", v) is not None,
+                read=read, still=lambda: parts() == before)
+
+
 
 
 def optional_module(name: str):
@@ -1446,7 +1546,7 @@ def main():
             db_conn = get_vault_index_db()
             # The store holds only pure parse products. They depend on the text, the profile, the frontmatter schema
             # and the code that produced them (M04 F2); findings are never cached, so a cached run equals a no-cache run.
-            _code_fp = code_fingerprint(Path(__file__))
+            _code_fp = kept_code_fingerprint(db_conn, Path(__file__), read=not a.rebuild_cache)
             from _vaultlib import retry_locked
             _pf, _sf = file_sha1(VAULT / PROFILE_REL), file_sha1(VAULT / SCHEMA_FILE)
             _sf = schema_fingerprint(_sf)  # S17 B2b: with the packs' schema extensions
@@ -2043,13 +2143,19 @@ def main():
                     elif isinstance(m[key], (int, float)) and lim is not None and m[key] < lim:
                         results.append(("warn", "G06-hit-rate", "AI-Agent/g06_baseline.json", 1, key,
                                         f"{m[key]} below the {lim}% acceptance threshold (A05-G02)"))
+                _tok_used: set = set()
+
                 def _tok(path):
                     try:
                         if not o200k_cached():
                             return None
                         import tiktoken
-                        enc = tiktoken.get_encoding("o200k_base")
-                        return len(enc.encode((VAULT / path).read_text(encoding="utf-8")))
+                        text = (VAULT / path).read_text(encoding="utf-8")
+                        return kept(db_conn, "o200k",
+                                    [Path(__file__).read_bytes(), tiktoken.__version__.encode(), _O200K_SHA256.encode(),
+                                     text.encode("utf-8")],
+                                    lambda: len(tiktoken.get_encoding("o200k_base").encode(text)),
+                                    lambda v: type(v) is int and v >= 0, read=not a.rebuild_cache, used=_tok_used)
                     except Exception:
                         return None
                 for name, src in (("operations_md_tokens", "AI-Agent/operations.md"),
@@ -2109,6 +2215,7 @@ def main():
                     except Exception as _e2:  # noqa: BLE001
                         results.append(("error", "G06-injection-log-broken", str(ilp.relative_to(VAULT)), 1, "injection log",
                                         f"cannot parse JSONL: {_e2}"))
+                drop_unused_tokens(db_conn, _tok_used)
             except Exception as e:
                 results.append(("error", "G06-baseline", "AI-Agent/g06_baseline.json", 1, "parse", str(e)[:120]))
 
@@ -2293,7 +2400,7 @@ def main():
         # (scripts count + 37/12/2-style verdicts), volatile measurements excluded.
         try:
             import derive_live_arch as _dla
-            if _dla.check() != 0:
+            if _dla.check(functools.partial(kept, db_conn, read=not a.rebuild_cache)) != 0:
                 results.append(("error", "LIVEDOC-drift", _dla.rel(_dla.LIVE_DOC), 1, "livedoc",
                                 "live doc figures diverge from the measured baseline"))
         except Exception as e:  # noqa: BLE001
