@@ -8,7 +8,8 @@ Usage:
 The tree is copied, its VERSION set to the next one and its manifest rewritten as ci.yml does for N+1. Then the tree's
 own member_trial.py runs `update` once for each case: plain, edited-pre-commit, edited-library, autocrlf. In the last
 three, the member edits the file (or sets core.autocrlf=true) before the first notes; after the update a note is saved,
-the update is undone, and one more note is saved. With --offline nothing is fetched from outside this machine: uv uses
+the update is undone, and one more note is saved. After the update and after the undo, the audit that uses its store,
+cold and warm, must print what `--no-cache` prints (SSR-T01 condition 18). With --offline nothing is fetched from outside this machine: uv uses
 its cache, and setup leaves out the plugins it cannot get. Exit 0 when every case passed, 1 otherwise, 2 for bad usage.
 """
 
@@ -80,6 +81,21 @@ def traced_save(m: ModuleType, trial: object, vault: Path, message: str) -> tupl
     return text, {tuple(line.split("\t")[:3]) for line in lines}
 
 
+def audits_equal(m: ModuleType, trial: object, vault: Path, when: str) -> None:
+    """The audit cold, warm and with --no-cache: the same findings, summary and exit code."""
+    for store in (vault / "AI-Agent/state").glob("vault-index.sqlite3*"):
+        store.unlink()
+    command = [m.vault_python(vault), "-B", "AI-Agent/scripts/audit.py", "--min", "info", "--limit", "100000"]
+    seen = []
+    for extra in ([], [], ["--no-cache"]):
+        r = trial.run([*command, *extra], vault, want=None, VAULT=str(vault))
+        found = sorted(x for x in r.text.splitlines() if x.split("\t")[0] in ("info", "warn", "error") or x.startswith("SUMMARY"))
+        seen.append((r.code, found))
+    trial.check(f"the audit with its store equals --no-cache {when}, cold and warm",
+                seen[0] == seen[1] == seen[2] and any(x.startswith("SUMMARY") for x in seen[2][1]),
+                sorted(set(seen[0][1]) ^ set(seen[2][1]) | set(seen[1][1]) ^ set(seen[2][1]))[:3])
+
+
 def with_checks(m: ModuleType, case: str) -> type:
     """member_trial's update with the trace of the runner, and a commit after the undo."""
 
@@ -91,6 +107,7 @@ def with_checks(m: ModuleType, case: str) -> type:
             text, paths = traced_save(m, self.t, self.vault, "a traced note")
             self.t.check(f"the paths are {sorted(EXPECTED[case])}", paths == EXPECTED[case], sorted(paths))
             self.t.check("no warning of a broken runner", "hook_run.py failed" not in text, text[-600:])
+            audits_equal(m, self.t, self.vault, "after the update")
 
         def run(self) -> None:
             super().run()
@@ -100,6 +117,7 @@ def with_checks(m: ModuleType, case: str) -> type:
             m.write(self.vault / "00-Inbox/after-undo.md", m.note("After the undo", "Still works."))
             text, _ = traced_save(m, self.t, self.vault, "a note after the undo")
             self.t.check("no warning of a broken runner after the undo", "hook_run.py failed" not in text)
+            audits_equal(m, self.t, self.vault, "after the undo")
 
     return Checked
 
@@ -156,6 +174,7 @@ def edited_update(m: ModuleType, case: str) -> type:
             t.check("no warning of a broken runner", "hook_run.py failed" not in text, text[-600:])
             if case == "edited-pre-commit":
                 t.check("the member's line ran", "member-line" in text)
+            audits_equal(m, t, vault, "after the update")
 
     return Edited
 

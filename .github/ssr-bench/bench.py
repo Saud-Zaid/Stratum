@@ -3,11 +3,14 @@
 
 Usage: python bench.py --tree <Stratum clone> --work <new or empty folder> --out bench.json [--md bench.md]
                        [--runs 5] [--large 2000] [--plugins-from <vault>] [--offline] [--keep]
+       python bench.py --one-note --tree <new> --against <base> --work <folder> --out commit.json [--runs 15]
 
 A warm-up runs the product's setup once so that Python, the packages, the tokenizer and the plugins are on this
 machine; it is the only run that may download, and `--offline` forbids that too. Every timed run works with
 UV_OFFLINE=1. Each step is reported as the median of --runs runs. golden.py must stand beside this file.
-Standard library only.
+`--one-note` times only the one-note commit, after the same setup, first commit, doctor and audit as a full run, with
+the two trees in turn on one machine. A repeatable step during which the machine's own update processes worked is thrown
+out and repeated (the rule of commit_ab.py, which must stand beside this file too). Standard library only.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import commit_ab as ab  # noqa: E402
 import golden as g  # noqa: E402
 
 # Python imports `sitecustomize` at every start that reads PYTHONPATH: one file for each such start.
@@ -49,8 +53,24 @@ class Bench:
             self.base["UV_OFFLINE"] = "1"
         g.write(self.work / "counter" / "sitecustomize.py", COUNTER)
         self.samples: dict[str, list[tuple[float, int, int, int]]] = {}
+        self.dirty: list[float] = []
 
-    def timed(self, name: str, command: list[str], vault: Path) -> None:
+    def timed(self, name: str, command: list[str], vault: Path, again=None) -> None:
+        """Run one step. With `again` (which makes the step repeatable) a run that the updaters touched is not kept."""
+        while True:
+            before = ab.updaters() if again else None
+            self.once(name, command, vault)
+            if not again:
+                return
+            used = ab.rate(before, ab.updaters())
+            if used <= ab.LIMIT:
+                return
+            self.samples[name].pop()
+            print(f"  {name}: thrown out, updaters at {used:.2f} CPU s/s", flush=True)
+            ab.settle(self.dirty, used)
+            again()
+
+    def once(self, name: str, command: list[str], vault: Path) -> None:
         """Run one step and keep (seconds, git processes, python processes, exit code)."""
         gits, pythons = self.work / "count-git", self.work / "count-python"
         for folder in (gits, pythons):
@@ -74,18 +94,66 @@ class Bench:
         g.write(vault / rel, text)
         g.must(["git", "add", "--", rel], vault, self.base)
 
+    def one_note(self, vault: Path, rel: str, name: str, number: int) -> None:
+        """The timed commit of one new note; a repeat commits another new note."""
+        tries = [0]
+
+        def again() -> None:
+            tries[0] += 1
+            self.stage(vault, f"{rel}{'-again' * tries[0]}.md", g.note(f"Bench note {number} again {tries[0]}"))
+
+        self.stage(vault, f"{rel}.md", g.note(f"Bench note {number}"))
+        self.timed(name, ["git", "commit", "-q", "-m", f"one note {number}"], vault, again=again)
+
+    def fresh(self, tree: Path, vault: Path, warm: Path) -> None:
+        """A new vault through setup, first commit, doctor and audit."""
+        g.remove(vault)
+        g.export_tree(tree, vault, self.base)
+        g.seed_plugins(warm, vault)
+        self.timed("setup", g.setup_command(vault), vault)
+        self.stage(vault, "02-Areas/Test.md", g.area_note())
+        self.timed("first_commit", ["git", "commit", "-q", "-m", "first note"], vault)
+        doctor = g.setup_command(vault)
+        doctor = doctor[: doctor.index("--git-name")] + ["--check"]
+        self.timed("doctor", doctor, vault)
+        self.timed("audit", self.script(vault, "audit", "--ratchet"), vault)
+
+    def commits(self) -> dict:
+        """The one-note commit of --tree («new») and of --against («base»), in turn."""
+        args = self.args
+        plugins = Path(args.plugins_from).resolve() if args.plugins_from else None
+        trees = {"new": self.tree, "base": Path(args.against).resolve()}
+        warm = {name: g.build_vault(tree, self.work, f"warm-{name}", self.base, plugins)[0] for name, tree in trees.items()}
+        names = list(trees)
+        for number in range(1, args.runs + 1):
+            print(f"run {number} of {args.runs}", flush=True)
+            for name in names[number % 2:] + names[: number % 2]:
+                vault = self.work / f"vault-{name}"
+                self.fresh(trees[name], vault, warm[name])
+                self.one_note(vault, f"03-Resources/zz-bench/note-{number}", f"one_note_commit:{name}", number)
+        arms = {}
+        for name in names:
+            rows = self.samples[f"one_note_commit:{name}"]
+            arms[name] = {**ab.summary([r[0] for r in rows]), "git_processes": int(statistics.median(r[1] for r in rows)),
+                          "failed_runs": sum(1 for r in rows if r[3] != 0)}
+        return {"instrument": "bench.py", "machine": ab.machine(warm["new"]), "runs": args.runs, "arms": arms,
+                "rounds_thrown_out": self.dirty}
+
     def checks(self, vault: Path, suffix: str, number: int) -> None:
         """The steps that run both on the fresh vault and on the large one."""
-        commit = ["git", "commit", "-q", "-m", f"one note {number}"]
-        self.stage(vault, f"03-Resources/zz-bench/note-{suffix}{number}.md", g.note(f"Bench note {number}"))
-        self.timed("one_note_commit" + suffix, commit, vault)
-        for cache in (vault / "AI-Agent/state").glob("vault-index.sqlite3*"):
-            cache.unlink()
-        self.timed("audit_cold_cache" + suffix, self.script(vault, "audit", "--ratchet"), vault)
-        self.timed("audit_no_cache" + suffix, self.script(vault, "audit", "--ratchet", "--no-cache"), vault)
+        self.one_note(vault, f"03-Resources/zz-bench/note-{suffix}{number}", "one_note_commit" + suffix, number)
+
+        def cold() -> None:
+            for cache in (vault / "AI-Agent/state").glob("vault-index.sqlite3*"):
+                cache.unlink()
+
+        cold()
+        self.timed("audit_cold_cache" + suffix, self.script(vault, "audit", "--ratchet"), vault, again=cold)
+        same = lambda: None  # noqa: E731
+        self.timed("audit_no_cache" + suffix, self.script(vault, "audit", "--ratchet", "--no-cache"), vault, again=same)
         for name in ("state", "entry_map"):
             if (vault / "AI-Agent/scripts" / f"{name}.py").is_file():
-                self.timed(name + suffix, self.script(vault, name), vault)
+                self.timed(name + suffix, self.script(vault, name), vault, again=same)
 
     def run(self) -> dict:
         args = self.args
@@ -95,16 +163,7 @@ class Bench:
         for number in range(1, args.runs + 1):
             print(f"run {number} of {args.runs}", flush=True)
             vault = self.work / "vault"
-            g.remove(vault)
-            g.export_tree(self.tree, vault, self.base)
-            g.seed_plugins(warm, vault)
-            self.timed("setup", g.setup_command(vault), vault)
-            self.stage(vault, "02-Areas/Test.md", g.area_note())
-            self.timed("first_commit", ["git", "commit", "-q", "-m", "first note"], vault)
-            doctor = g.setup_command(vault)
-            doctor = doctor[: doctor.index("--git-name")] + ["--check"]
-            self.timed("doctor", doctor, vault)
-            self.timed("audit", self.script(vault, "audit", "--ratchet"), vault)
+            self.fresh(self.tree, vault, warm)
             self.checks(vault, "", number)
         if args.large:
             print(f"large vault: {args.large} extra notes", flush=True)
@@ -114,7 +173,7 @@ class Bench:
             g.must(["git", "commit", "-q", "-m", "bulk notes"], large, self.base)
             for number in range(1, args.runs + 1):
                 print(f"large run {number} of {args.runs}", flush=True)
-                self.timed("audit_large", self.script(large, "audit", "--ratchet"), large)
+                self.timed("audit_large", self.script(large, "audit", "--ratchet"), large, again=lambda: None)
                 self.checks(large, "_large", number)
         return self.report()
 
@@ -142,6 +201,7 @@ class Bench:
             "runs": self.args.runs,
             "large_extra_notes": self.args.large,
             "install_and_check_median_s": round(statistics.median(sums), 3),
+            "rounds_thrown_out": self.dirty,
             "steps": steps,
         }
 
@@ -169,12 +229,27 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--md", default="")
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--one-note", action="store_true", help="time only the one-note commit, of --tree and --against")
+    ap.add_argument("--against", default="", help="with --one-note: the tree to compare with")
     ap.add_argument("--large", type=int, default=2000)
     ap.add_argument("--plugins-from", default="", help="a vault whose plugin files are copied in before setup")
     ap.add_argument("--offline", action="store_true", help="the warm-up may not download either")
     ap.add_argument("--keep", action="store_true", help="leave the trial vaults on disk")
     args = ap.parse_args()
     bench = Bench(args)
+    if args.one_note:
+        if not args.against:
+            ap.error("--one-note needs --against")
+        data = bench.commits()
+        g.write(Path(args.out).resolve(), json.dumps(data, indent=1) + "\n")
+        print(json.dumps(data["machine"]))
+        print(f"rounds thrown out: {len(bench.dirty)} {bench.dirty}")
+        for name, row in data["arms"].items():
+            print(f"{name}: median {row['median_ms']} ms IQR {row['iqr_ms']} n={row['n']} CV {row['cv']:.1%} "
+                  f"git {row['git_processes']} failed {row['failed_runs']}")
+        if not args.keep:
+            g.remove(bench.work)
+        return 1 if any(row["failed_runs"] for row in data["arms"].values()) else 0
     data = bench.run()
     g.write(Path(args.out).resolve(), json.dumps(data, indent=1) + "\n")
     text = table(data)

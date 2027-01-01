@@ -23,9 +23,14 @@ import sys
 from pathlib import Path
 
 JOBS = {
-    "quick": ("profile", "control", "suites", "commit-ab"),
-    "full": ("profile", "control", "suites", "commit-ab", "golden", "bench", "update"),
+    "quick": ("profile", "control", "suites", "commit-ab", "bench-commit"),
+    "full": ("profile", "control", "suites", "commit-ab", "bench-commit", "golden", "bench", "update"),
 }
+# the merge gate (owner, 2027-01-01): the one-note commit on Windows, on both instruments
+GATE_MS = 1150
+GATE_CPU = "EPYC 7763"  # the slowest runner CPU; the gate is judged there alone (owner, 2027-01-01)
+TIMINGS = {"commit-ab.json": "commit_ab.py", "bench-commit.json": "bench.py"}
+NOISY = 0.05  # an arm with a CV over this is not usable
 MODES = {"quick": ("utf8",), "full": ("utf8", "plain", "warn")}
 GROUPS = {
     "quick": ("hook_run", "privacy_local-1", "privacy_local-2"),
@@ -180,6 +185,41 @@ def commit_faults(round_: str, results: list) -> tuple[list, str]:
     return faults, ",".join(sorted(found))
 
 
+def timings(folder: Path) -> tuple[list, list, list, list]:
+    """(lines to print, faults of the run, misses of the gate, reasons it was not judged), from both instruments.
+
+    Each instrument ran on its own machine. Its median is judged only on GATE_CPU; elsewhere it is reported."""
+    lines, faults, misses, unjudged = [], [], [], []
+    for name, instrument in TIMINGS.items():
+        found = sorted(folder.rglob(name))
+        if len(found) != 1:
+            faults.append(f"{instrument}: {len(found)} files named {name}")
+            unjudged.append(f"{instrument}: no numbers and no CPU")
+            continue
+        data = json.loads(found[0].read_text(encoding="utf-8"))
+        cpu = data.get("machine", {}).get("cpu") or "unknown"
+        lines.append(f"{instrument}: CPU {cpu}")
+        arms = data.get("arms", {})
+        for arm, row in arms.items():
+            mark = "  NOT USABLE (CV over 5%)" if row["cv"] > NOISY else ""
+            lines.append(f"{instrument} {arm}: {row['median_ms']} ms n={row['n']} CV {row['cv']:.1%}{mark}")
+        new = arms.get("new")
+        if not new:
+            faults.append(f"{instrument}: no arm named new")
+            unjudged.append(f"{instrument}: no arm named new")
+            continue
+        if new.get("failed_runs"):
+            faults.append(f"{instrument}: {new['failed_runs']} commits of the new tree failed")
+        if GATE_CPU not in cpu:
+            unjudged.append(f"{instrument}: CPU {cpu}, not {GATE_CPU}; new tree {new['median_ms']} ms")
+            continue
+        if new["median_ms"] > GATE_MS:
+            misses.append(f"{instrument}: the one-note commit of the new tree took {new['median_ms']} ms, over {GATE_MS}")
+        if new["cv"] > NOISY:
+            misses.append(f"{instrument}: the new arm has CV {new['cv']:.1%}, not usable, so {GATE_MS} ms is not shown")
+    return lines, faults, misses, unjudged
+
+
 def check(o: argparse.Namespace) -> int:
     """The verdict of one run."""
     results = read_results(Path(o.results))
@@ -188,14 +228,28 @@ def check(o: argparse.Namespace) -> int:
     faults += suite_faults(o.round, results) + control_faults(results)
     more, commit = commit_faults(o.round, results)
     faults += more
+    lines, broken, misses, unjudged = timings(Path(o.results))
+    faults += broken
     print(f"VERDICT round={o.round} commit={commit}")
     for job in JOBS["full"]:
         if job not in JOBS[o.round]:
             print(f"not expected: {job}")
     for fault in faults:
         print(f"FAIL {fault}")
-    print("RED" if faults else "GREEN")
-    return 1 if faults else 0
+    print("CHECKS RED" if faults else "CHECKS GREEN")
+    for line in lines:
+        print(line)
+    for miss in misses:
+        print(f"FAIL gate: {miss}")
+    for reason in unjudged:
+        print(f"not judged: {reason}")
+    gate = "MISSED" if misses else "NOT JUDGED" if unjudged else "PASSED"
+    print(f"GATE {GATE_MS} ms: {gate}")
+    # a merge is judged on a full round, which does not pass without a judgement
+    red = bool(faults or misses or (unjudged and o.round == "full"))
+    unproven = " (gate not judged: no merge evidence)" if gate == "NOT JUDGED" else ""
+    print(("RED" if red else "GREEN") + unproven)
+    return 1 if red else 0
 
 
 def main(argv: list | None = None) -> int:
