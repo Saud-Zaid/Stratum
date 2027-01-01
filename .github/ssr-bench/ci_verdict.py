@@ -31,9 +31,9 @@ GROUPS = {
     "quick": ("hook_run", "privacy_local-1", "privacy_local-2"),
     "full": ("hook_run", "privacy_local-1", "privacy_local-2", "rest"),
 }
-# checks per suite on windows-2025: run 53137264503, plus the cases that round 2 added (hook_run 6, privacy_local 5)
+# checks per suite on windows-2025: run 53137264503, plus the cases that round 2 added (hook_run 9, privacy_local 5)
 TOTALS = {
-    "hook_run": 517,
+    "hook_run": 520,
     "privacy_local": 1934,
     "folder_check": 385,
     "team_mode": 159,
