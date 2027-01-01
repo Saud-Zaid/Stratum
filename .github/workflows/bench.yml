@@ -1,7 +1,9 @@
 name: ssr-bench
 
-# Golden results and timings of one published release on Windows and Linux runners. It measures and changes nothing.
-# The branch holds this file as .github/workflows/bench.yml, and golden.py and bench.py in .github/ssr-bench/.
+# SSR-T01 step 11: golden results and timings of beta.17 and of the new tree, on one machine per system, then the shipped
+# suites and the member update on Windows. It measures and changes nothing.
+# The branch ssr-bench holds this file as .github/workflows/bench.yml, and golden.py, bench.py and update_trial.py in
+# .github/ssr-bench/. The branch ssr-t01-tree holds the new release tree.
 on:
   push:
     branches: [ssr-bench]
@@ -10,15 +12,16 @@ permissions:
   contents: read
 
 env:
-  TAG: v1.0.0-beta.17
+  BASE: v1.0.0-beta.17
+  NEW: ssr-t01-tree
 
 jobs:
-  bench:
-    timeout-minutes: 90
+  speed:
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-2025, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -30,26 +33,108 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
-          ref: ${{ env.TAG }}
-          path: tree
+          ref: ${{ env.BASE }}
+          path: base
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+          path: new
       - uses: astral-sh/setup-uv@v7
-      - name: Golden results, twice, with no difference between them
+      - name: Machine
         run: |
           mkdir -p out
+          { echo "runner=${{ matrix.os }} run=${GITHUB_RUN_ID}"; git --version; python --version; } |
+            tee "out/machine-${RUNNER_OS}.txt"
+      - name: Golden results of both trees, compared with each other
+        run: |
           scripts=harness/.github/ssr-bench
-          python "$scripts/golden.py" run --tree tree --work "$RUNNER_TEMP/g1" --out "out/golden-${RUNNER_OS}.json"
-          python "$scripts/golden.py" run --tree tree --work "$RUNNER_TEMP/g2" --out "out/golden-${RUNNER_OS}-2.json"
-          python "$scripts/golden.py" compare "out/golden-${RUNNER_OS}.json" "out/golden-${RUNNER_OS}-2.json"
-      - name: Timings
+          python "$scripts/golden.py" run --tree base --work "$RUNNER_TEMP/g1" --out "out/golden-b17-${RUNNER_OS}.json"
+          python "$scripts/golden.py" run --tree new --work "$RUNNER_TEMP/g2" --out "out/golden-t01-${RUNNER_OS}.json"
+          # the only difference expected is the count of CACHE-SECRETS hits; read the lines
+          python "$scripts/golden.py" compare "out/golden-b17-${RUNNER_OS}.json" "out/golden-t01-${RUNNER_OS}.json" |
+            tee "out/golden-compare-${RUNNER_OS}.txt" || true
+      - name: Timings of both trees
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p out
-          python harness/.github/ssr-bench/bench.py --tree tree --work "$RUNNER_TEMP/b" \
-            --out "out/bench-${RUNNER_OS}.json" --md "out/bench-${RUNNER_OS}.md"
-          cat "out/bench-${RUNNER_OS}.md" >> "$GITHUB_STEP_SUMMARY"
+          for tree in base new; do
+            python harness/.github/ssr-bench/bench.py --tree "$tree" --work "$RUNNER_TEMP/b-$tree" \
+              --out "out/bench-$tree-${RUNNER_OS}.json" --md "out/bench-$tree-${RUNNER_OS}.md"
+            cat "out/bench-$tree-${RUNNER_OS}.md" >> "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-bench-${{ matrix.os }}
+          name: ssr-speed-${{ matrix.os }}
           path: out/
           if-no-files-found: error
+
+  suites:
+    timeout-minutes: 90
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - name: The suites, with UTF-8 mode
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          failed=0
+          for s in hook_run privacy_local folder_check team_mode git_rules large_attachments project_repo nested \
+            upgrade_core vault_doctor release_schema walk_guard independence_proof release_ratchet; do
+            [ -f "AI-Agent/scripts/$s-tests.py" ] || { echo "not shipped: $s"; continue; }
+            echo "== $s"; uv run python "AI-Agent/scripts/$s-tests.py" || failed=1
+          done
+          exit $failed
+      - name: The suites, without UTF-8 mode
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for s in hook_run privacy_local folder_check; do
+            echo "== $s"; uv run python "AI-Agent/scripts/$s-tests.py" || failed=1
+          done
+          exit $failed
+      - name: The three with EncodingWarning on
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+        run: |
+          failed=0
+          for s in hook_run privacy_local folder_check; do
+            echo "== $s"; uv run python "AI-Agent/scripts/$s-tests.py" 2>&1 | tee "$RUNNER_TEMP/$s.log" || failed=1
+            grep -c EncodingWarning "$RUNNER_TEMP/$s.log" || true
+          done
+          exit $failed
+      - name: The console case ran
+        if: ${{ !cancelled() }}
+        env:
+          PYTHONUTF8: "1"
+        run: uv run python AI-Agent/scripts/hook_run-tests.py console
+
+  update:
+    timeout-minutes: 60
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: harness
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+          path: new
+      - uses: astral-sh/setup-uv@v7
+      - name: Update from the published release, four cases
+        run: |
+          python harness/.github/ssr-bench/update_trial.py --tree new --folder "$RUNNER_TEMP/u" \
+            --from-release "$BASE"
