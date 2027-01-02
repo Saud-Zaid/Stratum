@@ -1,6 +1,6 @@
 name: ssr-bench
 
-# SSR S6: why repo_guard S1 is red on windows-2025 with the published beta.17 tree. It changes nothing.
+# SSR S6: repo_guard S1 on Windows runners, as published and with the test that finds Git Bash. It changes nothing.
 on:
   push:
     branches: [ssr-bench]
@@ -9,9 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  diag:
-    timeout-minutes: 15
-    runs-on: windows-2025
+  s1:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-latest]
+        ref: [v1.0.0-beta.17, ssr-t02-tree]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -22,12 +27,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
-          ref: v1.0.0-beta.17
-          path: base
+          ref: ${{ matrix.ref }}
+          path: tree
       - uses: astral-sh/setup-uv@v7
       - name: The runtime
-        working-directory: base
+        working-directory: tree
         run: uv sync --locked
-      - name: What Git Bash runs
-        working-directory: base
-        run: .venv/Scripts/python.exe ../harness/.github/ssr-bench/diag.py .
+      - name: As it is, then with the fixed test
+        working-directory: tree
+        run: |
+          set +e
+          py=.venv/Scripts/python.exe
+          $py -c 'import shutil; print("git:", shutil.which("git"))'
+          echo "== as published"
+          $py AI-Agent/scripts/repo_guard-tests.py
+          cp ../harness/.github/ssr-bench/repo_guard-tests.fixed.py AI-Agent/scripts/repo_guard-tests.py
+          failed=0
+          for mode in utf8 plain warn; do
+            unset PYTHONUTF8 PYTHONWARNDEFAULTENCODING
+            if [ $mode = utf8 ]; then export PYTHONUTF8=1; fi
+            if [ $mode = warn ]; then export PYTHONWARNDEFAULTENCODING=1; fi
+            echo "== fixed ($mode)"
+            $py AI-Agent/scripts/repo_guard-tests.py > log 2>&1 || failed=1
+            cat log
+            if [ $mode = warn ] && grep -q EncodingWarning log; then failed=1; fi
+          done
+          exit $failed
