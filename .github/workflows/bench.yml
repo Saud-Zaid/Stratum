@@ -1,6 +1,7 @@
 name: ssr-bench
 
-# SSR S6: repo_guard S1 on Windows runners, as published and with the test that finds Git Bash. It changes nothing.
+# SSR S6 step 4: the beta.18 release tree against beta.17: golden results, and install-and-check with every step timed.
+# It measures and changes nothing.
 on:
   push:
     branches: [ssr-bench]
@@ -8,18 +9,23 @@ on:
 permissions:
   contents: read
 
+env:
+  BASE: v1.0.0-beta.17
+  NEW: 3e351414d5581c9ae7f373b5c747e5e6873d764a
+
 jobs:
-  s1:
-    timeout-minutes: 20
+  golden:
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, windows-latest]
-        ref: [v1.0.0-beta.17, ssr-t02-tree]
+        os: [windows-2025, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
+    env:
+      STRATEGY_LEG: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,29 +33,74 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
-          ref: ${{ matrix.ref }}
-          path: tree
+          ref: ${{ env.BASE }}
+          path: base
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+          path: new
       - uses: astral-sh/setup-uv@v7
-      - name: The runtime
-        working-directory: tree
-        run: uv sync --locked
-      - name: As it is, then with the fixed test
-        working-directory: tree
+      - name: Golden results of both trees, compared with each other
         run: |
-          set +e
-          py=.venv/Scripts/python.exe
-          $py -c 'import shutil; print("git:", shutil.which("git"))'
-          echo "== as published"
-          $py AI-Agent/scripts/repo_guard-tests.py
-          cp ../harness/.github/ssr-bench/repo_guard-tests.fixed.py AI-Agent/scripts/repo_guard-tests.py
-          failed=0
-          for mode in utf8 plain warn; do
-            unset PYTHONUTF8 PYTHONWARNDEFAULTENCODING
-            if [ $mode = utf8 ]; then export PYTHONUTF8=1; fi
-            if [ $mode = warn ]; then export PYTHONWARNDEFAULTENCODING=1; fi
-            echo "== fixed ($mode)"
-            $py AI-Agent/scripts/repo_guard-tests.py > log 2>&1 || failed=1
-            cat log
-            if [ $mode = warn ] && grep -q EncodingWarning log; then failed=1; fi
+          scripts=harness/.github/ssr-bench
+          python "$scripts/golden.py" run --tree base --work "$RUNNER_TEMP/g1" --out "out/golden-b17-${RUNNER_OS}.json"
+          python "$scripts/golden.py" run --tree new --work "$RUNNER_TEMP/g2" --out "out/golden-b18-${RUNNER_OS}.json"
+          # compare exits 1 on any difference; the run reads the lines
+          python "$scripts/golden.py" compare "out/golden-b17-${RUNNER_OS}.json" "out/golden-b18-${RUNNER_OS}.json" |
+            tee "out/golden-compare-${RUNNER_OS}.txt" || true
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ssr-golden-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error
+
+  bench:
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      STRATEGY_LEG: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: harness
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.BASE }}
+          path: base
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+          path: new
+      - uses: astral-sh/setup-uv@v7
+      - name: Wait for a quiet machine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
+      - name: Timings of both trees
+        run: |
+          mkdir -p out
+          { echo "runner=${{ matrix.os }} run=${GITHUB_RUN_ID}"; git --version; python --version; } |
+            tee "out/machine-${RUNNER_OS}.txt"
+          for tree in base new; do
+            python harness/.github/ssr-bench/bench.py --tree "$tree" --work "$RUNNER_TEMP/b-$tree" \
+              --out "out/bench-$tree-${RUNNER_OS}.json" --md "out/bench-$tree-${RUNNER_OS}.md"
+            cat "out/bench-$tree-${RUNNER_OS}.md" >> "$GITHUB_STEP_SUMMARY"
           done
-          exit $failed
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ssr-bench-${{ matrix.os }}
+          path: out/
+          if-no-files-found: error
+
