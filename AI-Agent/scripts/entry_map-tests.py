@@ -42,7 +42,8 @@ def tree(
         (root / f).write_text("", encoding="utf-8")
     for link, target in links:
         (root / link).parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(target, root / link)
+        # Windows reads a relative link target only with its own separator
+        os.symlink(target.replace("/", os.sep), root / link)
     return root
 
 
