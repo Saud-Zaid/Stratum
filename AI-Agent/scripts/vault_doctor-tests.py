@@ -930,9 +930,21 @@ def setup(box: Box, vault: Path, *args: str, **env: str) -> subprocess.Completed
     return setup_arguments(box, vault, *args, **env)
 
 
+def setup_shell() -> str:
+    """The `sh` that starts setup.sh. On Windows it is Git's wrapper, which adds its own tool folders to PATH; from
+    Git Bash a plain `sh` that adds nothing comes first, and the sandbox's PATH holds no `dirname`."""
+    if not WINDOWS:
+        return "sh"
+    asked = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, encoding="utf-8", check=True)
+    wrapper = Path(asked.stdout.strip()).parents[2] / "bin" / "sh.exe"  # <git>/mingw64/libexec/git-core
+    if not wrapper.is_file():
+        raise RuntimeError(f"Git's sh wrapper is not at {wrapper}")
+    return str(wrapper)
+
+
 def setup_arguments(box: Box, vault: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
     """setup.sh with arguments that it answers before it looks for any program: this works on Windows too."""
-    return box.run(["sh", "setup.sh", *args], vault, **env)
+    return box.run([setup_shell(), "setup.sh", *args], vault, **env)
 
 
 def said(r: subprocess.CompletedProcess) -> tuple:

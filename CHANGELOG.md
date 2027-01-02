@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0-beta.18] - 2027-01-02
+
+### Changed
+- **Saving a note starts fewer programs.** The checks that run on a save now share one Python process and ask git once for what they all need. No check was removed.
+- The map of your folders that an agent reads at the start of a session is built by reading each folder once, and the longer it took before, the more you gain.
+- The check keeps three of its answers between runs and counts them again when anything that decides them changes.
+- The scripts that walk your vault no longer enter the worktrees under `.claude/worktrees`, `.venv`, `.vault-release`, `node_modules`, or a `.trash` or `.obsidian` folder inside another folder. A note in one of them is no longer checked or listed.
+
 ## [1.0.0-beta.17] - 2026-12-27
 
 ### Added
@@ -344,7 +352,8 @@ All notable changes to this project are documented in this file. The format foll
 ### Security
 - Plugin code is fetched over HTTPS and verified against pinned SHA-256 hashes; no plugin token is stored in the repository.
 
-[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.17...HEAD
+[Unreleased]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.18...HEAD
+[1.0.0-beta.18]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.17...v1.0.0-beta.18
 [1.0.0-beta.17]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.16...v1.0.0-beta.17
 [1.0.0-beta.16]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.15...v1.0.0-beta.16
 [1.0.0-beta.15]: https://github.com/Saud-Zaid/Stratum/compare/v1.0.0-beta.14...v1.0.0-beta.15

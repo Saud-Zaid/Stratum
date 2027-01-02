@@ -410,11 +410,13 @@ def outside_links(vault: Path, rel: str, names: dict) -> list[tuple[str, int, st
     return out
 
 
-def guarded(vault: Path) -> list[str]:
-    """The projects the link guard reads: the owner switch on, the marker not links: off."""
+def guarded(vault: Path, found: list[str] | None = None) -> list[str]:
+    """The projects the link guard reads: the owner switch on, the marker not links: off. `found` is what projects()
+    gave, when the caller has it already."""
     if owner_switch(vault, "project_link_guard") == "off":
         return []
-    return [r for r in projects(vault) if marker(vault / r).get("links", "warn").lower() != "off"]
+    found = projects(vault) if found is None else found
+    return [r for r in found if marker(vault / r).get("links", "warn").lower() != "off"]
 
 
 def state_lines(vault: Path) -> list[str]:
@@ -429,11 +431,12 @@ def state_lines(vault: Path) -> list[str]:
 def _state_lines(vault: Path) -> list[str]:
     """The lines of state_lines, unguarded."""
     out = []
-    for rel in projects(vault):
+    found = projects(vault)   # one walk for both uses; it enters the worktrees on purpose
+    for rel in found:
         r = risks(status(vault / rel))
         if r:
             out.append(f"project\t{rel}\t{', '.join(r)}")
-    todo = guarded(vault)
+    todo = guarded(vault, found)
     links = [x for rel in todo for x in outside_links(vault, rel, note_index(vault))] if todo else []
     if links:
         people = sum(1 for x in links if x[3])

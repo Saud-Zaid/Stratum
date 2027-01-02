@@ -58,6 +58,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -311,9 +312,12 @@ class Lost(NamedTuple):
 # ---- git and text --------------------------------------------------------------------------------------------------
 def git_bytes(root: Path, *args: str, data: bytes | None = None, env: dict | None = None, may: int = 0) -> bytes:
     """git's output, run in the vault. A hook's own GIT_* variables stay, so the index of the commit is the one that
-    is read and changed. An exit code over `may` raises."""
+    is read and changed. An exit code over `may` raises. In the commit hooks' runner, a repeated question is answered
+    from git_memo, which is never imported here: a vault with old and new files must not fail on a missing one."""
     cmd = ["git", "-C", str(root), "-c", "core.quotepath=off", *args]
-    done = subprocess.run(cmd, input=data, capture_output=True, env=env, check=False)
+    memo = sys.modules.get("git_memo")
+    run = memo.run if memo else subprocess.run
+    done = run(cmd, input=data, capture_output=True, env=env, check=False)
     if done.returncode > may or done.returncode < 0:
         lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise Refused(f"git {args[0]} failed: {lines[0] if lines else done.returncode}")
@@ -2800,12 +2804,27 @@ def run(ns: Any) -> int:
     return run_list(root)
 
 
+def message_form(argv: list) -> Any:
+    """What the parser gives for `message <file>`, made without the shared library: the commit-msg hook would pay its
+    whole import for this one form. None for every other form."""
+    if len(argv) != 2 or argv[0] != "message" or argv[1].startswith("-"):
+        return None
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+    return SimpleNamespace(root="", staged=False, command="message", path=argv[1])
+
+
 def main(argv: list | None = None) -> int:
     """Entry point."""
-    from _vaultlib import force_utf8_stdio
+    argv = sys.argv[1:] if argv is None else argv
+    ns = message_form(argv)
+    if ns is None:
+        from _vaultlib import force_utf8_stdio
 
-    force_utf8_stdio()
-    ns = parse_args(sys.argv[1:] if argv is None else argv)
+        force_utf8_stdio()
+        ns = parse_args(argv)
     try:
         return run(ns)
     except (Refused, OSError, ValueError) as e:

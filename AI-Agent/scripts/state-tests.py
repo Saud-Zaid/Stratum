@@ -885,6 +885,13 @@ finally:
     _sweep(_two)
 
 
+
+# SSR-T02 P10: the due list reads the vault and not a worktree's copy
+_rc, _out = _state_cli({"d.md": "---\ndue: 2020-01-02\n---\n# d\n",
+                        ".claude/worktrees/w1/w.md": "---\ndue: 2020-01-03\n---\n# w\n"})
+ok("P10-due-of-the-vault-note-and-none-of-the-worktree",
+   _rc == 0 and "due\t2020-01-02\td.md" in _out and "2020-01-03" not in _out, _out[-400:])
+
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)
 print(f"STATE-TESTS {P}/{len(R)}")
 for name, c, got in R:

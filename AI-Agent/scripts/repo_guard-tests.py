@@ -151,8 +151,9 @@ run = {"capture_output": True, "text": True, "encoding": "utf-8", "errors": "rep
 via = ["git"]
 if os.name == "nt":
     _git = shutil.which("git") or ""
-    _bash = next((p for p in (Path(_git).parents[1] / "bin/bash.exe", Path(_git).parents[1] / "usr/bin/bash.exe")
-                  if _git and p.is_file()), None)
+    # one level up for Git/cmd/git.exe, two for Git/ucrt64/bin/git.exe and Git/mingw64/bin/git.exe
+    _bash = next((p for up in Path(_git).parents[1:3] for p in (up / "bin/bash.exe", up / "usr/bin/bash.exe")
+                  if p.is_file()), None)
     # set PATH inside bash, as omp-guarded does: the Git Bash launcher puts its own git first on the inherited PATH
     via = [str(_bash), "-c", 'PATH="$(cygpath -u "$0"):$PATH" exec git "$@"', str(shim.parent)] if _bash else ["git"]
 r = subprocess.run([*via, "-C", str(st), "status"], **run, check=False)
@@ -169,6 +170,14 @@ if link is not None:
     env3 = dict(env, STRATUM_HOME_REPO=str(link))
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **dict(run, env=env3, cwd=link), check=False)
     ok("S2b the git shim takes a home path reached through a link as the home repository", r.returncode == 0, r)
+
+
+# SSR-T02 P8: a worktree that is not ignored is a child repository for `git add -A`
+v2 = repo(TMP / "v2", marker=False)
+(v2 / ".claude/worktrees/w1").mkdir(parents=True)
+(v2 / ".claude/worktrees/w1/.git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+found, rc = RG.verdict("git add -A", v2, v2)
+ok("P8 git add -A is reported for a worktree that is not ignored", {k for k, _ in found} == {"add-all-child"}, found)
 
 F = [n for n, c, _ in R if not c]
 print(f"REPO-GUARD-TESTS {len(R) - len(F)}/{len(R)}")

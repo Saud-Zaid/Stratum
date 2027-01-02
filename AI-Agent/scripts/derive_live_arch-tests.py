@@ -6,6 +6,7 @@ files before any call -- the real live document is never touched by tests.
 Usage: derive_live_arch-tests"""
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import derive_live_arch as D
@@ -105,6 +106,28 @@ try:
     ok("T12-english-script-figure-drift-blocks", D.check() == 1)
     D.derive()
     ok("T13-derive-keeps-the-english-word", "3 scripts" in D.LIVE_DOC.read_text(encoding="utf-8") and D.check() == 0)
+    # T15-T19 (SSR-T01 remedy F): `keep` gets the bytes, the rule and the interpreter, and its answer is used
+    _asked = []
+
+    def _keep(kind: str, parts: list, make: Callable, good: Callable) -> object:
+        _asked.append((kind, parts, make, good))
+        return make()
+
+    D.LIVE_DOC.write_text("The tool layer has 3 scripts: 3 \u2705, 0 \u26a0\ufe0f, 0 \u274c\n", encoding="utf-8")
+    _odd = _V / "AI-Agent" / "scripts" / "d.py"
+    _odd.write_bytes(b"def broken(:\r\n")
+    ok("T15-keep-computes-as-without-it",
+       D.ast_measured(_keep) == D.ast_measured() == (4, 3, 0, 1), str(D.ast_measured()))
+    _kind, _parts, _make, _good = _asked[-1]
+    ok("T16-the-key-holds-the-files-the-rule-and-the-python",
+       _kind == "parse" and {b"d.py", b"def broken(:\r\n", Path(D.__file__).read_bytes(), sys.version.encode()}
+       <= set(_parts), str(_kind))
+    ok("T17-only-a-count-in-range-is-good",
+       _good(0) and _good(4) and not any(_good(x) for x in (True, -1, 5, "1", [1], None)))
+    _odd.write_bytes(b"x = '\xff'\n")
+    ok("T19-bytes-that-are-not-utf-8-count-as-broken", D.ast_measured(_keep) == D.ast_measured() == (4, 3, 0, 1))
+    _odd.unlink()
+    ok("T18-check-hands-keep-on", D.check(lambda *_: 1) == 1 and D.check(lambda *_: 0) == 0)
     D.LIVE_DOC = _V / "Gone.md"
     ok("T14-missing-live-doc-blocks", D.check() == 1)
 finally:
