@@ -1,8 +1,6 @@
 name: ssr-bench
 
-# SSR-T02: beta.17 and the tree with the pruning walker on GitHub's machines. It measures and changes nothing.
-# The branch ssr-bench holds this file as .github/workflows/bench.yml, and golden.py, bench.py, commit_ab.py,
-# update_trial.py and ab_bench.py in .github/ssr-bench/. The branch ssr-t02-tree holds the new release tree.
+# SSR-T02, run 28: only the two suites that were red in run 53311369095, and repo_guard on beta.17 beside them.
 on:
   push:
     branches: [ssr-bench]
@@ -10,119 +8,13 @@ on:
 permissions:
   contents: read
 
-env:
-  BASE: v1.0.0-beta.17
-  NEW: ssr-t02-tree
-  # the tree before this change, so golden can tell this change apart from what came before it
-  PREV: ssr-t01-tree
-
 jobs:
-  bench:
-    timeout-minutes: 120
-    runs-on: windows-2025
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: Timings of both trees, entry_map among the steps, 10 runs
-        run: |
-          mkdir -p out
-          git -C new rev-parse HEAD | tee out/commit.txt
-          { echo "run=${GITHUB_RUN_ID}"; git --version; python --version; } | tee out/machine.txt
-          failed=0
-          for tree in base new; do
-            python harness/.github/ssr-bench/bench.py --tree "$tree" --work "$RUNNER_TEMP/b-$tree" \
-              --out "out/bench-$tree.json" --md "out/bench-$tree.md" --runs 10 || failed=1
-            cat "out/bench-$tree.md" >> "$GITHUB_STEP_SUMMARY" || failed=1
-          done
-          exit $failed
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-t02-bench
-          path: out/
-          if-no-files-found: error
-
-  entry-map-ab:
-    timeout-minutes: 45
-    runs-on: windows-2025
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: A member vault, small and with 2000 extra notes
-        run: |
-          python - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, "harness/.github/ssr-bench")
-          import golden as g
-          work = Path(os.environ["RUNNER_TEMP"]) / "ab"
-          env = g.clean_env(work)
-          for name, bulk in (("member", 0), ("large", 2000)):
-              vault, _ = g.build_vault(Path("new").resolve(), work, name, env, None)
-              if bulk:
-                  g.add_bulk(vault, bulk)
-          PY
-      - name: The two entry_map scripts, 30 rounds, and what each prints
-        run: |
-          mkdir -p out
-          work="$(cygpath -m "$RUNNER_TEMP")/ab"
-          py="$work/member/.venv/Scripts/python.exe"
-          a="$(cygpath -m "$PWD")/base/AI-Agent/scripts/entry_map.py"
-          b="$(cygpath -m "$PWD")/new/AI-Agent/scripts/entry_map.py"
-          different=0
-          for name in member large; do
-            echo "== $name"
-            "$py" "$a" "$work/$name" > "out/map-b17-$name.txt"
-            "$py" "$b" "$work/$name" > "out/map-new-$name.txt"
-            diff "out/map-b17-$name.txt" "out/map-new-$name.txt" || different=1
-            "$py" harness/.github/ssr-bench/ab_bench.py --runs 30 --warmup 2 --json "out/ab-$name.json" \
-              "\"$py\" \"$a\" \"$work/$name\"" "\"$py\" \"$b\" \"$work/$name\"" | tee "out/ab-$name.txt"
-          done
-          cat out/ab-member.txt out/ab-large.txt >> "$GITHUB_STEP_SUMMARY"
-          exit $different
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-t02-ab
-          path: out/
-          if-no-files-found: error
-
   suites:
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mode: [utf8, plain, warn]
+        tree: [v1.0.0-beta.17, ssr-t01-tree, ssr-t02-tree]
     runs-on: windows-2025
     defaults:
       run:
@@ -131,116 +23,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
+          ref: ${{ matrix.tree }}
           path: new
       - uses: astral-sh/setup-uv@v7
       - name: The runtime
         working-directory: new
         run: uv sync --locked
-      - name: The changed shipped suites
+      - name: entry_map and repo_guard, with what the shim call sees
         working-directory: new
-        env:
-          MODE: ${{ matrix.mode }}
         run: |
           set +e
-          mkdir -p ../out "$RUNNER_TEMP/t"
+          mkdir -p "$RUNNER_TEMP/t"
           export TMPDIR="$(cygpath -m "$RUNNER_TEMP/t")" TEMP="$(cygpath -w "$RUNNER_TEMP/t")" TMP="$(cygpath -w "$RUNNER_TEMP/t")"
-          unset PYTHONUTF8 PYTHONWARNDEFAULTENCODING
-          if [ "$MODE" = utf8 ]; then export PYTHONUTF8=1; fi
-          if [ "$MODE" = warn ]; then export PYTHONWARNDEFAULTENCODING=1; fi
           failed=0
-          for suite in entry_map vault_query project_repo repo_guard walk_guard; do
-            echo "== $suite ($MODE)"
-            log="../out/$suite-$MODE.log"
-            .venv/Scripts/python.exe "AI-Agent/scripts/$suite-tests.py" 2>&1 | tee "$log"
-            rc=${PIPESTATUS[0]}
-            warnings=$(grep -c EncodingWarning "$log" || true)
-            echo "$suite $MODE rc=$rc EncodingWarning=$warnings $(grep -E -- '-TESTS [0-9]+/[0-9]+' "$log" | tail -1)" |
-              tee -a "../out/summary-$MODE.txt"
-            [ "$rc" = 0 ] || failed=1
-            if [ "$MODE" = warn ] && [ "$warnings" != 0 ]; then failed=1; fi
+          for suite in entry_map repo_guard; do
+            [ -f "AI-Agent/scripts/$suite-tests.py" ] || continue
+            echo "== $suite"
+            .venv/Scripts/python.exe "AI-Agent/scripts/$suite-tests.py" 2>&1 | tail -15
+            [ "${PIPESTATUS[0]}" = 0 ] || failed=1
           done
-          cat "../out/summary-$MODE.txt" >> "$GITHUB_STEP_SUMMARY"
+          echo "== shim"
+          head -3 AI-Agent/agent-shims/git | od -c | head -5
+          which -a git
           exit $failed
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-t02-suites-${{ matrix.mode }}
-          path: out/
-          if-no-files-found: error
-
-  golden:
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.PREV }}
-          path: prev
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: Golden results of three trees
-        run: |
-          scripts=harness/.github/ssr-bench
-          for tree in base prev new; do
-            python "$scripts/golden.py" run --tree "$tree" --work "$RUNNER_TEMP/g-$tree" --out "out/golden-$tree-${RUNNER_OS}.json"
-          done
-          # new against the tree before this change must be equal; against beta.17 the lines are read, not judged
-          python "$scripts/golden.py" compare "out/golden-base-${RUNNER_OS}.json" "out/golden-new-${RUNNER_OS}.json" |
-            tee "out/golden-compare-b17-${RUNNER_OS}.txt" || true
-          python "$scripts/golden.py" compare "out/golden-prev-${RUNNER_OS}.json" "out/golden-new-${RUNNER_OS}.json" |
-            tee "out/golden-compare-prev-${RUNNER_OS}.txt"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-t02-golden-${{ matrix.os }}
-          path: out/
-          if-no-files-found: error
-
-  update:
-    timeout-minutes: 45
-    runs-on: windows-2025
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: Update from the published release, then undo, case plain
-        run: |
-          mkdir -p out
-          python harness/.github/ssr-bench/update_trial.py --tree new --folder "$RUNNER_TEMP/u" \
-            --from-release "$BASE" plain 2>&1 | tee out/update.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-t02-update
-          path: out/
-          if-no-files-found: error
