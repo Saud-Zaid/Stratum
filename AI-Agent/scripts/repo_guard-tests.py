@@ -170,6 +170,14 @@ if link is not None:
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], **dict(run, env=env3, cwd=link), check=False)
     ok("S2b the git shim takes a home path reached through a link as the home repository", r.returncode == 0, r)
 
+
+# SSR-T02 P8: a worktree that is not ignored is a child repository for `git add -A`
+v2 = repo(TMP / "v2", marker=False)
+(v2 / ".claude/worktrees/w1").mkdir(parents=True)
+(v2 / ".claude/worktrees/w1/.git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+found, rc = RG.verdict("git add -A", v2, v2)
+ok("P8 git add -A is reported for a worktree that is not ignored", {k for k, _ in found} == {"add-all-child"}, found)
+
 F = [n for n, c, _ in R if not c]
 print(f"REPO-GUARD-TESTS {len(R) - len(F)}/{len(R)}")
 for name, c, got in R:

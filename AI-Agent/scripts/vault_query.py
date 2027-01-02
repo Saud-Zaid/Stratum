@@ -562,7 +562,8 @@ def walk_md(vault: Path, folders):
             cands = []
             for dirpath, dirnames, filenames in os.walk(base):
                 dirnames[:] = sorted(d for d in dirnames if d not in V.SKIP_DIRS
-                                     and (INCLUDE_PROJECTS or not V.is_project_dir(Path(dirpath) / d)))
+                                     and (INCLUDE_PROJECTS or not V.is_project_dir(Path(dirpath) / d))
+                                     and not (d == "worktrees" and os.path.basename(dirpath) == ".claude"))
                 cands += [Path(dirpath) / n for n in sorted(filenames) if n.endswith(".md")]
         else:
             one = base if f.endswith(".md") else vault / (f + ".md")

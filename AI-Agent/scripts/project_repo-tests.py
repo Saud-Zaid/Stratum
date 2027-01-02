@@ -583,6 +583,40 @@ for label, extra in (("plain", []), ("keep-history", ["--keep-history"])):
 for k, val in before_env.items():
     ENV.pop(k, None) if val is None else ENV.update({k: val})
 
+
+# ---- SSR-T02 P8: a nested repository without a marker is still listed, and so is a worktree
+v = vault()
+git(v, "init", "-q", str(v / "nested"))
+(v / ".claude/worktrees/w1").mkdir(parents=True)
+(v / ".claude/worktrees/w1/.git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+got = sorted(x.split("\t")[1] for x in PR.unmarked_repos(v, set()))
+ok("P8-unmarked-repos-lists-the-repository-and-the-worktree", got == [".claude/worktrees/w1", "nested"], got)
+
+# ---- SSR-T02 P11: a marked project inside a worktree is still reported, and one walk finds both
+v = vault()
+inside = ".claude/worktrees/w1/01-Projects/P"
+for rel in ("01-Projects/Q", inside):
+    p = v / rel
+    p.mkdir(parents=True)
+    (p / PR.PROJECT_MARKER).write_text("name: x\n", encoding="utf-8")
+    git(p, "init", "-q")
+    git(p, "add", "-A")
+    git(p, "commit", "-q", "-m", "only here")
+real_projects = PR.projects
+walked: list = []
+PR.projects = lambda *a: (walked.append(a), real_projects(*a))[1]
+try:
+    lines = PR.state_lines(v)
+finally:
+    PR.projects = real_projects
+told = {x.split("\t")[1] for x in lines if x.startswith("project\t")}
+ok("P11-state-lines-names-both", {"01-Projects/Q", inside} <= told, lines)
+ok("P11-one-walk-in-a-state-lines-run", len(walked) == 1, len(walked))
+for word in ("status", "doctor"):
+    rc, out = cli(v, word)
+    ok(f"P11-{word}-names-both", "01-Projects/Q" in out and inside in out, out)
+ok("P11-the-backup-notice-list-holds-both", {"01-Projects/Q", inside} <= set(PR.projects(v)), PR.projects(v))
+
 for t in TMP:
     shutil.rmtree(t, ignore_errors=True)
 F, P = sum(1 for _, c, _ in R if not c), sum(1 for _, c, _ in R if c)

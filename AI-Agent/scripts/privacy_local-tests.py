@@ -4670,6 +4670,58 @@ def c75_16_the_form_of_the_new_keys() -> None:
             ok(f"75-16-{key}-{type(other).__name__}", r.returncode == 1 and f"`{key}` has another form" in r.stderr, r)
 
 
+# ---- the message step without the shared library (SSR-T01, M) ------------------------------------------------------
+def both_ways(v: Vault, text: str | None, at: Path | None = None) -> list:
+    """`message <file>`, and the same through the parser: (exit code, output, errors, the file after) of each."""
+    found = []
+    for form in ([], ["--root="]):  # an empty --root goes to VAULT and then to the script's place, as no --root does
+        file = v.root.parent / "message.txt"
+        file.unlink(missing_ok=True)
+        if text is not None:
+            file.write_text(text, encoding="utf-8")
+        before = file.read_bytes() if file.exists() else None  # with this system's line ends
+        r = run([sys.executable, FILE, *form, "message", file], v.root, VAULT=str(at or v.root))
+        found.append((r.returncode, r.stdout, r.stderr, file.read_bytes() if file.exists() else None, before))
+    return found
+
+
+@case
+def c80_the_short_message_form_does_what_the_long_one_does() -> None:
+    v, other = vault("c80"), vault("c80-other")
+    v.write("mine.md", note("local"))
+    v.save()
+    other.write("theirs.md", note("local"))
+    other.save()
+    said = "a save of mine.md and theirs.md\n"
+    short, long = both_ways(v, said)
+    ok("80-a-local-name-as-the-long-way", short == long and short[0] == 0 and b"mine.md" not in short[3], (short, long))
+    short, long = both_ways(v, said, other.root)
+    named = b"mine.md" in short[3] and b"theirs.md" not in short[3]
+    ok("80-VAULT-names-another-vault", short == long and short[0] == 0 and named, (short, long))
+    short, long = both_ways(v, None)
+    ok("80-a-missing-file-as-the-long-way", short == long and short[0] == 1, (short, long))
+    (v.root / ".git/stratum-local/state.json").write_text("{", encoding="utf-8")
+    short, long = both_ways(v, said)
+    refused = short[0] == 1 and short[3] == short[4]  # the file as it was written, byte for byte
+    ok("80-a-damaged-list-as-the-long-way", short == long and refused, (short, long))
+
+
+@case
+def c80_the_message_is_cleaned_without_the_shared_library() -> None:
+    v = vault("c80-lib")
+    v.write("mine.md", note("local"))
+    v.save()
+    scripts = v.root.parent / "tool"
+    scripts.mkdir()
+    for name in ("privacy_local.py", "owner_settings.py"):
+        shutil.copy2(HERE / name, scripts / name)
+    (scripts / "_vaultlib.py").write_text("def broken(:\n", encoding="utf-8")
+    file = v.root.parent / "message.txt"
+    file.write_text("a save of mine.md\n", encoding="utf-8")
+    r = run([sys.executable, scripts / "privacy_local.py", "message", file], v.root, VAULT=str(v.root))
+    ok("80-a-damaged-library-still-cleans", r.returncode == 0 and "mine.md" not in file.read_text("utf-8"), r)
+
+
 def attempt(fn: Callable, results: list) -> None:
     """One case, with a list of its own for its results."""
     OWN.results = results
