@@ -50,7 +50,7 @@ TOTALS = {
     "vault_doctor": 42,
     "walk_guard": 5,
     # task R2-B changed audit.py and derive_live_arch.py: counted on Linux in the release tree, never yet on Windows
-    "audit_cas": 106,
+    "audit_cas": 107,
     "derive_live_arch": 23,
 }
 # the first word of a suite's count line, where it is not the file name in capitals with dashes
