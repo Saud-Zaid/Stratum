@@ -14,6 +14,7 @@ AD13 M04 Verification:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -455,11 +456,28 @@ def _rows(v: Path) -> dict:
         con.close()
 
 
+def _sealed(kind: str, key: str, text: str) -> str:
+    """The stored form, worked out here apart from audit.py: a digest over kind, key and value json, then the json."""
+    h = hashlib.sha256()
+    for part in (kind, key, text):
+        raw = part.encode("utf-8")
+        h.update(b"%d:" % len(raw))
+        h.update(raw)
+    return f"{h.hexdigest()}:{text}"
+
+
+def _plant_in(con: sqlite3.Connection, value: str | None, kind: str = "") -> None:
+    """Put the value in the rows with a correct digest, so that the check behind the digest is the one asked."""
+    for k, key in con.execute("SELECT kind, key FROM audit_answers").fetchall():
+        if not kind or k == kind:
+            con.execute("UPDATE audit_answers SET value = ? WHERE kind = ? AND key = ?",
+                        (None if value is None else _sealed(k, key, value), k, key))
+
+
 def _plant(v: Path, value: str, kind: str = "") -> None:
     con = _store(v)
     with con:
-        con.execute("UPDATE audit_answers SET value = ?" + (" WHERE kind = ?" if kind else ""),
-                    (value, kind) if kind else (value,))
+        _plant_in(con, value, kind)
     con.close()
 
 
@@ -527,7 +545,7 @@ def test_kept_unit() -> None:
     ok("T40c-no-store-and-rebuild-compute", len(calls) == 4)
     got = []
     for bad in ("true", "-5", "[1]", "x{", '"7"', "[" * 100000, None):
-        con.execute("UPDATE audit_answers SET value = ?", (bad,))
+        _plant_in(con, bad)
         got.append(ask([b"a", b"bc"]))
     ok("T40d-a-damaged-or-wrong-typed-row-computes", got == [7] * 7 and len(calls) == 11, f"{got} calls={len(calls)}")
     try:
@@ -580,6 +598,215 @@ def test_kept_code_key() -> None:
     ok("T41c-the-kept-fingerprint-is-the-computed-one", first == again == code_fingerprint(entry))
 
 
+def test_kept_digest() -> None:
+    """T50: a row that was edited by hand or moved is not trusted, whatever its type."""
+    import audit
+    con = sqlite3.connect(":memory:")
+    calls = []
+
+    def good(v: object) -> bool:
+        return type(v) is int
+
+    def ask(part: bytes, answer: int) -> object:
+        return audit.kept(con, "k", [part], lambda: calls.append(1) or answer, good)
+
+    def row(part: bytes) -> tuple[str, str]:
+        h = hashlib.sha256(b"k")
+        h.update(b"%d:" % len(part))
+        h.update(part)
+        found = con.execute("SELECT value FROM audit_answers WHERE kind = 'k' AND key = ?", (h.hexdigest(),))
+        return h.hexdigest(), found.fetchone()[0]
+
+    def put(kind: str, key: str, value: object) -> None:
+        con.execute("INSERT OR REPLACE INTO audit_answers VALUES (?, ?, ?)", (kind, key, value))
+
+    def fresh() -> None:
+        con.execute("DROP TABLE IF EXISTS audit_answers")
+        audit._write_answer(con, "k", "seed", 0, False)
+        calls.clear()
+
+    fresh()
+    ask(b"one", 1)
+    key, stored = row(b"one")
+    head, colon, _ = stored.rpartition(":")
+    put("k", key, head + colon + "8")
+    got = ask(b"one", 1)
+    ok("T50a-an-edited-value-of-the-right-type-computes", got == 1 and len(calls) == 2, f"{got}")
+    put("k", key, "8")
+    got = ask(b"one", 1)
+    ok("T50b-a-bare-value-computes", got == 1 and len(calls) == 3, f"{got}")
+
+    fresh()
+    for part, answer in ((b"one", 1), (b"two", 2)):
+        audit.kept(con, "k", [part], lambda: answer, good, used=set())
+    (key, stored), (other, _) = row(b"one"), row(b"two")
+    put("k", other, stored)
+    got = ask(b"two", 2)
+    ok("T50c-a-row-moved-to-another-key-computes", got == 2 and len(calls) == 1, f"{got}")
+    put("j", key, stored)
+    got = audit._read_answer(con, "j", key, good)
+    ok("T50d-a-row-moved-to-another-kind-computes", got == (False, None), f"{got}")
+    put("k", key, stored)  # the recompute of "two" above dropped every other row of kind k
+    ok("T50e-the-row-in-its-place-is-read", audit._read_answer(con, "k", key, good) == (True, 1))
+    got = []
+    for junk in (8, b"8", "", ":8"):
+        put("k", key, junk)
+        got.append(audit._read_answer(con, "k", key, good))
+    ok("T50f-a-value-that-is-no-sealed-text-computes", got == [(False, None)] * 4, f"{got}")
+
+
+def test_kept_code_inputs() -> None:
+    """T51: each input of the code fingerprint's key, changed alone, works it out again."""
+    from importlib import metadata
+
+    import audit
+    con = sqlite3.connect(":memory:")
+    calls: list = []
+    real = (audit.code_fingerprint, metadata.version, sys.version, sys.warnoptions)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for name in ("e.py", "f.py", "m.py"):
+            (root / name).write_text("x = 1\n", encoding="utf-8")
+        entry = ["e.py"]
+
+        def computed() -> bool:
+            was = len(calls)
+            audit.kept_code_fingerprint(con, root / entry[0])
+            return len(calls) > was
+
+        def moved(label: str, change: Callable[[], object]) -> None:
+            computed()
+            settled = not computed()
+            change()
+            ok(f"T51-{label}", settled and computed())
+
+        def library(dist: str) -> None:
+            under = metadata.version
+            metadata.version = lambda d: under(d) + ("+probe" if d == dist else "")
+
+        try:
+            audit.code_fingerprint = lambda e: calls.append(1) or "a" * 40
+            moved("another-entry", lambda: entry.__setitem__(0, "f.py"))
+            moved("another-python-version", lambda: setattr(sys, "version", sys.version + " probe"))
+            moved("another-warning-option", lambda: setattr(sys, "warnoptions", [*sys.warnoptions, "ignore"]))
+            for dist in audit.FINGERPRINT_LIBS:
+                moved(f"another-{dist}-version", lambda: library(dist))
+            moved("other-bytes-of-a-script", lambda: (root / "m.py").write_text("x = 2\n", encoding="utf-8"))
+            moved("another-name-of-a-script", lambda: (root / "m.py").rename(root / "n.py"))
+        finally:
+            audit.code_fingerprint, metadata.version, sys.version, sys.warnoptions = real
+
+
+def test_kept_count_inputs() -> None:
+    """T52: each input of the unparsable-script count's key, changed alone, counts again."""
+    import audit
+    import derive_live_arch as d
+    con = sqlite3.connect(":memory:")
+    calls: list = []
+    real = (d.VAULT, d.load_profile, d.__file__, sys.version)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        scripts = root / "AI-Agent" / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "a.py").write_text("x = 1\n", encoding="utf-8")
+        rule = root / "rule.py"
+        rule.write_text("R = 1\n", encoding="utf-8")
+
+        def keep(kind: str, parts: list, make: Callable, good: Callable) -> object:
+            return audit.kept(con, kind, parts, lambda: calls.append(1) or make(), good)
+
+        def computed() -> bool:
+            was = len(calls)
+            d.ast_measured(keep)
+            return len(calls) > was
+
+        def moved(label: str, change: Callable[[], object]) -> None:
+            computed()
+            settled = not computed()
+            change()
+            ok(f"T52-{label}", settled and computed())
+
+        try:
+            d.VAULT, d.load_profile, d.__file__ = root, lambda v: {"mode": "probe"}, str(rule)
+            moved("another-python-version", lambda: setattr(sys, "version", sys.version + " probe"))
+            moved("other-bytes-of-the-rule", lambda: rule.write_text("R = 2\n", encoding="utf-8"))
+            moved("other-bytes-of-a-measured-file",
+                  lambda: (scripts / "a.py").write_text("x = 2\n", encoding="utf-8"))
+            moved("another-name-of-a-measured-file", lambda: (scripts / "a.py").rename(scripts / "b.py"))
+        finally:
+            d.VAULT, d.load_profile, d.__file__, sys.version = real
+
+
+def _token_keys(v: Path) -> set:
+    return {key for kind, key in _rows(v) if kind == "o200k"}
+
+
+def _patched_audit(v: Path, patch: str) -> None:
+    """The copy's audit, run in a process where one thing it reads is changed first."""
+    path = v / "AI-Agent" / "scripts" / "audit.py"
+    code = ("import runpy, sys; sys.path.insert(0, 'AI-Agent/scripts'); import tiktoken, _vaultlib; "
+            f"{patch}; sys.argv = [{str(path)!r}, *{F_ARGS!r}]; runpy.run_path({str(path)!r}, run_name='__main__')")
+    subprocess.run([sys.executable, "-B", "-c", code], cwd=str(v), env=dict(os.environ, VAULT=str(v)),
+                   capture_output=True, timeout=900, check=False)
+
+
+def _t42e_hand_edit(v: Path) -> None:
+    """A hand edit of the stored value: the value changes, what stands before it stays."""
+    con = _store(v)
+    with con:
+        con.execute("UPDATE audit_answers SET value = substr(value, 1, instr(value, ':')) || '1' "
+                    "WHERE kind = 'parse'")
+    con.close()
+    ok("T42e-a-hand-edited-answer-is-computed", _has(_audit(F_ARGS, v), "LIVEDOC-drift") == 0)
+
+
+def _t48_harmed_store(v: Path, db: Path, ends_as_plain: Callable) -> None:
+    """A truncated store file and one with damaged pages."""
+    def harm(change: Callable[[bytes], bytes]) -> None:
+        _audit(F_ARGS, v)
+        con = _store(v)
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        con.close()
+        for suffix in ("-wal", "-shm"):
+            Path(str(db) + suffix).unlink(missing_ok=True)
+        db.write_bytes(change(db.read_bytes()))
+
+    harm(lambda b: b[:len(b) // 2])
+    ends_as_plain("T48f-a-truncated-store")
+    harm(lambda b: b[:100] + b"\xa5" * (len(b) - 100))
+    ends_as_plain("T48g-a-store-with-damaged-pages")
+
+
+def _t53_token_inputs(v: Path, rules: Path, scripts: Path) -> None:
+    """T53: each input of the token count's key, changed alone."""
+    def other_keys(label: str, run: Callable[[], object], every: bool = True) -> None:
+        _audit(F_ARGS, v)
+        old = _token_keys(v)
+        run()
+        new = _token_keys(v)
+        moved = not (old & new) if every else len(new - old) == 1
+        ok(f"T53-{label}", bool(old) and bool(new) and moved, f"{len(old)} {len(new)} {len(old & new)}")
+
+    other_keys("another-tiktoken-version",
+               lambda: _patched_audit(v, "tiktoken.__version__ += '+probe'"))
+    other_keys("another-vocabulary-hash",
+               lambda: _patched_audit(
+                   v, "_vaultlib._O200K_SHA256 = '0' * 64; _vaultlib.o200k_cached = lambda: True"))
+
+    def other_text() -> None:
+        rules.write_bytes(rules.read_bytes() + b"a last word\n")
+        _audit(F_ARGS, v)
+
+    other_keys("other-text-bytes", other_text, every=False)
+
+    def other_script() -> None:
+        script = scripts / "audit.py"
+        script.write_bytes(script.read_bytes() + b"# probe\n")
+        _audit(F_ARGS, v)
+
+    other_keys("other-bytes-of-audit-py", other_script)
+
+
 def test_kept_answers_end_to_end() -> None:
     """T42-T49 on a copy of this vault (the mother vault or a member's), with a warm store."""
     with tempfile.TemporaryDirectory() as td:
@@ -604,6 +831,8 @@ def test_kept_answers_end_to_end() -> None:
         after = _audit(F_ARGS, v)
         ok("T42d-rebuild-computes-and-writes-a-new-answer",
            _has(renewed, "LIVEDOC-drift") == 0 and _has(after, "LIVEDOC-drift") == 0)
+
+        _t42e_hand_edit(v)
 
         # T43: planted faults on a warm store are reported
         rules = v / "AI-Agent" / "rules.md"
@@ -714,6 +943,8 @@ def test_kept_answers_end_to_end() -> None:
         db.write_bytes(b"this is not a database" * 500)
         ends_as_plain("T48e-a-damaged-store")
 
+        _t48_harmed_store(v, db, ends_as_plain)
+
         # T49: the token rows of texts that no longer count are dropped
         def tokens() -> int:
             return sum(1 for k, _ in _rows(v) if k == "o200k")
@@ -724,10 +955,13 @@ def test_kept_answers_end_to_end() -> None:
         parses = sum(1 for k, _ in _rows(v) if k == "parse")
         ok("T49-old-rows-are-dropped", tokens() == was > 0 and parses == 1, f"{was} -> {tokens()}")
 
+        _t53_token_inputs(v, rules, scripts)
+
 
 def main():
     if sys.argv[1:] == ["--only-f"]:   # the SSR-T01 cases alone
-        return report(test_kept_unit, test_kept_code_key, test_kept_answers_end_to_end)
+        return report(test_kept_unit, test_kept_code_key, test_kept_digest, test_kept_code_inputs,
+                      test_kept_count_inputs, test_kept_answers_end_to_end)
     report(test_fingerprint_invalidation,
            test_profile_change_end_to_end,
            test_db_structure,
@@ -746,6 +980,9 @@ def main():
            test_red_team_regressions,
            test_kept_unit,
            test_kept_code_key,
+           test_kept_digest,
+           test_kept_code_inputs,
+           test_kept_count_inputs,
            test_kept_answers_end_to_end)
 
 

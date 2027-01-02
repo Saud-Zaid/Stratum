@@ -29,12 +29,26 @@ _PROFILE_CACHE: dict = {}
 FINGERPRINT_LIBS = ("markdown-it-py", "mdit-py-plugins", "PyYAML")
 
 
+def _sealed(kind: str, key: str, text: str) -> str:
+    """The stored form of a value: a digest over kind, key and value json, then the json."""
+    h = hashlib.sha256()
+    for part in (kind, key, text):
+        raw = part.encode("utf-8")
+        h.update(b"%d:" % len(raw))
+        h.update(raw)
+    return f"{h.hexdigest()}:{text}"
+
+
 def _read_answer(conn: sqlite3.Connection, kind: str, key: str, good: Callable) -> tuple[bool, object]:
-    """(True, value) of a kept row that passes `good`; (False, None) for none, a wrong one, or any error."""
+    """(True, value) of a kept row whose digest matches and that passes `good`; else, or on any error,
+    (False, None). An edited or moved row fails the digest; one written with a new digest does not."""
     try:
         row = conn.execute("SELECT value FROM audit_answers WHERE kind = ? AND key = ?", (kind, key)).fetchone()
-        if row:
-            value = json.loads(row[0])
+        if row and isinstance(row[0], str):
+            text = row[0].partition(":")[2]
+            if row[0] != _sealed(kind, key, text):
+                return False, None
+            value = json.loads(text)
             if good(value):
                 return True, value
     except (sqlite3.Error, ValueError, TypeError, RecursionError):
@@ -50,7 +64,8 @@ def _write_answer(conn: sqlite3.Connection, kind: str, key: str, value: object, 
                          "(kind TEXT, key TEXT, value TEXT, PRIMARY KEY (kind, key))")
             if alone:
                 conn.execute("DELETE FROM audit_answers WHERE kind = ?", (kind,))
-            conn.execute("INSERT OR REPLACE INTO audit_answers VALUES (?, ?, ?)", (kind, key, json.dumps(value)))
+            conn.execute("INSERT OR REPLACE INTO audit_answers VALUES (?, ?, ?)",
+                         (kind, key, _sealed(kind, key, json.dumps(value))))
     except (sqlite3.Error, ValueError, TypeError):
         pass  # the answer stands
 
