@@ -204,6 +204,81 @@ finally:
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
 
+
+# --- SSR-T02: one planted tree for the walk; the expected paths are written out, none computed from a walk
+import os as _os
+import shutil as _sh
+import unicodedata as _ud
+from collections.abc import Callable as _Call
+
+
+def _esc(s: str) -> str:
+    return s.encode("ascii").decode("unicode_escape")
+
+
+_AR, _NFD = _esc(r"\u0645\u062c\u0644\u062f"), _ud.normalize("NFD", _esc(r"\u00e9t\u00e9"))
+_SKIPPED = (".venv", "node_modules", ".obsidian", ".trash", ".vault-release")
+_WANT = [".claude/skills/x.md", "00-Inbox/in.md", "01-Projects/Nested/n.md", "02-Areas/04-Archive/deep.md",
+         "02-Areas/Systems/AD01-x/home.md", "03-Resources/worktrees/keep.md", "04-Archive/old.md",
+         _AR + "/n.md", _NFD + "/d.md"]
+
+
+def _planted() -> tuple[Path, list[str]]:
+    where = Path(tempfile.mkdtemp(prefix="walk-"))
+    files = list(_WANT) + [".claude/worktrees/w1/00-Inbox/in.md", ".claude/worktrees/w1/04-Archive/old.md",
+                           "01-Projects/P/p.md", "01-Projects/P/inner/i.md"]
+    files += [f"{d}{s}/s.md" for s in _SKIPPED for d in ("", "02-Areas/")]
+    for rel in files:
+        (where / rel).parent.mkdir(parents=True, exist_ok=True)
+        (where / rel).write_text("x\n", encoding="utf-8")
+    for rel, text in (("01-Projects/P/.stratum-project", "name: P\n"),
+                      ("01-Projects/P/inner/.stratum-project", "name: i\n"),
+                      (".claude/worktrees/w1/.git", "gitdir: elsewhere\n"), ("01-Projects/Nested/.git/HEAD", "x\n")):
+        (where / rel).parent.mkdir(parents=True, exist_ok=True)
+        (where / rel).write_text(text, encoding="utf-8")
+    want = list(_WANT)
+    (where / "00-Inbox/Case.md").write_text("x\n", encoding="utf-8")
+    if not (where / "00-Inbox/case.md").exists():   # a disk that folds case holds one of the two only
+        (where / "00-Inbox/case.md").write_text("x\n", encoding="utf-8")
+        want += ["00-Inbox/Case.md", "00-Inbox/case.md"]
+    else:
+        want += ["00-Inbox/Case.md"]
+    return where, sorted(want)
+
+
+def _never_opened(where: Path, fn: _Call[[], object]) -> list[str]:
+    """Folders fn opened that no walk may open: a worktree, a skipped folder, below a marked project."""
+    real, seen = _os.scandir, []
+
+    def counting(p: str = ".") -> object:
+        seen.append(_os.path.relpath(_os.fspath(p), where).replace(_os.sep, "/"))
+        return real(p)
+
+    _os.scandir = counting
+    try:
+        fn()
+    finally:
+        _os.scandir = real
+    banned = (".claude/worktrees", "01-Projects/P/")
+    return [p for p in seen if p.startswith(banned) or set(p.split("/")) & set(_SKIPPED)]
+
+_w, _want = _planted()
+_got = sorted(Q.walk_md(_w, None))
+ok("P1 the paths of walk_md: no worktree, no skipped folder, no project", _got == _want, _got)
+_bad = _never_opened(_w, lambda: list(Q.walk_md(_w, None)))
+ok("P2 no such folder is opened", _bad == [], _bad)
+Q.INCLUDE_PROJECTS = True
+try:
+    _got = sorted(Q.walk_md(_w, None))
+finally:
+    Q.INCLUDE_PROJECTS = False
+_expect = sorted(_want + ["01-Projects/P/p.md", "01-Projects/P/inner/i.md"])
+ok("P7 INCLUDE_PROJECTS enters projects and still no worktree", _got == _expect, _got)
+_got = sorted(Q.walk_md(_w, [".claude/worktrees/w1"]))
+ok("P7 a FROM folder inside a worktree is read when named",
+   _got == [".claude/worktrees/w1/00-Inbox/in.md", ".claude/worktrees/w1/04-Archive/old.md"], _got)
+_sh.rmtree(_w, ignore_errors=True)
+
 P = sum(1 for _, c, _ in R if c)
 print(f"VAULT_QUERY-TESTS {P}/{len(R)}")
 for n, c, g in R:

@@ -17,7 +17,7 @@ Include what is affected (file, script or setting), the steps to reproduce it, a
 
 ## What Stratum's scripts connect to
 
-This table lists every connection that Stratum's own scripts open, found by a search of the shipped files for 1.0.0-beta.17. The tests are not in it; some of them run these scripts. Your agent, Obsidian and its plugins, and GitHub's own checks on a pull request open connections of their own, which are not in it either. Nobody has measured what the plugins connect to. Whoever answers a connection sees your internet address, as with any website.
+This table lists every connection that Stratum's own scripts open, found by a search of the shipped files for 1.0.0-beta.18. The tests are not in it; some of them run these scripts. Your agent, Obsidian and its plugins, and GitHub's own checks on a pull request open connections of their own, which are not in it either. Nobody has measured what the plugins connect to. Whoever answers a connection sees your internet address, as with any website.
 
 | When | Where | What is sent |
 |---|---|---|

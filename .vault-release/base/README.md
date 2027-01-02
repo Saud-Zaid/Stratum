@@ -21,7 +21,7 @@ Are your notes all over the place, and are you wary of letting an AI near them? 
 
 **Try it with copies.** Your old notes stay where they are. The copies stay plain text files; to leave, copy them back. You can read them in [Obsidian](https://obsidian.md), a notes app, or any editor; the agent needs neither.
 
-> **Beta.** `1.0.0-beta.17` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
+> **Beta.** `1.0.0-beta.18` passes its tests on Linux, macOS and Windows; nobody has tried it by hand on Windows yet. Its names and commands may change until 1.0, due February 2027 ([plan](https://github.com/Saud-Zaid/Stratum/discussions/20), [changes](CHANGELOG.md)). No update touches your notes without a backup it can undo.
 
 ## Why Stratum
 
