@@ -1,6 +1,6 @@
 name: ssr-bench
 
-# SSR-T02, run 28: only the two suites that were red in run 53311369095, and repo_guard on beta.17 beside them.
+# SSR S6: why repo_guard S1 is red on windows-2025 with the published beta.17 tree. It changes nothing.
 on:
   push:
     branches: [ssr-bench]
@@ -9,12 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  suites:
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        tree: [v1.0.0-beta.17, ssr-t01-tree, ssr-t02-tree]
+  diag:
+    timeout-minutes: 15
     runs-on: windows-2025
     defaults:
       run:
@@ -22,27 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          path: harness
+      - uses: actions/checkout@v7
+        with:
           repository: Saud-Zaid/Stratum
-          ref: ${{ matrix.tree }}
-          path: new
+          ref: v1.0.0-beta.17
+          path: base
       - uses: astral-sh/setup-uv@v7
       - name: The runtime
-        working-directory: new
+        working-directory: base
         run: uv sync --locked
-      - name: entry_map and repo_guard, with what the shim call sees
-        working-directory: new
-        run: |
-          set +e
-          mkdir -p "$RUNNER_TEMP/t"
-          export TMPDIR="$(cygpath -m "$RUNNER_TEMP/t")" TEMP="$(cygpath -w "$RUNNER_TEMP/t")" TMP="$(cygpath -w "$RUNNER_TEMP/t")"
-          failed=0
-          for suite in entry_map repo_guard; do
-            [ -f "AI-Agent/scripts/$suite-tests.py" ] || continue
-            echo "== $suite"
-            .venv/Scripts/python.exe "AI-Agent/scripts/$suite-tests.py" 2>&1 | tail -15
-            [ "${PIPESTATUS[0]}" = 0 ] || failed=1
-          done
-          echo "== shim"
-          head -3 AI-Agent/agent-shims/git | od -c | head -5
-          which -a git
-          exit $failed
+      - name: What Git Bash runs
+        working-directory: base
+        run: .venv/Scripts/python.exe ../harness/.github/ssr-bench/diag.py .
