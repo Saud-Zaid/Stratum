@@ -170,7 +170,7 @@
     "AI-Agent/scripts/harness-tests.py": "cd2a173849918670debd2383b1dfddd69c61a54a45d1002a9f8a03debd9eabea",
     "AI-Agent/scripts/harness.py": "6bf51f9c71ea4ed49ba47e421636835e7325961169f0213ded80adb6862db2e3",
     "AI-Agent/scripts/hook_run-tests.py": "57455b806bcc8d3b0a66fc0fb4be5402d09ef0605bdb949596b704d838e91bb5",
-    "AI-Agent/scripts/hook_run.py": "d70a491093503b11bb25af3b5de3356a1644e785b800143913b797eea0b879e5",
+    "AI-Agent/scripts/hook_run.py": "f2ad611dca6dda7e9480479b43035d7762cf24884d21e1f83040c05be3c33655",
     "AI-Agent/scripts/install_plugins-tests.py": "e68b3b6af1a45e4aba927f71e831dedaca6770551ae6620f5f86ddc44195769a",
     "AI-Agent/scripts/install_plugins.py": "7409c420563d586d875e42c986e3e10094e972bc9aaeed5bd4bd8a36f24887c6",
     "AI-Agent/scripts/jev_calibrate-tests.py": "d12ab9f9cbfa0e394971b949b58e80826c0df0b6d000f55603049b5681ecd6a9",
@@ -372,7 +372,7 @@
     "docs/remove-stratum.md": "d101acb419b4fd2b0ab00f08d339728849ecc58a96e3c580d2b344d64a34089c",
     "docs/report-a-problem.md": "21b817a3121ae225fdcb8716b4f718da5658bb10122dfd23955586c266a835af",
     "docs/supported-systems.md": "0338ce2f93387725ae1c89c0da66f7e01b768b17fcb8cfada864dc02c75f1ed9",
-    "pyproject.toml": "29c2178dde87b7edc8c5331080eab59121bbd01862540c465195ffd058746008",
+    "pyproject.toml": "eeb70b8a18c689b70444379bcc667738883b434a687a98b6b929d79a6f1edfbe",
     "setup.cmd": "808992ae88406cc32f85cfa2511fa3171e66df6539df6bbb86b58e1f495af109",
     "setup.ps1": "030347b91617a15363629489233e7f11b7805931c5ef247bd339696b7bfce80f",
     "setup.sh": "f6e9e3f068f7973c6736d10f0973bff92dfd1bd5de816e4ff273a862487f3824",
@@ -380,7 +380,7 @@
     "src/stratum_cli/__main__.py": "b37db5975bb7d672b1172a08446c1a3ba761b137f78b016a7a1e35c069864aef",
     "src/stratum_cli/envelope.py": "d81e76bd74a62ca96decfa29d5d8302a1cf428c9962731dca8f398fe76ee746c",
     "src/stratum_cli/main.py": "a6edb61833d6b16021585f1e9178dc22af8f0dfd85afc54c91864ab4db179508",
-    "uv.lock": "0e76333d7736643b817dabe7abaa4c763e3eb83d36daf786b5b8b58ba39f8e26"
+    "uv.lock": "8aaedbfc32378e6ec42131bdef090856605d10eb2fa430f7662896af5a08743c"
   },
   "policies": {
     ".agents/recipes/probe-parallel.yaml": "replace",

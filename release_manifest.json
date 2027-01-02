@@ -702,7 +702,7 @@
     },
     "AI-Agent/scripts/hook_run.py": {
       "policy": "replace",
-      "sha256": "d70a491093503b11bb25af3b5de3356a1644e785b800143913b797eea0b879e5"
+      "sha256": "f2ad611dca6dda7e9480479b43035d7762cf24884d21e1f83040c05be3c33655"
     },
     "AI-Agent/scripts/install_plugins-tests.py": {
       "policy": "replace",
@@ -1511,7 +1511,7 @@
     },
     "pyproject.toml": {
       "policy": "replace",
-      "sha256": "29c2178dde87b7edc8c5331080eab59121bbd01862540c465195ffd058746008"
+      "sha256": "eeb70b8a18c689b70444379bcc667738883b434a687a98b6b929d79a6f1edfbe"
     },
     "setup.cmd": {
       "policy": "replace",
@@ -1544,7 +1544,7 @@
     },
     "uv.lock": {
       "policy": "replace",
-      "sha256": "0e76333d7736643b817dabe7abaa4c763e3eb83d36daf786b5b8b58ba39f8e26"
+      "sha256": "8aaedbfc32378e6ec42131bdef090856605d10eb2fa430f7662896af5a08743c"
     }
   },
   "format_version": 2,

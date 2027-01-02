@@ -384,10 +384,12 @@ def trace(hook: str, code: int, done: list[str]) -> None:
     if not file:
         return
     path = "fast" if code in (PASSED, REFUSED) else "chain"
-    with contextlib.suppress(OSError, ValueError, AttributeError):
+    with contextlib.suppress(OSError, ValueError, AttributeError, ImportError):
         terminal = "terminal" if sys.stderr.isatty() else "piped"
-        with open(file, "a", encoding="utf-8") as out:
-            out.write(f"{hook}\t{path}\t{code}\t{','.join(done)}\t{terminal}\n")
+        sys.path.append(str(Path(__file__).resolve().parents[1] / "schema"))
+        from file_lock import write_run_line
+
+        write_run_line(Path(file), f"{hook}\t{path}\t{code}\t{','.join(done)}\t{terminal}\n")
 
 
 def main(argv: list[str]) -> int:
