@@ -170,6 +170,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'privacy_local-2' }}
         working-directory: new
         run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite privacy_local --label $env:LEG --out ..\out '--' --part 2/2
+      - name: The token vocabulary, as setup fetches it
+        if: ${{ !cancelled() && matrix.group == 'audit_cas' }}
+        working-directory: new
+        run: .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'AI-Agent/scripts'); import _vaultlib; sys.exit(0 if _vaultlib.ensure_o200k_cache() else 1)"
       - name: audit_cas
         if: ${{ !cancelled() && matrix.group == 'audit_cas' }}
         working-directory: new
