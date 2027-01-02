@@ -1,11 +1,8 @@
 name: ssr-bench
 
-# SSR-T01 round 2: beta.17 and the new tree on GitHub's machines, in short rounds. It measures and changes nothing.
-# The branch ssr-bench holds this file as .github/workflows/bench.yml, and golden.py, bench.py, update_trial.py,
-# profile_commit.py, floor_proto.py, commit_ab.py, ci_verdict.py and quiet.ps1 in .github/ssr-bench/. The branch ssr-t01-tree holds
-# the new release tree.
-# A push runs the quick round; a commit message that holds «[full]» runs every job. The evidence for a merge is only
-# this: the job `verdict` ended with success, it printed round=full, and the commit it printed is the one to merge.
+# SSR-T02: beta.17 and the tree with the pruning walker on GitHub's machines. It measures and changes nothing.
+# The branch ssr-bench holds this file as .github/workflows/bench.yml, and golden.py, bench.py, commit_ab.py,
+# update_trial.py and ab_bench.py in .github/ssr-bench/. The branch ssr-t02-tree holds the new release tree.
 on:
   push:
     branches: [ssr-bench]
@@ -15,59 +12,17 @@ permissions:
 
 env:
   BASE: v1.0.0-beta.17
-  NEW: ssr-t01-tree
-  # the tree of task R2-A: M without F. Task R2-B's F is `new` against it, and the floor prototype patches it.
-  PREV: acfad74f5f25c792d1b620fd47cafda9b0d97f86
-  # the tree of round 1, for M alone
-  R1: 66e9fd3f96573857b0bbf6b299909c61bd266bec
+  NEW: ssr-t02-tree
+  # the tree before this change, so golden can tell this change apart from what came before it
+  PREV: ssr-t01-tree
 
 jobs:
-  profile:
-    timeout-minutes: 35
+  bench:
+    timeout-minutes: 120
     runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.PREV }}
-          path: prev
-      - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ..\harness\.github\ssr-bench\ci_verdict.py mark --job profile --out ..\out
-      - name: Wait for a quiet machine
-        run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
-      - name: Profile of the new tree
-        run: |
-          python harness\.github\ssr-bench\commit_ab.py build --tree new --work "$env:RUNNER_TEMP\p-new"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python harness\.github\ssr-bench\profile_commit.py --vault "$env:RUNNER_TEMP\p-new\vault" `
-            --out out\profile-new.json --runs 30
-      - name: Profile of the floor prototype
-        if: ${{ !cancelled() }}
-        run: |
-          python harness\.github\ssr-bench\commit_ab.py build --tree prev --work "$env:RUNNER_TEMP\p-floor" --floor
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python harness\.github\ssr-bench\profile_commit.py --vault "$env:RUNNER_TEMP\p-floor\vault" `
-            --out out\profile-floor.json --runs 30
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-profile
-          path: out/
-          if-no-files-found: error
-
-  control:
-    timeout-minutes: 35
-    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -83,60 +38,96 @@ jobs:
           ref: ${{ env.NEW }}
           path: new
       - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ..\harness\.github\ssr-bench\ci_verdict.py mark --job control --out ..\out
-      - name: The runtime of beta.17
-        working-directory: base
-        run: uv sync --locked
-      - name: team_mode, the command of round 1 (Git Bash, the default TEMP)
-        shell: bash
-        working-directory: base
-        env:
-          PYTHONUTF8: "1"
-        run: uv run python ../harness/.github/ssr-bench/ci_verdict.py control --suite team_mode --label old --out ../out
-      - name: vault_doctor, the command of round 1
-        if: ${{ !cancelled() }}
-        shell: bash
-        working-directory: base
-        env:
-          PYTHONUTF8: "1"
-        run: uv run python ../harness/.github/ssr-bench/ci_verdict.py control --suite vault_doctor --label old --out ../out
-      - name: A temporary folder of our own
-        if: ${{ !cancelled() }}
+      - name: Timings of both trees, entry_map among the steps, 10 runs
         run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\t" | Out-Null
-          "TMPDIR=$env:RUNNER_TEMP\t", "TEMP=$env:RUNNER_TEMP\t", "TMP=$env:RUNNER_TEMP\t", "PYTHONUTF8=1" >> $env:GITHUB_ENV
-      - name: team_mode, the command of round 2
-        if: ${{ !cancelled() }}
-        working-directory: base
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py control --suite team_mode --label new --out ..\out
-      - name: vault_doctor, the command of round 2
-        if: ${{ !cancelled() }}
-        working-directory: base
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py control --suite vault_doctor --label new --out ..\out
+          mkdir -p out
+          git -C new rev-parse HEAD | tee out/commit.txt
+          { echo "run=${GITHUB_RUN_ID}"; git --version; python --version; } | tee out/machine.txt
+          failed=0
+          for tree in base new; do
+            python harness/.github/ssr-bench/bench.py --tree "$tree" --work "$RUNNER_TEMP/b-$tree" \
+              --out "out/bench-$tree.json" --md "out/bench-$tree.md" --runs 10 || failed=1
+            cat "out/bench-$tree.md" >> "$GITHUB_STEP_SUMMARY" || failed=1
+          done
+          exit $failed
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-control
+          name: ssr-t02-bench
           path: out/
           if-no-files-found: error
 
-  suites:
-    timeout-minutes: 35
+  entry-map-ab:
+    timeout-minutes: 45
     runs-on: windows-2025
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: ${{ fromJSON(contains(github.event.head_commit.message, '[full]') && '["utf8","plain","warn"]' || '["utf8"]') }}
-        group: ${{ fromJSON(contains(github.event.head_commit.message, '[full]') && '["hook_run","privacy_local-1","privacy_local-2","rest","audit_cas","derive_live_arch"]' || '["hook_run","privacy_local-1","privacy_local-2"]') }}
-    env:
-      LEG: ${{ matrix.mode }}-${{ matrix.group }}
-      STRATEGY_LEG: ${{ matrix.mode }}-${{ matrix.group }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
           path: harness
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.BASE }}
+          path: base
+      - uses: actions/checkout@v7
+        with:
+          repository: Saud-Zaid/Stratum
+          ref: ${{ env.NEW }}
+          path: new
+      - uses: astral-sh/setup-uv@v7
+      - name: A member vault, small and with 2000 extra notes
+        run: |
+          python - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, "harness/.github/ssr-bench")
+          import golden as g
+          work = Path(os.environ["RUNNER_TEMP"]) / "ab"
+          env = g.clean_env(work)
+          for name, bulk in (("member", 0), ("large", 2000)):
+              vault, _ = g.build_vault(Path("new").resolve(), work, name, env, None)
+              if bulk:
+                  g.add_bulk(vault, bulk)
+          PY
+      - name: The two entry_map scripts, 30 rounds, and what each prints
+        run: |
+          mkdir -p out
+          work="$(cygpath -m "$RUNNER_TEMP")/ab"
+          py="$work/member/.venv/Scripts/python.exe"
+          a="$(cygpath -m "$PWD")/base/AI-Agent/scripts/entry_map.py"
+          b="$(cygpath -m "$PWD")/new/AI-Agent/scripts/entry_map.py"
+          different=0
+          for name in member large; do
+            echo "== $name"
+            "$py" "$a" "$work/$name" > "out/map-b17-$name.txt"
+            "$py" "$b" "$work/$name" > "out/map-new-$name.txt"
+            diff "out/map-b17-$name.txt" "out/map-new-$name.txt" || different=1
+            "$py" harness/.github/ssr-bench/ab_bench.py --runs 30 --warmup 2 --json "out/ab-$name.json" \
+              "\"$py\" \"$a\" \"$work/$name\"" "\"$py\" \"$b\" \"$work/$name\"" | tee "out/ab-$name.txt"
+          done
+          cat out/ab-member.txt out/ab-large.txt >> "$GITHUB_STEP_SUMMARY"
+          exit $different
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ssr-t02-ab
+          path: out/
+          if-no-files-found: error
+
+  suites:
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [utf8, plain, warn]
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
@@ -146,89 +137,48 @@ jobs:
       - name: The runtime
         working-directory: new
         run: uv sync --locked
-      - name: A temporary folder of our own, and the mode
+      - name: The changed shipped suites
+        working-directory: new
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\t" | Out-Null
-          "TMPDIR=$env:RUNNER_TEMP\t", "TEMP=$env:RUNNER_TEMP\t", "TMP=$env:RUNNER_TEMP\t" >> $env:GITHUB_ENV
-          if ("${{ matrix.mode }}" -eq "utf8") { "PYTHONUTF8=1" >> $env:GITHUB_ENV }
-          if ("${{ matrix.mode }}" -eq "warn") { "PYTHONWARNDEFAULTENCODING=1" >> $env:GITHUB_ENV }
-      - name: The commit of the tree, and the suites it does not hold
-        working-directory: new
-        run: |
-          .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py mark --job suites --out ..\out
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py shipped --label $env:LEG --out ..\out
-      - name: hook_run
-        if: ${{ !cancelled() && matrix.group == 'hook_run' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite hook_run --label $env:LEG --out ..\out
-      - name: privacy_local, part 1 of 2
-        if: ${{ !cancelled() && matrix.group == 'privacy_local-1' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite privacy_local --label $env:LEG --out ..\out '--' --part 1/2
-      - name: privacy_local, part 2 of 2
-        if: ${{ !cancelled() && matrix.group == 'privacy_local-2' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite privacy_local --label $env:LEG --out ..\out '--' --part 2/2
-      - name: The token vocabulary, as setup fetches it
-        if: ${{ !cancelled() && matrix.group == 'audit_cas' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'AI-Agent/scripts'); import _vaultlib; sys.exit(0 if _vaultlib.ensure_o200k_cache() else 1)"
-      - name: audit_cas
-        if: ${{ !cancelled() && matrix.group == 'audit_cas' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite audit_cas --label $env:LEG --out ..\out
-      - name: derive_live_arch
-        if: ${{ !cancelled() && matrix.group == 'derive_live_arch' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite derive_live_arch --label $env:LEG --out ..\out
-      - name: folder_check
-        if: ${{ !cancelled() && matrix.group == 'rest' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite folder_check --label $env:LEG --out ..\out
-      - name: team_mode
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite team_mode --label $env:LEG --out ..\out
-      - name: git_rules
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite git_rules --label $env:LEG --out ..\out
-      - name: large_attachments
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite large_attachments --label $env:LEG --out ..\out
-      - name: project_repo
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite project_repo --label $env:LEG --out ..\out
-      - name: nested
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite nested --label $env:LEG --out ..\out
-      - name: upgrade_core
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite upgrade_core --label $env:LEG --out ..\out
-      - name: vault_doctor
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite vault_doctor --label $env:LEG --out ..\out
-      - name: walk_guard
-        if: ${{ !cancelled() && matrix.group == 'rest' && matrix.mode == 'utf8' }}
-        working-directory: new
-        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite walk_guard --label $env:LEG --out ..\out
+          set +e
+          mkdir -p ../out "$RUNNER_TEMP/t"
+          export TMPDIR="$(cygpath -m "$RUNNER_TEMP/t")" TEMP="$(cygpath -w "$RUNNER_TEMP/t")" TMP="$(cygpath -w "$RUNNER_TEMP/t")"
+          unset PYTHONUTF8 PYTHONWARNDEFAULTENCODING
+          if [ "$MODE" = utf8 ]; then export PYTHONUTF8=1; fi
+          if [ "$MODE" = warn ]; then export PYTHONWARNDEFAULTENCODING=1; fi
+          failed=0
+          for suite in entry_map vault_query project_repo repo_guard walk_guard; do
+            echo "== $suite ($MODE)"
+            log="../out/$suite-$MODE.log"
+            .venv/Scripts/python.exe "AI-Agent/scripts/$suite-tests.py" 2>&1 | tee "$log"
+            rc=${PIPESTATUS[0]}
+            warnings=$(grep -c EncodingWarning "$log" || true)
+            echo "$suite $MODE rc=$rc EncodingWarning=$warnings $(grep -E -- '-TESTS [0-9]+/[0-9]+' "$log" | tail -1)" |
+              tee -a "../out/summary-$MODE.txt"
+            [ "$rc" = 0 ] || failed=1
+            if [ "$MODE" = warn ] && [ "$warnings" != 0 ]; then failed=1; fi
+          done
+          cat "../out/summary-$MODE.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit $failed
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-suites-${{ matrix.mode }}-${{ matrix.group }}
+          name: ssr-t02-suites-${{ matrix.mode }}
           path: out/
           if-no-files-found: error
 
-  commit-ab:
-    # both instruments on one machine, so one CPU judges the gate; each wait for quiet may take 15 minutes
-    timeout-minutes: 70
-    runs-on: windows-2025
+  golden:
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -238,11 +188,6 @@ jobs:
           repository: Saud-Zaid/Stratum
           ref: ${{ env.BASE }}
           path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.R1 }}
-          path: r1
       - uses: actions/checkout@v7
         with:
           repository: Saud-Zaid/Stratum
@@ -254,132 +199,26 @@ jobs:
           ref: ${{ env.NEW }}
           path: new
       - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ..\harness\.github\ssr-bench\ci_verdict.py mark --job commit-ab --out ..\out
-      - name: Wait for a quiet machine
-        run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
-      - name: One-note commits in rotation
-        run: |
-          python harness\.github\ssr-bench\commit_ab.py run --arm base=base --arm r1=r1 --arm prev=prev --arm new=new `
-            --floor floor=prev --pair base:new --pair r1:prev --pair prev:new --pair base:floor --pair new:floor `
-            --work "$env:RUNNER_TEMP\ab" --out out\commit-ab.json --runs 30
-      - name: Wait for a quiet machine again
-        if: ${{ !cancelled() }}
-        run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
-      - name: The one-note commit of both trees with bench.py
-        if: ${{ !cancelled() }}
-        run: |
-          python harness\.github\ssr-bench\bench.py --one-note --tree new --against base `
-            --work "$env:RUNNER_TEMP\bc" --out out\bench-commit.json --runs 15
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-commit-ab
-          path: out/
-          if-no-files-found: error
-
-  golden:
-    if: ${{ contains(github.event.head_commit.message, '[full]') }}
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      STRATEGY_LEG: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ../harness/.github/ssr-bench/ci_verdict.py mark --job golden --out ../out
-      - name: Golden results of both trees, compared with each other
+      - name: Golden results of three trees
         run: |
           scripts=harness/.github/ssr-bench
-          python "$scripts/golden.py" run --tree base --work "$RUNNER_TEMP/g1" --out "out/golden-b17-${RUNNER_OS}.json"
-          python "$scripts/golden.py" run --tree new --work "$RUNNER_TEMP/g2" --out "out/golden-t01-${RUNNER_OS}.json"
-          # the only difference expected is the count of CACHE-SECRETS hits, so compare exits 1; read the lines
-          python "$scripts/golden.py" compare "out/golden-b17-${RUNNER_OS}.json" "out/golden-t01-${RUNNER_OS}.json" |
-            tee "out/golden-compare-${RUNNER_OS}.txt" || true
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: ssr-golden-${{ matrix.os }}
-          path: out/
-          if-no-files-found: error
-
-  bench:
-    if: ${{ contains(github.event.head_commit.message, '[full]') }}
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    env:
-      STRATEGY_LEG: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.BASE }}
-          path: base
-      - uses: actions/checkout@v7
-        with:
-          repository: Saud-Zaid/Stratum
-          ref: ${{ env.NEW }}
-          path: new
-      - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ../harness/.github/ssr-bench/ci_verdict.py mark --job bench --out ../out
-      - name: Wait for a quiet machine
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: pwsh -NoProfile -File harness\.github\ssr-bench\quiet.ps1
-      - name: Timings of both trees
-        run: |
-          mkdir -p out
-          { echo "runner=${{ matrix.os }} run=${GITHUB_RUN_ID}"; git --version; python --version; } |
-            tee "out/machine-${RUNNER_OS}.txt"
-          for tree in base new; do
-            python harness/.github/ssr-bench/bench.py --tree "$tree" --work "$RUNNER_TEMP/b-$tree" \
-              --out "out/bench-$tree-${RUNNER_OS}.json" --md "out/bench-$tree-${RUNNER_OS}.md"
-            cat "out/bench-$tree-${RUNNER_OS}.md" >> "$GITHUB_STEP_SUMMARY"
+          for tree in base prev new; do
+            python "$scripts/golden.py" run --tree "$tree" --work "$RUNNER_TEMP/g-$tree" --out "out/golden-$tree-${RUNNER_OS}.json"
           done
+          # new against the tree before this change must be equal; against beta.17 the lines are read, not judged
+          python "$scripts/golden.py" compare "out/golden-base-${RUNNER_OS}.json" "out/golden-new-${RUNNER_OS}.json" |
+            tee "out/golden-compare-b17-${RUNNER_OS}.txt" || true
+          python "$scripts/golden.py" compare "out/golden-prev-${RUNNER_OS}.json" "out/golden-new-${RUNNER_OS}.json" |
+            tee "out/golden-compare-prev-${RUNNER_OS}.txt"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-bench-${{ matrix.os }}
+          name: ssr-t02-golden-${{ matrix.os }}
           path: out/
           if-no-files-found: error
 
   update:
-    if: ${{ contains(github.event.head_commit.message, '[full]') }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     runs-on: windows-2025
     defaults:
       run:
@@ -394,38 +233,14 @@ jobs:
           ref: ${{ env.NEW }}
           path: new
       - uses: astral-sh/setup-uv@v7
-      - name: The commit of the tree
-        working-directory: new
-        run: python ../harness/.github/ssr-bench/ci_verdict.py mark --job update --out ../out
-      - name: Update from the published release, four cases
+      - name: Update from the published release, then undo, case plain
         run: |
+          mkdir -p out
           python harness/.github/ssr-bench/update_trial.py --tree new --folder "$RUNNER_TEMP/u" \
-            --from-release "$BASE"
+            --from-release "$BASE" plain 2>&1 | tee out/update.log
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ssr-update
+          name: ssr-t02-update
           path: out/
           if-no-files-found: error
-
-  verdict:
-    needs: [profile, control, suites, commit-ab, golden, bench, update]
-    if: ${{ always() }}
-    timeout-minutes: 35
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: harness
-      - uses: actions/download-artifact@v8
-        with:
-          path: results
-      - name: Verdict
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          ROUND: ${{ contains(github.event.head_commit.message, '[full]') && 'full' || 'quick' }}
-        run: |
-          printf '%s' "$NEEDS" > needs.json
-          python harness/.github/ssr-bench/ci_verdict.py check --round "$ROUND" --results results \
-            --needs needs.json --workflow harness/.github/workflows/bench.yml | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "${PIPESTATUS[0]}"
