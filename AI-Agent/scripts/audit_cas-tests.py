@@ -703,7 +703,7 @@ def test_kept_count_inputs() -> None:
     import derive_live_arch as d
     con = sqlite3.connect(":memory:")
     calls: list = []
-    real = (d.VAULT, d.load_profile, d.__file__, sys.version)
+    real = (d.VAULT, d.load_profile, d.__file__, sys.version, sys.warnoptions)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         scripts = root / "AI-Agent" / "scripts"
@@ -729,12 +729,13 @@ def test_kept_count_inputs() -> None:
         try:
             d.VAULT, d.load_profile, d.__file__ = root, lambda v: {"mode": "probe"}, str(rule)
             moved("another-python-version", lambda: setattr(sys, "version", sys.version + " probe"))
+            moved("another-warning-option", lambda: setattr(sys, "warnoptions", [*sys.warnoptions, "ignore"]))
             moved("other-bytes-of-the-rule", lambda: rule.write_text("R = 2\n", encoding="utf-8"))
             moved("other-bytes-of-a-measured-file",
                   lambda: (scripts / "a.py").write_text("x = 2\n", encoding="utf-8"))
             moved("another-name-of-a-measured-file", lambda: (scripts / "a.py").rename(scripts / "b.py"))
         finally:
-            d.VAULT, d.load_profile, d.__file__, sys.version = real
+            d.VAULT, d.load_profile, d.__file__, sys.version, sys.warnoptions = real
 
 
 def _token_keys(v: Path) -> set:
