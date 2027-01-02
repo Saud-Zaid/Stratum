@@ -129,7 +129,7 @@ jobs:
       fail-fast: false
       matrix:
         mode: ${{ fromJSON(contains(github.event.head_commit.message, '[full]') && '["utf8","plain","warn"]' || '["utf8"]') }}
-        group: ${{ fromJSON(contains(github.event.head_commit.message, '[full]') && '["hook_run","privacy_local-1","privacy_local-2","rest"]' || '["hook_run","privacy_local-1","privacy_local-2"]') }}
+        group: ${{ fromJSON(contains(github.event.head_commit.message, '[full]') && '["hook_run","privacy_local-1","privacy_local-2","rest","audit_cas","derive_live_arch"]' || '["hook_run","privacy_local-1","privacy_local-2"]') }}
     env:
       LEG: ${{ matrix.mode }}-${{ matrix.group }}
       STRATEGY_LEG: ${{ matrix.mode }}-${{ matrix.group }}
@@ -170,6 +170,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'privacy_local-2' }}
         working-directory: new
         run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite privacy_local --label $env:LEG --out ..\out '--' --part 2/2
+      - name: audit_cas
+        if: ${{ !cancelled() && matrix.group == 'audit_cas' }}
+        working-directory: new
+        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite audit_cas --label $env:LEG --out ..\out
+      - name: derive_live_arch
+        if: ${{ !cancelled() && matrix.group == 'derive_live_arch' }}
+        working-directory: new
+        run: .venv\Scripts\python.exe ..\harness\.github\ssr-bench\ci_verdict.py suite --suite derive_live_arch --label $env:LEG --out ..\out
       - name: folder_check
         if: ${{ !cancelled() && matrix.group == 'rest' }}
         working-directory: new

@@ -34,7 +34,7 @@ NOISY = 0.05  # an arm with a CV over this is not usable
 MODES = {"quick": ("utf8",), "full": ("utf8", "plain", "warn")}
 GROUPS = {
     "quick": ("hook_run", "privacy_local-1", "privacy_local-2"),
-    "full": ("hook_run", "privacy_local-1", "privacy_local-2", "rest"),
+    "full": ("hook_run", "privacy_local-1", "privacy_local-2", "rest", "audit_cas", "derive_live_arch"),
 }
 # checks per suite on windows-2025: run 53137264503, plus the cases that round 2 added (hook_run 9, privacy_local 5)
 TOTALS = {
@@ -49,7 +49,12 @@ TOTALS = {
     "upgrade_core": 171,
     "vault_doctor": 42,
     "walk_guard": 5,
+    # task R2-B changed audit.py and derive_live_arch.py: counted on Linux in the release tree, never yet on Windows
+    "audit_cas": 106,
+    "derive_live_arch": 23,
 }
+# the first word of a suite's count line, where it is not the file name in capitals with dashes
+WORDS = {"derive_live_arch": "DERIVELIVEARCH"}
 UTF8_ONLY = (
     "team_mode",
     "git_rules",
@@ -92,8 +97,8 @@ def run_suite(suite: str, extra: list) -> dict:
             sys.stdout.buffer.write(raw)
             sys.stdout.flush()
             lines.append(raw.decode("utf-8", "replace").rstrip("\r\n"))
-    word = suite.upper().replace("_", "-") + "-TESTS "
-    counts = [m for m in (re.match(re.escape(word) + r"(\d+)/(\d+)", line) for line in lines) if m]
+    word = WORDS.get(suite, suite.upper().replace("_", "-")) + "-TESTS"
+    counts = [m for m in (re.match(re.escape(word) + r":? (\d+)/(\d+)", line) for line in lines) if m]
     return {
         "suite": suite,
         "rc": running.returncode,
